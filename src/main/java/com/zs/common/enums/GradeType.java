@@ -1,0 +1,12 @@
+package com.zs.common.enums;
+
+public enum GradeType {
+    TECHNICAL_GRADE,
+    INDUSTRIAL_GRADE,
+    PHARMACEUTICAL_GRADE,
+    FOOD_GRADE,
+    REAGENT_GRADE,
+    ANALYTICAL_GRADE,
+    AGRICULTURAL_GRADE,
+    ELECTRONIC_GRADE
+}
