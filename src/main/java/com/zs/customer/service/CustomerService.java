@@ -14,12 +14,22 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * Service class implementing business rules for customer account management.
+ */
 @Service
 @RequiredArgsConstructor
 public class CustomerService {
 
     private final CustomerRepository customerRepository;
 
+    /**
+     * Creates and saves a new customer with validation and default terms.
+     *
+     * @param request The customer request payload.
+     * @return Mapped CustomerResponse.
+     * @throws DuplicateResourceException If customerCode already exists.
+     */
     @Transactional
     public CustomerResponse createCustomer(CustomerRequest request) {
         if (customerRepository.existsByCustomerCode(request.getCustomerCode())) {
@@ -41,6 +51,13 @@ public class CustomerService {
         return mapToResponse(saved);
     }
 
+    /**
+     * Looks up a customer by database ID.
+     *
+     * @param id Customer ID.
+     * @return CustomerResponse.
+     * @throws ResourceNotFoundException If customer is not found.
+     */
     @Transactional(readOnly = true)
     public CustomerResponse getCustomerById(Long id) {
         Customer customer = customerRepository.findById(id)
@@ -48,6 +65,13 @@ public class CustomerService {
         return mapToResponse(customer);
     }
 
+    /**
+     * Looks up a customer by unique code.
+     *
+     * @param customerCode Unique customer code string.
+     * @return CustomerResponse.
+     * @throws ResourceNotFoundException If customer is not found.
+     */
     @Transactional(readOnly = true)
     public CustomerResponse getCustomerByCode(String customerCode) {
         Customer customer = customerRepository.findByCustomerCode(customerCode)
@@ -55,6 +79,11 @@ public class CustomerService {
         return mapToResponse(customer);
     }
 
+    /**
+     * Returns all customers.
+     *
+     * @return List of CustomerResponses.
+     */
     @Transactional(readOnly = true)
     public List<CustomerResponse> getAllCustomers() {
         return customerRepository.findAll().stream()
@@ -62,6 +91,12 @@ public class CustomerService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Helper to map Customer entity to CustomerResponse DTO.
+     *
+     * @param c The Customer entity.
+     * @return The response DTO.
+     */
     private CustomerResponse mapToResponse(Customer c) {
         return CustomerResponse.builder()
                 .id(c.getId())

@@ -14,12 +14,22 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * Service class implementing business logic for chemical supplier management.
+ */
 @Service
 @RequiredArgsConstructor
 public class SupplierService {
 
     private final SupplierRepository supplierRepository;
 
+    /**
+     * Creates and saves a new supplier record with rating and approval defaults.
+     *
+     * @param request Supplier request payload.
+     * @return Mapped SupplierResponse.
+     * @throws DuplicateResourceException If supplierCode already exists.
+     */
     @Transactional
     public SupplierResponse createSupplier(SupplierRequest request) {
         if (supplierRepository.existsBySupplierCode(request.getSupplierCode())) {
@@ -42,6 +52,13 @@ public class SupplierService {
         return mapToResponse(saved);
     }
 
+    /**
+     * Finds a supplier by database ID.
+     *
+     * @param id Supplier database ID.
+     * @return SupplierResponse.
+     * @throws ResourceNotFoundException If supplier does not exist.
+     */
     @Transactional(readOnly = true)
     public SupplierResponse getSupplierById(Long id) {
         Supplier supplier = supplierRepository.findById(id)
@@ -49,6 +66,13 @@ public class SupplierService {
         return mapToResponse(supplier);
     }
 
+    /**
+     * Finds a supplier by unique code.
+     *
+     * @param supplierCode Supplier code string.
+     * @return SupplierResponse.
+     * @throws ResourceNotFoundException If supplier does not exist.
+     */
     @Transactional(readOnly = true)
     public SupplierResponse getSupplierByCode(String supplierCode) {
         Supplier supplier = supplierRepository.findBySupplierCode(supplierCode)
@@ -56,6 +80,11 @@ public class SupplierService {
         return mapToResponse(supplier);
     }
 
+    /**
+     * Returns all registered suppliers.
+     *
+     * @return List of all SupplierResponses.
+     */
     @Transactional(readOnly = true)
     public List<SupplierResponse> getAllSuppliers() {
         return supplierRepository.findAll().stream()
@@ -63,6 +92,12 @@ public class SupplierService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Maps Supplier entity to response DTO.
+     *
+     * @param s Supplier entity.
+     * @return Mapped SupplierResponse.
+     */
     private SupplierResponse mapToResponse(Supplier s) {
         return SupplierResponse.builder()
                 .id(s.getId())

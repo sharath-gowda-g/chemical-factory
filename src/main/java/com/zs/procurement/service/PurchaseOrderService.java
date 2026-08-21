@@ -26,6 +26,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * Service class implementing business logic and order generation for purchase orders.
+ */
 @Service
 @RequiredArgsConstructor
 public class PurchaseOrderService {
@@ -34,6 +37,14 @@ public class PurchaseOrderService {
     private final SupplierRepository supplierRepository;
     private final ProductRepository productRepository;
 
+    /**
+     * Creates and saves a new Purchase Order with calculated totals and APPROVED status.
+     *
+     * @param request Purchase order payload.
+     * @return Created PurchaseOrderResponse.
+     * @throws DuplicateResourceException If poNumber already exists.
+     * @throws ResourceNotFoundException  If supplierId or any productId is invalid.
+     */
     @Transactional
     public PurchaseOrderResponse createPurchaseOrder(PurchaseOrderRequest request) {
         if (purchaseOrderRepository.existsByPoNumber(request.getPoNumber())) {
@@ -89,6 +100,13 @@ public class PurchaseOrderService {
         return mapToResponse(saved);
     }
 
+    /**
+     * Looks up a purchase order by database ID.
+     *
+     * @param id The purchase order ID.
+     * @return PurchaseOrderResponse.
+     * @throws ResourceNotFoundException If purchase order not found.
+     */
     @Transactional(readOnly = true)
     public PurchaseOrderResponse getPurchaseOrderById(Long id) {
         PurchaseOrder po = purchaseOrderRepository.findById(id)
@@ -96,6 +114,13 @@ public class PurchaseOrderService {
         return mapToResponse(po);
     }
 
+    /**
+     * Looks up a purchase order by PO number.
+     *
+     * @param poNumber Unique PO number.
+     * @return PurchaseOrderResponse.
+     * @throws ResourceNotFoundException If purchase order not found.
+     */
     @Transactional(readOnly = true)
     public PurchaseOrderResponse getPurchaseOrderByPoNumber(String poNumber) {
         PurchaseOrder po = purchaseOrderRepository.findByPoNumber(poNumber)
@@ -103,6 +128,11 @@ public class PurchaseOrderService {
         return mapToResponse(po);
     }
 
+    /**
+     * Lists all purchase orders.
+     *
+     * @return List of all PurchaseOrderResponses.
+     */
     @Transactional(readOnly = true)
     public List<PurchaseOrderResponse> getAllPurchaseOrders() {
         return purchaseOrderRepository.findAll().stream()
@@ -110,6 +140,12 @@ public class PurchaseOrderService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Maps PurchaseOrder entity to response DTO.
+     *
+     * @param po PurchaseOrder entity.
+     * @return The response DTO.
+     */
     private PurchaseOrderResponse mapToResponse(PurchaseOrder po) {
         List<PurchaseOrderItemResponse> itemResponses = po.getItems().stream()
                 .map(item -> PurchaseOrderItemResponse.builder()

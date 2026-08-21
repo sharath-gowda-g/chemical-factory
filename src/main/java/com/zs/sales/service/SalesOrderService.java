@@ -25,6 +25,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * Service class implementing business logic and calculations for sales orders.
+ */
 @Service
 @RequiredArgsConstructor
 public class SalesOrderService {
@@ -33,6 +36,14 @@ public class SalesOrderService {
     private final CustomerRepository customerRepository;
     private final ProductRepository productRepository;
 
+    /**
+     * Creates and calculates a new Sales Order with associated line items within a transaction.
+     *
+     * @param request The sales order request payload.
+     * @return Created SalesOrderResponse.
+     * @throws DuplicateResourceException If orderNumber is already registered.
+     * @throws ResourceNotFoundException  If customerId or any productId is invalid.
+     */
     @Transactional
     public SalesOrderResponse createSalesOrder(SalesOrderRequest request) {
         if (salesOrderRepository.existsByOrderNumber(request.getOrderNumber())) {
@@ -88,6 +99,13 @@ public class SalesOrderService {
         return mapToResponse(saved);
     }
 
+    /**
+     * Looks up a sales order by database ID.
+     *
+     * @param id The sales order database ID.
+     * @return SalesOrderResponse.
+     * @throws ResourceNotFoundException If sales order not found.
+     */
     @Transactional(readOnly = true)
     public SalesOrderResponse getSalesOrderById(Long id) {
         SalesOrder salesOrder = salesOrderRepository.findById(id)
@@ -95,6 +113,13 @@ public class SalesOrderService {
         return mapToResponse(salesOrder);
     }
 
+    /**
+     * Looks up a sales order by order number.
+     *
+     * @param orderNumber The unique order number string.
+     * @return SalesOrderResponse.
+     * @throws ResourceNotFoundException If sales order not found.
+     */
     @Transactional(readOnly = true)
     public SalesOrderResponse getSalesOrderByOrderNumber(String orderNumber) {
         SalesOrder salesOrder = salesOrderRepository.findByOrderNumber(orderNumber)
@@ -102,6 +127,11 @@ public class SalesOrderService {
         return mapToResponse(salesOrder);
     }
 
+    /**
+     * Returns all sales orders.
+     *
+     * @return List of SalesOrderResponses.
+     */
     @Transactional(readOnly = true)
     public List<SalesOrderResponse> getAllSalesOrders() {
         return salesOrderRepository.findAll().stream()
@@ -109,6 +139,12 @@ public class SalesOrderService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Helper to map a SalesOrder entity to its response DTO.
+     *
+     * @param order The SalesOrder entity.
+     * @return The response DTO.
+     */
     private SalesOrderResponse mapToResponse(SalesOrder order) {
         List<SalesOrderItemResponse> itemResponses = order.getItems().stream()
                 .map(item -> SalesOrderItemResponse.builder()

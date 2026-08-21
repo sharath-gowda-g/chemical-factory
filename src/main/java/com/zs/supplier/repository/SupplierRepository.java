@@ -6,8 +6,25 @@ import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 
+/**
+ * Spring Data JPA repository for Supplier and vendor entities.
+ */
 @Repository
 public interface SupplierRepository extends JpaRepository<Supplier, Long> {
-    Optional<Supplier> findBySupplierCode(String supplierCode);
+
+    /**
+     * Checks if a supplier code is already registered.
+     *
+     * @param supplierCode Unique supplier code string.
+     * @return true if exists, false otherwise.
+     */
     boolean existsBySupplierCode(String supplierCode);
+
+    /**
+     * Finds a supplier by their unique code.
+     *
+     * @param supplierCode Unique supplier code string.
+     * @return Optional containing the Supplier if found.
+     */
+    Optional<Supplier> findBySupplierCode(String supplierCode);
 }

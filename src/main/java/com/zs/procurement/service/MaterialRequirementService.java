@@ -20,6 +20,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
+/**
+ * Service class implementing Material Requirements Planning (MRP) calculations.
+ */
 @Service
 @RequiredArgsConstructor
 public class MaterialRequirementService {
@@ -27,6 +30,15 @@ public class MaterialRequirementService {
     private final MaterialRequirementRepository materialRequirementRepository;
     private final SalesOrderRepository salesOrderRepository;
 
+    /**
+     * Calculates shortages for all line items in a Sales Order:
+     * Shortage = max(0, Required Quantity - Current Available Stock).
+     * Automatically updates or creates MaterialRequirement records in the database.
+     *
+     * @param salesOrderId The sales order database ID.
+     * @return List of MaterialRequirementResponse representing each item's shortage status.
+     * @throws ResourceNotFoundException If the sales order does not exist.
+     */
     @Transactional
     public List<MaterialRequirementResponse> calculateAndGetRequirementsBySalesOrder(Long salesOrderId) {
         SalesOrder salesOrder = salesOrderRepository.findById(salesOrderId)
@@ -90,6 +102,11 @@ public class MaterialRequirementService {
         return responses;
     }
 
+    /**
+     * Lists all material requirements across the factory.
+     *
+     * @return List of all MaterialRequirementResponses.
+     */
     @Transactional(readOnly = true)
     public List<MaterialRequirementResponse> getAllRequirements() {
         return materialRequirementRepository.findAll().stream()
@@ -97,6 +114,13 @@ public class MaterialRequirementService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Retrieves a single requirement by database ID.
+     *
+     * @param id Requirement database ID.
+     * @return MaterialRequirementResponse.
+     * @throws ResourceNotFoundException If requirement not found.
+     */
     @Transactional(readOnly = true)
     public MaterialRequirementResponse getRequirementById(Long id) {
         MaterialRequirement req = materialRequirementRepository.findById(id)
@@ -104,6 +128,12 @@ public class MaterialRequirementService {
         return mapToResponse(req);
     }
 
+    /**
+     * Maps MaterialRequirement entity to DTO.
+     *
+     * @param r The MaterialRequirement entity.
+     * @return The response DTO.
+     */
     private MaterialRequirementResponse mapToResponse(MaterialRequirement r) {
         return MaterialRequirementResponse.builder()
                 .id(r.getId())

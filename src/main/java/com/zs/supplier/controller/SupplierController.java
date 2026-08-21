@@ -19,14 +19,23 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/**
+ * REST controller for managing approved vendor and supplier records.
+ */
 @RestController
 @RequestMapping("/api/v1/suppliers")
 @RequiredArgsConstructor
-@Tag(name = "Supplier Management", description = "APIs for managing raw material and equipment suppliers")
+@Tag(name = "Supplier Management", description = "Operations for supplier onboarding, vendor approval, and evaluation")
 public class SupplierController {
 
     private final SupplierService supplierService;
 
+    /**
+     * Creates a new chemical supplier / raw material vendor.
+     *
+     * @param request Supplier creation payload.
+     * @return ApiResponse containing the created SupplierResponse.
+     */
     @PostMapping
     @Operation(summary = "Create a new supplier")
     public ResponseEntity<ApiResponse<SupplierResponse>> createSupplier(@Valid @RequestBody SupplierRequest request) {
@@ -34,6 +43,12 @@ public class SupplierController {
         return new ResponseEntity<>(ApiResponse.created(response, "Supplier created successfully"), HttpStatus.CREATED);
     }
 
+    /**
+     * Retrieves a supplier by database ID.
+     *
+     * @param id The supplier ID.
+     * @return ApiResponse containing the SupplierResponse.
+     */
     @GetMapping("/{id}")
     @Operation(summary = "Get supplier by ID")
     public ResponseEntity<ApiResponse<SupplierResponse>> getSupplierById(@PathVariable Long id) {
@@ -41,17 +56,28 @@ public class SupplierController {
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
+    /**
+     * Retrieves a supplier by unique code.
+     *
+     * @param supplierCode The supplier code string (e.g. SUPP-BASF).
+     * @return ApiResponse containing the SupplierResponse.
+     */
     @GetMapping("/code/{supplierCode}")
-    @Operation(summary = "Get supplier by Code")
+    @Operation(summary = "Get supplier by supplier code")
     public ResponseEntity<ApiResponse<SupplierResponse>> getSupplierByCode(@PathVariable String supplierCode) {
         SupplierResponse response = supplierService.getSupplierByCode(supplierCode);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
+    /**
+     * Lists all registered suppliers.
+     *
+     * @return ApiResponse containing the list of SupplierResponse.
+     */
     @GetMapping
-    @Operation(summary = "Get all suppliers")
+    @Operation(summary = "List all suppliers")
     public ResponseEntity<ApiResponse<List<SupplierResponse>>> getAllSuppliers() {
-        List<SupplierResponse> responses = supplierService.getAllSuppliers();
-        return ResponseEntity.ok(ApiResponse.ok(responses));
+        List<SupplierResponse> response = supplierService.getAllSuppliers();
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

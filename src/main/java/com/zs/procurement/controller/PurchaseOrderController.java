@@ -19,22 +19,36 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/**
+ * REST controller for issuing and managing purchase orders to raw material suppliers.
+ */
 @RestController
 @RequestMapping("/api/v1/purchase-orders")
 @RequiredArgsConstructor
-@Tag(name = "Purchase Order Management", description = "APIs for creating and managing purchase orders for raw materials")
+@Tag(name = "Purchase Order Management", description = "Operations for creating and approving raw material procurement orders")
 public class PurchaseOrderController {
 
     private final PurchaseOrderService purchaseOrderService;
 
+    /**
+     * Creates and approves a new purchase order for replenishment.
+     *
+     * @param request Purchase order payload with supplier ID and items.
+     * @return ApiResponse containing the created PurchaseOrderResponse.
+     */
     @PostMapping
     @Operation(summary = "Create a new purchase order")
-    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> createPurchaseOrder(
-            @Valid @RequestBody PurchaseOrderRequest request) {
+    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> createPurchaseOrder(@Valid @RequestBody PurchaseOrderRequest request) {
         PurchaseOrderResponse response = purchaseOrderService.createPurchaseOrder(request);
         return new ResponseEntity<>(ApiResponse.created(response, "Purchase order created successfully"), HttpStatus.CREATED);
     }
 
+    /**
+     * Retrieves a purchase order by database ID.
+     *
+     * @param id The purchase order ID.
+     * @return ApiResponse containing the PurchaseOrderResponse.
+     */
     @GetMapping("/{id}")
     @Operation(summary = "Get purchase order by ID")
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> getPurchaseOrderById(@PathVariable Long id) {
@@ -42,17 +56,28 @@ public class PurchaseOrderController {
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
+    /**
+     * Retrieves a purchase order by PO number.
+     *
+     * @param poNumber Unique PO number string (e.g. PO-2026-101).
+     * @return ApiResponse containing the PurchaseOrderResponse.
+     */
     @GetMapping("/po-number/{poNumber}")
-    @Operation(summary = "Get purchase order by PO Number")
+    @Operation(summary = "Get purchase order by PO number")
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> getPurchaseOrderByPoNumber(@PathVariable String poNumber) {
         PurchaseOrderResponse response = purchaseOrderService.getPurchaseOrderByPoNumber(poNumber);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
+    /**
+     * Lists all purchase orders.
+     *
+     * @return ApiResponse containing the list of PurchaseOrderResponse.
+     */
     @GetMapping
-    @Operation(summary = "Get all purchase orders")
+    @Operation(summary = "List all purchase orders")
     public ResponseEntity<ApiResponse<List<PurchaseOrderResponse>>> getAllPurchaseOrders() {
-        List<PurchaseOrderResponse> responses = purchaseOrderService.getAllPurchaseOrders();
-        return ResponseEntity.ok(ApiResponse.ok(responses));
+        List<PurchaseOrderResponse> response = purchaseOrderService.getAllPurchaseOrders();
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

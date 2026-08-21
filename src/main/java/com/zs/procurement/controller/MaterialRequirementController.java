@@ -14,33 +14,41 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/**
+ * REST controller for calculating and inspecting Material Requirements Planning (MRP) shortages.
+ */
 @RestController
 @RequestMapping("/api/v1/material-requirements")
 @RequiredArgsConstructor
-@Tag(name = "Material Requirement Planning", description = "APIs for calculating and tracking material requirements and shortages")
+@Tag(name = "Material Requirement Planning (MRP)", description = "Operations for demand analysis and calculating chemical shortages")
 public class MaterialRequirementController {
 
     private final MaterialRequirementService materialRequirementService;
 
+    /**
+     * Analyzes demand for a given Sales Order, checks available inventory, and calculates raw material shortages.
+     *
+     * @param salesOrderId The sales order database ID.
+     * @return ApiResponse containing the list of calculated MaterialRequirementResponse.
+     */
     @GetMapping("/{salesOrderId}")
-    @Operation(summary = "Calculate and get material requirements for a Sales Order")
+    @Operation(summary = "Calculate and retrieve material requirements/shortages for a sales order")
     public ResponseEntity<ApiResponse<List<MaterialRequirementResponse>>> getRequirementsBySalesOrder(
             @PathVariable Long salesOrderId) {
-        List<MaterialRequirementResponse> responses = materialRequirementService.calculateAndGetRequirementsBySalesOrder(salesOrderId);
-        return ResponseEntity.ok(ApiResponse.ok(responses, "Material requirements calculated successfully"));
+        List<MaterialRequirementResponse> response = materialRequirementService
+                .calculateAndGetRequirementsBySalesOrder(salesOrderId);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Material requirements calculated successfully"));
     }
 
+    /**
+     * Lists all material requirements across the system.
+     *
+     * @return ApiResponse containing all MaterialRequirementResponse records.
+     */
     @GetMapping
-    @Operation(summary = "Get all material requirements")
+    @Operation(summary = "List all material requirements")
     public ResponseEntity<ApiResponse<List<MaterialRequirementResponse>>> getAllRequirements() {
-        List<MaterialRequirementResponse> responses = materialRequirementService.getAllRequirements();
-        return ResponseEntity.ok(ApiResponse.ok(responses));
-    }
-
-    @GetMapping("/detail/{id}")
-    @Operation(summary = "Get material requirement by ID")
-    public ResponseEntity<ApiResponse<MaterialRequirementResponse>> getRequirementById(@PathVariable Long id) {
-        MaterialRequirementResponse response = materialRequirementService.getRequirementById(id);
+        List<MaterialRequirementResponse> response = materialRequirementService.getAllRequirements();
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

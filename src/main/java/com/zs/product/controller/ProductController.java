@@ -19,21 +19,36 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+/**
+ * REST controller for managing chemical products and raw material master data.
+ */
 @RestController
 @RequestMapping("/api/v1/products")
 @RequiredArgsConstructor
-@Tag(name = "Product Management", description = "APIs for managing chemical products and materials")
+@Tag(name = "Product Management", description = "Operations for chemical master data, raw materials, and catalog")
 public class ProductController {
 
     private final ProductService productService;
 
+    /**
+     * Creates a new chemical product or raw material.
+     *
+     * @param request Product creation payload with attributes and safety parameters.
+     * @return ApiResponse containing the created ProductResponse.
+     */
     @PostMapping
-    @Operation(summary = "Create a new chemical product / raw material")
+    @Operation(summary = "Create a new chemical product or raw material")
     public ResponseEntity<ApiResponse<ProductResponse>> createProduct(@Valid @RequestBody ProductRequest request) {
         ProductResponse response = productService.createProduct(request);
         return new ResponseEntity<>(ApiResponse.created(response, "Product created successfully"), HttpStatus.CREATED);
     }
 
+    /**
+     * Retrieves a single product by its unique database ID.
+     *
+     * @param id The product ID.
+     * @return ApiResponse containing the ProductResponse.
+     */
     @GetMapping("/{id}")
     @Operation(summary = "Get product by ID")
     public ResponseEntity<ApiResponse<ProductResponse>> getProductById(@PathVariable Long id) {
@@ -41,17 +56,28 @@ public class ProductController {
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
+    /**
+     * Retrieves a product by its unique product SKU code.
+     *
+     * @param code The unique product code (e.g. CHEM-HCL-01).
+     * @return ApiResponse containing the ProductResponse.
+     */
     @GetMapping("/code/{code}")
-    @Operation(summary = "Get product by Code")
+    @Operation(summary = "Get product by unique product code")
     public ResponseEntity<ApiResponse<ProductResponse>> getProductByCode(@PathVariable String code) {
         ProductResponse response = productService.getProductByCode(code);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
+    /**
+     * Lists all products and raw materials in the system.
+     *
+     * @return ApiResponse containing the list of ProductResponse.
+     */
     @GetMapping
-    @Operation(summary = "Get all chemical products")
+    @Operation(summary = "List all products and raw materials")
     public ResponseEntity<ApiResponse<List<ProductResponse>>> getAllProducts() {
-        List<ProductResponse> responses = productService.getAllProducts();
-        return ResponseEntity.ok(ApiResponse.ok(responses));
+        List<ProductResponse> response = productService.getAllProducts();
+        return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

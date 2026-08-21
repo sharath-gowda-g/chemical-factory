@@ -15,12 +15,22 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
 
+/**
+ * Service class implementing business logic for product master data.
+ */
 @Service
 @RequiredArgsConstructor
 public class ProductService {
 
     private final ProductRepository productRepository;
 
+    /**
+     * Creates and persists a new product record after uniqueness checks and applying smart defaults.
+     *
+     * @param request The product request DTO.
+     * @return The created ProductResponse.
+     * @throws DuplicateResourceException If a product with the same code already exists.
+     */
     @Transactional
     public ProductResponse createProduct(ProductRequest request) {
         if (productRepository.existsByCode(request.getCode())) {
@@ -41,6 +51,13 @@ public class ProductService {
         return mapToResponse(saved);
     }
 
+    /**
+     * Looks up a product by its ID.
+     *
+     * @param id The product database ID.
+     * @return ProductResponse for the matching product.
+     * @throws ResourceNotFoundException If product is not found.
+     */
     @Transactional(readOnly = true)
     public ProductResponse getProductById(Long id) {
         Product product = productRepository.findById(id)
@@ -48,6 +65,13 @@ public class ProductService {
         return mapToResponse(product);
     }
 
+    /**
+     * Looks up a product by its unique SKU code.
+     *
+     * @param code The SKU code string.
+     * @return ProductResponse for the matching product.
+     * @throws ResourceNotFoundException If product is not found.
+     */
     @Transactional(readOnly = true)
     public ProductResponse getProductByCode(String code) {
         Product product = productRepository.findByCode(code)
@@ -55,6 +79,11 @@ public class ProductService {
         return mapToResponse(product);
     }
 
+    /**
+     * Retrieves all products in the catalog.
+     *
+     * @return List of all ProductResponses.
+     */
     @Transactional(readOnly = true)
     public List<ProductResponse> getAllProducts() {
         return productRepository.findAll().stream()
@@ -62,6 +91,12 @@ public class ProductService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Helper method to map a Product entity to a ProductResponse DTO.
+     *
+     * @param p The Product entity.
+     * @return Mapped ProductResponse.
+     */
     private ProductResponse mapToResponse(Product p) {
         return ProductResponse.builder()
                 .id(p.getId())
