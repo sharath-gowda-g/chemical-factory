@@ -67,7 +67,6 @@ public class ChemicalFactoryFlowIntegrationTest {
         ProductRequest productRequest = ProductRequest.builder()
                 .code(PRODUCT_CODE)
                 .name("Hydrochloric Acid 37%")
-                .casNumber("7647-01-0")
                 .safetyStockQuantity(new BigDecimal("200.00"))
                 .build();
 
@@ -77,7 +76,6 @@ public class ChemicalFactoryFlowIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success", is(true)))
                 .andExpect(jsonPath("$.data.code", is(PRODUCT_CODE)))
-                .andExpect(jsonPath("$.data.casNumber", is("7647-01-0")))
                 .andExpect(jsonPath("$.data.unitOfMeasure", is("LITER")))
                 .andReturn();
 
@@ -100,7 +98,6 @@ public class ChemicalFactoryFlowIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success", is(true)))
                 .andExpect(jsonPath("$.data.customerCode", is(CUSTOMER_CODE)))
-                .andExpect(jsonPath("$.data.paymentTermsDays", is(30)))
                 .andReturn();
 
         Number id = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.data.id");

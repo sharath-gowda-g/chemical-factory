@@ -59,11 +59,6 @@ public class SalesOrder extends BaseEntity {
     @Column(name = "shipping_address", length = 500)
     private String shippingAddress;
 
-    @Column(name = "payment_terms", length = 100)
-    private String paymentTerms;
-
-    @Column(name = "special_instructions", length = 500)
-    private String specialInstructions;
 
     @Builder.Default
     @OneToMany(mappedBy = "salesOrder", cascade = CascadeType.ALL, orphanRemoval = true)

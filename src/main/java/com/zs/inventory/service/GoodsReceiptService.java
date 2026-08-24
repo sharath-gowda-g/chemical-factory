@@ -13,7 +13,6 @@ import com.zs.inventory.model.MaterialLot;
 import com.zs.inventory.repository.GoodsReceiptRepository;
 import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.procurement.model.PurchaseOrder;
-import com.zs.procurement.model.PurchaseOrderItem;
 import com.zs.procurement.repository.PurchaseOrderRepository;
 import com.zs.product.model.Product;
 import com.zs.product.repository.ProductRepository;
@@ -72,13 +71,6 @@ public class GoodsReceiptService {
             Product product = productRepository.findById(itemReq.getProductId())
                     .orElseThrow(() -> new ResourceNotFoundException("Product", "id", itemReq.getProductId()));
 
-            for (PurchaseOrderItem poItem : po.getItems()) {
-                if (poItem.getProduct().getId().equals(product.getId())) {
-                    poItem.setReceivedQuantity(poItem.getReceivedQuantity().add(itemReq.getQuantity()));
-                    break;
-                }
-            }
-
             String lotNumber = String.format("LOT-%s-%s-%02d",
                     product.getCode().replace(" ", "-"),
                     request.getGrnNumber().replace(" ", "-"),
@@ -93,8 +85,6 @@ public class GoodsReceiptService {
                     .unit(itemReq.getUnit() != null ? itemReq.getUnit() : product.getUnitOfMeasure())
                     .status(LotStatus.QUARANTINE)
                     .location("Quarantine Warehouse Zone")
-                    .manufacturingDate(itemReq.getManufacturingDate())
-                    .expiryDate(itemReq.getExpiryDate() != null ? itemReq.getExpiryDate() : receiptDate.plusYears(2))
                     .build();
 
             goodsReceipt.getLots().add(lot);
@@ -214,8 +204,6 @@ public class GoodsReceiptService {
                 .unit(lot.getUnit())
                 .status(lot.getStatus())
                 .location(lot.getLocation())
-                .manufacturingDate(lot.getManufacturingDate())
-                .expiryDate(lot.getExpiryDate())
                 .createdAt(lot.getCreatedAt())
                 .updatedAt(lot.getUpdatedAt())
                 .build();

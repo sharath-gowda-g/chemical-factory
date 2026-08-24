@@ -20,7 +20,6 @@ public class ProductResponse {
     private Long id;
     private String code;
     private String name;
-    private String casNumber;
     private UnitOfMeasure unitOfMeasure;
     private BigDecimal safetyStockQuantity;
     private BigDecimal standardCost;

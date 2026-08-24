@@ -48,11 +48,6 @@ public class MaterialRequirement extends BaseEntity {
     @Builder.Default
     @Column(name = "current_stock_quantity", precision = 15, scale = 4, nullable = false)
     private BigDecimal currentStockQuantity = BigDecimal.ZERO;
-
-    @Builder.Default
-    @Column(name = "reserved_quantity", precision = 15, scale = 4, nullable = false)
-    private BigDecimal reservedQuantity = BigDecimal.ZERO;
-
     @Builder.Default
     @Column(name = "shortage_quantity", precision = 15, scale = 4, nullable = false)
     private BigDecimal shortageQuantity = BigDecimal.ZERO;

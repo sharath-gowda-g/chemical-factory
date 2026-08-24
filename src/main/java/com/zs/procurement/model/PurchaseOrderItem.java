@@ -1,6 +1,5 @@
 package com.zs.procurement.model;
 
-import com.zs.common.enums.OrderItemStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
 import com.zs.product.model.Product;
@@ -19,7 +18,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 
 @Entity
 @Table(name = "purchase_order_items")
@@ -41,10 +39,6 @@ public class PurchaseOrderItem extends BaseEntity {
     @Column(name = "ordered_quantity", precision = 15, scale = 4, nullable = false)
     private BigDecimal orderedQuantity;
 
-    @Builder.Default
-    @Column(name = "received_quantity", precision = 15, scale = 4, nullable = false)
-    private BigDecimal receivedQuantity = BigDecimal.ZERO;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "unit", nullable = false, length = 30)
     private UnitOfMeasure unit;
@@ -54,13 +48,6 @@ public class PurchaseOrderItem extends BaseEntity {
 
     @Column(name = "total_price", precision = 15, scale = 2, nullable = false)
     private BigDecimal totalPrice;
-
-    @Column(name = "expected_delivery_date")
-    private LocalDate expectedDeliveryDate;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 30)
-    private OrderItemStatus status;
 
     @Column(name = "notes", length = 255)
     private String notes;

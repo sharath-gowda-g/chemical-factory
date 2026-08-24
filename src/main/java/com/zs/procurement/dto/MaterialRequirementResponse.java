@@ -28,7 +28,6 @@ public class MaterialRequirementResponse {
     private String productName;
     private BigDecimal requiredQuantity;
     private BigDecimal currentStockQuantity;
-    private BigDecimal reservedQuantity;
     private BigDecimal shortageQuantity;
     private UnitOfMeasure unit;
     private LocalDate requiredByDate;

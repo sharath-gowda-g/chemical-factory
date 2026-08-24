@@ -24,8 +24,6 @@ public class ProductRequest {
     @NotBlank(message = "Product name is required")
     private String name;
 
-    private String casNumber;
-
     @Builder.Default
     private UnitOfMeasure unitOfMeasure = UnitOfMeasure.LITER;
 

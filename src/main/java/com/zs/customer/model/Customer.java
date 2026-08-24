@@ -10,7 +10,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.math.BigDecimal;
 
 @Entity
 @Table(name = "customers")
@@ -35,15 +34,6 @@ public class Customer extends BaseEntity {
 
     @Column(name = "address", length = 500)
     private String address;
-
-    @Builder.Default
-    @Column(name = "credit_limit", precision = 15, scale = 2)
-    private BigDecimal creditLimit = BigDecimal.ZERO;
-
-    @Builder.Default
-    @Column(name = "payment_terms_days")
-    private Integer paymentTermsDays = 30;
-
     @Builder.Default
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;

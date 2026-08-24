@@ -19,7 +19,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 
 @Entity
 @Table(name = "material_lots")
@@ -55,12 +54,6 @@ public class MaterialLot extends BaseEntity {
     @Builder.Default
     @Column(name = "status", nullable = false, length = 30)
     private LotStatus status = LotStatus.QUARANTINE;
-
-    @Column(name = "manufacturing_date")
-    private LocalDate manufacturingDate;
-
-    @Column(name = "expiry_date")
-    private LocalDate expiryDate;
 
     @Builder.Default
     @Column(name = "location", length = 100)

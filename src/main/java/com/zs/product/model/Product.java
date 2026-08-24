@@ -30,9 +30,6 @@ public class Product extends BaseEntity {
     @Column(name = "name", nullable = false, length = 150)
     private String name;
 
-    @Column(name = "cas_number", length = 50)
-    private String casNumber;
-
     @Enumerated(EnumType.STRING)
     @Builder.Default
     @Column(name = "unit_of_measure", nullable = false, length = 30)

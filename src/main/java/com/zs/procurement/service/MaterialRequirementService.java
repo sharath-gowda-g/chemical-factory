@@ -53,7 +53,7 @@ public class MaterialRequirementService {
             BigDecimal currentStock = product.getSafetyStockQuantity() != null ? product.getSafetyStockQuantity() : BigDecimal.ZERO;
             BigDecimal reservedQty = BigDecimal.ZERO;
 
-            BigDecimal availableQty = currentStock.subtract(reservedQty);
+            BigDecimal availableQty = currentStock;
             BigDecimal shortageQty = requiredQty.subtract(availableQty);
             if (shortageQty.compareTo(BigDecimal.ZERO) < 0) {
                 shortageQty = BigDecimal.ZERO;
@@ -73,7 +73,6 @@ public class MaterialRequirementService {
                 req = existingReq.get();
                 req.setRequiredQuantity(requiredQty);
                 req.setCurrentStockQuantity(currentStock);
-                req.setReservedQuantity(reservedQty);
                 req.setShortageQuantity(shortageQty);
                 req.setStatus(status);
             } else {
@@ -83,7 +82,6 @@ public class MaterialRequirementService {
                         .salesOrder(salesOrder)
                         .requiredQuantity(requiredQty)
                         .currentStockQuantity(currentStock)
-                        .reservedQuantity(reservedQty)
                         .shortageQuantity(shortageQty)
                         .unit(item.getUnit())
                         .requiredByDate(salesOrder.getExpectedDeliveryDate() != null
@@ -145,7 +143,6 @@ public class MaterialRequirementService {
                 .productName(r.getProduct().getName())
                 .requiredQuantity(r.getRequiredQuantity())
                 .currentStockQuantity(r.getCurrentStockQuantity())
-                .reservedQuantity(r.getReservedQuantity())
                 .shortageQuantity(r.getShortageQuantity())
                 .unit(r.getUnit())
                 .requiredByDate(r.getRequiredByDate())

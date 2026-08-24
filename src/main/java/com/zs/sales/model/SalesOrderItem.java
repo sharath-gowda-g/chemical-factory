@@ -1,6 +1,5 @@
 package com.zs.sales.model;
 
-import com.zs.common.enums.OrderItemStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
 import com.zs.product.model.Product;
@@ -40,13 +39,6 @@ public class SalesOrderItem extends BaseEntity {
     @Column(name = "ordered_quantity", precision = 15, scale = 4, nullable = false)
     private BigDecimal orderedQuantity;
 
-    @Builder.Default
-    @Column(name = "allocated_quantity", precision = 15, scale = 4, nullable = false)
-    private BigDecimal allocatedQuantity = BigDecimal.ZERO;
-
-    @Builder.Default
-    @Column(name = "dispatched_quantity", precision = 15, scale = 4, nullable = false)
-    private BigDecimal dispatchedQuantity = BigDecimal.ZERO;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "unit", nullable = false, length = 30)
@@ -57,10 +49,6 @@ public class SalesOrderItem extends BaseEntity {
 
     @Column(name = "total_price", precision = 15, scale = 2, nullable = false)
     private BigDecimal totalPrice;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 30)
-    private OrderItemStatus status;
 
     @Column(name = "notes", length = 255)
     private String notes;

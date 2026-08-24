@@ -1,6 +1,5 @@
 package com.zs.procurement.dto;
 
-import com.zs.common.enums.OrderItemStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -9,7 +8,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 
 @Getter
 @Setter
@@ -23,11 +21,8 @@ public class PurchaseOrderItemResponse {
     private String productCode;
     private String productName;
     private BigDecimal orderedQuantity;
-    private BigDecimal receivedQuantity;
     private UnitOfMeasure unit;
     private BigDecimal unitPrice;
     private BigDecimal totalPrice;
-    private LocalDate expectedDeliveryDate;
-    private OrderItemStatus status;
     private String notes;
 }

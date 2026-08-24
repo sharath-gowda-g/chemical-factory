@@ -21,7 +21,6 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -59,11 +58,6 @@ public class PurchaseOrder extends BaseEntity {
     @Column(name = "currency", length = 10)
     private String currency = "USD";
 
-    @Column(name = "approved_by", length = 100)
-    private String approvedBy;
-
-    @Column(name = "approved_at")
-    private LocalDateTime approvedAt;
 
     @Column(name = "notes", length = 500)
     private String notes;

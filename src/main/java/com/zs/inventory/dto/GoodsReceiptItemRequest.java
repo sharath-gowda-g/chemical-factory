@@ -10,7 +10,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 
 @Getter
 @Setter
@@ -28,6 +27,4 @@ public class GoodsReceiptItemRequest {
 
     private String supplierLotNumber;
     private UnitOfMeasure unit;
-    private LocalDate manufacturingDate;
-    private LocalDate expiryDate;
 }

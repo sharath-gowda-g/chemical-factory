@@ -10,7 +10,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 
 @Getter
 @Setter
@@ -32,6 +31,5 @@ public class PurchaseOrderItemRequest {
     @Positive(message = "Unit price must be greater than zero")
     private BigDecimal unitPrice;
 
-    private LocalDate expectedDeliveryDate;
     private String notes;
 }

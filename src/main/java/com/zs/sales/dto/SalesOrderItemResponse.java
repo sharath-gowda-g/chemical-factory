@@ -1,6 +1,5 @@
 package com.zs.sales.dto;
 
-import com.zs.common.enums.OrderItemStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -22,11 +21,8 @@ public class SalesOrderItemResponse {
     private String productCode;
     private String productName;
     private BigDecimal orderedQuantity;
-    private BigDecimal allocatedQuantity;
-    private BigDecimal dispatchedQuantity;
     private UnitOfMeasure unit;
     private BigDecimal unitPrice;
     private BigDecimal totalPrice;
-    private OrderItemStatus status;
     private String notes;
 }

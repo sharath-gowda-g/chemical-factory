@@ -29,8 +29,6 @@ public class PurchaseOrderResponse {
     private PurchaseOrderStatus status;
     private BigDecimal totalAmount;
     private String currency;
-    private String approvedBy;
-    private LocalDateTime approvedAt;
     private String notes;
     private List<PurchaseOrderItemResponse> items;
     private LocalDateTime createdAt;

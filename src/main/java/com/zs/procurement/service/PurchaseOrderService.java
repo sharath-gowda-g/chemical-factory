@@ -1,6 +1,5 @@
 package com.zs.procurement.service;
 
-import com.zs.common.enums.OrderItemStatus;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -21,7 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -64,8 +62,6 @@ public class PurchaseOrderService {
                 .expectedDeliveryDate(expectedDeliveryDate)
                 .status(PurchaseOrderStatus.APPROVED)
                 .currency(request.getCurrency() != null ? request.getCurrency().trim().toUpperCase() : "USD")
-                .approvedBy(request.getApprovedBy() != null ? request.getApprovedBy() : "PROCUREMENT_MANAGER")
-                .approvedAt(LocalDateTime.now())
                 .notes(request.getNotes())
                 .items(new ArrayList<>())
                 .build();
@@ -83,12 +79,9 @@ public class PurchaseOrderService {
                     .purchaseOrder(purchaseOrder)
                     .product(product)
                     .orderedQuantity(itemReq.getOrderedQuantity())
-                    .receivedQuantity(BigDecimal.ZERO)
                     .unit(itemReq.getUnit() != null ? itemReq.getUnit() : product.getUnitOfMeasure())
                     .unitPrice(itemReq.getUnitPrice())
                     .totalPrice(itemTotal)
-                    .expectedDeliveryDate(itemReq.getExpectedDeliveryDate() != null ? itemReq.getExpectedDeliveryDate() : expectedDeliveryDate)
-                    .status(OrderItemStatus.ORDERED)
                     .notes(itemReq.getNotes())
                     .build();
 
@@ -154,12 +147,9 @@ public class PurchaseOrderService {
                         .productCode(item.getProduct().getCode())
                         .productName(item.getProduct().getName())
                         .orderedQuantity(item.getOrderedQuantity())
-                        .receivedQuantity(item.getReceivedQuantity())
                         .unit(item.getUnit())
                         .unitPrice(item.getUnitPrice())
                         .totalPrice(item.getTotalPrice())
-                        .expectedDeliveryDate(item.getExpectedDeliveryDate())
-                        .status(item.getStatus())
                         .notes(item.getNotes())
                         .build())
                 .collect(Collectors.toList());
@@ -175,8 +165,6 @@ public class PurchaseOrderService {
                 .status(po.getStatus())
                 .totalAmount(po.getTotalAmount())
                 .currency(po.getCurrency())
-                .approvedBy(po.getApprovedBy())
-                .approvedAt(po.getApprovedAt())
                 .notes(po.getNotes())
                 .items(itemResponses)
                 .createdAt(po.getCreatedAt())

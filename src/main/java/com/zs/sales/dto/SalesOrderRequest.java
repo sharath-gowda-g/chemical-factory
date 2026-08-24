@@ -32,9 +32,6 @@ public class SalesOrderRequest {
     @Builder.Default
     private String currency = "USD";
 
-    private String shippingAddress;
-    private String paymentTerms;
-    private String specialInstructions;
 
     @NotEmpty(message = "Sales order must contain at least one line item")
     @Valid

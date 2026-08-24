@@ -10,7 +10,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -42,8 +41,6 @@ public class CustomerService {
                 .email(request.getEmail())
                 .phone(request.getPhone())
                 .address(request.getAddress())
-                .creditLimit(request.getCreditLimit() != null ? request.getCreditLimit() : BigDecimal.ZERO)
-                .paymentTermsDays(request.getPaymentTermsDays() != null ? request.getPaymentTermsDays() : 30)
                 .isActive(true)
                 .build();
 
@@ -105,8 +102,6 @@ public class CustomerService {
                 .email(c.getEmail())
                 .phone(c.getPhone())
                 .address(c.getAddress())
-                .creditLimit(c.getCreditLimit())
-                .paymentTermsDays(c.getPaymentTermsDays())
                 .isActive(c.getIsActive())
                 .createdAt(c.getCreatedAt())
                 .updatedAt(c.getUpdatedAt())

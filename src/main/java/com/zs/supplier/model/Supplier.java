@@ -10,7 +10,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.math.BigDecimal;
 
 @Entity
 @Table(name = "suppliers")
@@ -35,15 +34,6 @@ public class Supplier extends BaseEntity {
 
     @Column(name = "address", length = 500)
     private String address;
-
-    @Builder.Default
-    @Column(name = "rating_score", precision = 4, scale = 2)
-    private BigDecimal ratingScore = new BigDecimal("5.00");
-
-    @Builder.Default
-    @Column(name = "payment_terms_days")
-    private Integer paymentTermsDays = 30;
-
     @Builder.Default
     @Column(name = "is_approved", nullable = false)
     private Boolean isApproved = true;

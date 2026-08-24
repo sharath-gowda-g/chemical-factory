@@ -1,6 +1,5 @@
 package com.zs.sales.service;
 
-import com.zs.common.enums.OrderItemStatus;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -63,9 +62,7 @@ public class SalesOrderService {
                 .expectedDeliveryDate(expectedDeliveryDate)
                 .status(SalesOrderStatus.CONFIRMED)
                 .currency(request.getCurrency() != null ? request.getCurrency().trim().toUpperCase() : "USD")
-                .shippingAddress(request.getShippingAddress() != null ? request.getShippingAddress() : customer.getAddress())
-                .paymentTerms(request.getPaymentTerms() != null ? request.getPaymentTerms() : (customer.getPaymentTermsDays() != null ? customer.getPaymentTermsDays() + " Days" : "Net 30"))
-                .specialInstructions(request.getSpecialInstructions())
+                .shippingAddress(customer.getAddress())
                 .items(new ArrayList<>())
                 .build();
 
@@ -82,12 +79,9 @@ public class SalesOrderService {
                     .salesOrder(salesOrder)
                     .product(product)
                     .orderedQuantity(itemReq.getOrderedQuantity())
-                    .allocatedQuantity(BigDecimal.ZERO)
-                    .dispatchedQuantity(BigDecimal.ZERO)
                     .unit(itemReq.getUnit() != null ? itemReq.getUnit() : product.getUnitOfMeasure())
                     .unitPrice(itemReq.getUnitPrice())
                     .totalPrice(itemTotal)
-                    .status(OrderItemStatus.PENDING)
                     .notes(itemReq.getNotes())
                     .build();
 
@@ -153,12 +147,9 @@ public class SalesOrderService {
                         .productCode(item.getProduct().getCode())
                         .productName(item.getProduct().getName())
                         .orderedQuantity(item.getOrderedQuantity())
-                        .allocatedQuantity(item.getAllocatedQuantity())
-                        .dispatchedQuantity(item.getDispatchedQuantity())
                         .unit(item.getUnit())
                         .unitPrice(item.getUnitPrice())
                         .totalPrice(item.getTotalPrice())
-                        .status(item.getStatus())
                         .notes(item.getNotes())
                         .build())
                 .collect(Collectors.toList());
@@ -175,8 +166,6 @@ public class SalesOrderService {
                 .totalAmount(order.getTotalAmount())
                 .currency(order.getCurrency())
                 .shippingAddress(order.getShippingAddress())
-                .paymentTerms(order.getPaymentTerms())
-                .specialInstructions(order.getSpecialInstructions())
                 .items(itemResponses)
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())

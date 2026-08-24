@@ -30,8 +30,6 @@ public class SalesOrderResponse {
     private BigDecimal totalAmount;
     private String currency;
     private String shippingAddress;
-    private String paymentTerms;
-    private String specialInstructions;
     private List<SalesOrderItemResponse> items;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
