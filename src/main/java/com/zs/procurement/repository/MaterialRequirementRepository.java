@@ -21,13 +21,7 @@ public interface MaterialRequirementRepository extends JpaRepository<MaterialReq
      */
     List<MaterialRequirement> findBySalesOrderId(Long salesOrderId);
 
-    /**
-     * Finds a requirement by its unique requirement number string.
-     *
-     * @param requirementNumber Unique requirement number.
-     * @return Optional containing MaterialRequirement if found.
-     */
-    Optional<MaterialRequirement> findByRequirementNumber(String requirementNumber);
+
 
     /**
      * Finds a requirement by sales order ID and product ID combination.

@@ -1,7 +1,6 @@
 package com.zs.quality.dto;
 
 import com.zs.common.enums.InspectionStatus;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -18,11 +17,10 @@ import java.math.BigDecimal;
 @Builder
 public class QualityInspectionRequest {
 
-    @NotBlank(message = "Inspection number is required")
-    private String inspectionNumber;
-
     @NotNull(message = "Material lot ID is required")
     private Long materialLotId;
+
+    private String inspectionNumber;
 
     @Builder.Default
     private InspectionStatus status = InspectionStatus.PASSED;

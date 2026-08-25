@@ -7,12 +7,9 @@ import com.zs.customer.model.Customer;
 import com.zs.customer.repository.CustomerRepository;
 import com.zs.product.model.Product;
 import com.zs.product.repository.ProductRepository;
-import com.zs.sales.dto.SalesOrderItemRequest;
-import com.zs.sales.dto.SalesOrderItemResponse;
 import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
 import com.zs.sales.model.SalesOrder;
-import com.zs.sales.model.SalesOrderItem;
 import com.zs.sales.repository.SalesOrderRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -20,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -36,59 +32,50 @@ public class SalesOrderService {
     private final ProductRepository productRepository;
 
     /**
-     * Creates and calculates a new Sales Order with associated line items within a transaction.
+     * Creates and calculates a new Sales Order within a transaction.
      *
      * @param request The sales order request payload.
      * @return Created SalesOrderResponse.
      * @throws DuplicateResourceException If orderNumber is already registered.
-     * @throws ResourceNotFoundException  If customerId or any productId is invalid.
+     * @throws ResourceNotFoundException  If customerId or productId is invalid.
      */
     @Transactional
     public SalesOrderResponse createSalesOrder(SalesOrderRequest request) {
-        if (salesOrderRepository.existsByOrderNumber(request.getOrderNumber())) {
-            throw new DuplicateResourceException("SalesOrder", "orderNumber", request.getOrderNumber());
+        String orderNumber = (request.getOrderNumber() != null && !request.getOrderNumber().isBlank())
+                ? request.getOrderNumber().trim().toUpperCase()
+                : "SO-" + System.currentTimeMillis();
+
+        if (salesOrderRepository.existsByOrderNumber(orderNumber)) {
+            throw new DuplicateResourceException("SalesOrder", "orderNumber", orderNumber);
         }
 
         Customer customer = customerRepository.findById(request.getCustomerId())
                 .orElseThrow(() -> new ResourceNotFoundException("Customer", "id", request.getCustomerId()));
 
+        Product product = productRepository.findById(request.getProductId())
+                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", request.getProductId()));
+
         LocalDate orderDate = request.getOrderDate() != null ? request.getOrderDate() : LocalDate.now();
         LocalDate expectedDeliveryDate = request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7);
 
+        BigDecimal totalAmount = request.getOrderedQuantity().multiply(request.getUnitPrice());
+
         SalesOrder salesOrder = SalesOrder.builder()
-                .orderNumber(request.getOrderNumber().trim().toUpperCase())
+                .orderNumber(orderNumber)
                 .customer(customer)
+                .product(product)
+                .orderedQuantity(request.getOrderedQuantity())
+                .unit(request.getUnit() != null ? request.getUnit() : product.getUnitOfMeasure())
+                .unitPrice(request.getUnitPrice())
+                .totalAmount(totalAmount)
                 .orderDate(orderDate)
                 .expectedDeliveryDate(expectedDeliveryDate)
                 .status(SalesOrderStatus.CONFIRMED)
                 .currency(request.getCurrency() != null ? request.getCurrency().trim().toUpperCase() : "USD")
                 .shippingAddress(customer.getAddress())
-                .items(new ArrayList<>())
+                .notes(request.getNotes())
                 .build();
 
-        BigDecimal totalAmount = BigDecimal.ZERO;
-
-        for (SalesOrderItemRequest itemReq : request.getItems()) {
-            Product product = productRepository.findById(itemReq.getProductId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Product", "id", itemReq.getProductId()));
-
-            BigDecimal itemTotal = itemReq.getOrderedQuantity().multiply(itemReq.getUnitPrice());
-            totalAmount = totalAmount.add(itemTotal);
-
-            SalesOrderItem item = SalesOrderItem.builder()
-                    .salesOrder(salesOrder)
-                    .product(product)
-                    .orderedQuantity(itemReq.getOrderedQuantity())
-                    .unit(itemReq.getUnit() != null ? itemReq.getUnit() : product.getUnitOfMeasure())
-                    .unitPrice(itemReq.getUnitPrice())
-                    .totalPrice(itemTotal)
-                    .notes(itemReq.getNotes())
-                    .build();
-
-            salesOrder.getItems().add(item);
-        }
-
-        salesOrder.setTotalAmount(totalAmount);
         SalesOrder saved = salesOrderRepository.save(salesOrder);
         return mapToResponse(saved);
     }
@@ -140,35 +127,16 @@ public class SalesOrderService {
      * @return The response DTO.
      */
     private SalesOrderResponse mapToResponse(SalesOrder order) {
-        List<SalesOrderItemResponse> itemResponses = order.getItems().stream()
-                .map(item -> SalesOrderItemResponse.builder()
-                        .id(item.getId())
-                        .productId(item.getProduct().getId())
-                        .productCode(item.getProduct().getCode())
-                        .productName(item.getProduct().getName())
-                        .orderedQuantity(item.getOrderedQuantity())
-                        .unit(item.getUnit())
-                        .unitPrice(item.getUnitPrice())
-                        .totalPrice(item.getTotalPrice())
-                        .notes(item.getNotes())
-                        .build())
-                .collect(Collectors.toList());
-
         return SalesOrderResponse.builder()
                 .id(order.getId())
                 .orderNumber(order.getOrderNumber())
-                .customerId(order.getCustomer().getId())
                 .customerCode(order.getCustomer().getCustomerCode())
-                .customerName(order.getCustomer().getName())
-                .orderDate(order.getOrderDate())
-                .expectedDeliveryDate(order.getExpectedDeliveryDate())
-                .status(order.getStatus())
+                .productCode(order.getProduct().getCode())
+                .orderedQuantity(order.getOrderedQuantity())
+                .unit(order.getUnit())
+                .unitPrice(order.getUnitPrice())
                 .totalAmount(order.getTotalAmount())
-                .currency(order.getCurrency())
-                .shippingAddress(order.getShippingAddress())
-                .items(itemResponses)
-                .createdAt(order.getCreatedAt())
-                .updatedAt(order.getUpdatedAt())
+                .status(order.getStatus())
                 .build();
     }
 }

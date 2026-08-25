@@ -43,7 +43,7 @@ public class QualityInspectionController {
         String msg = response.getStatus().name().equals("PASSED")
                 ? "QC Inspection PASSED. Lot released to inventory and COA generated."
                 : "QC Inspection FAILED. Lot marked REJECTED and isolated.";
-        return new ResponseEntity<>(ApiResponse.success(msg, response), HttpStatus.CREATED);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.created(response, msg));
     }
 
     /**
@@ -56,7 +56,7 @@ public class QualityInspectionController {
     @Operation(summary = "Get QC inspection record by ID")
     public ResponseEntity<ApiResponse<QualityInspectionResponse>> getInspectionById(@PathVariable Long id) {
         QualityInspectionResponse response = qualityInspectionService.getInspectionById(id);
-        return ResponseEntity.ok(ApiResponse.success("Inspection record retrieved successfully", response));
+        return ResponseEntity.ok(ApiResponse.ok(response, "Inspection record retrieved successfully"));
     }
 
     /**
@@ -68,6 +68,6 @@ public class QualityInspectionController {
     @Operation(summary = "List all QC inspections")
     public ResponseEntity<ApiResponse<List<QualityInspectionResponse>>> getAllInspections() {
         List<QualityInspectionResponse> response = qualityInspectionService.getAllInspections();
-        return ResponseEntity.ok(ApiResponse.success("All QC inspections retrieved successfully", response));
+        return ResponseEntity.ok(ApiResponse.ok(response, "All QC inspections retrieved successfully"));
     }
 }

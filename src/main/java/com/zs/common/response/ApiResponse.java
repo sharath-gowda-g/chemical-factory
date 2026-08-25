@@ -23,7 +23,7 @@ public class ApiResponse<T> {
     private boolean success;
     private String message;
     private T data;
-    @Builder.Default
+    @Builder.Default//When I use the builder by lombok and don't explicitly provide a timestamp, automatically use the current time.
     private LocalDateTime timestamp = LocalDateTime.now();
 
     /**
@@ -66,31 +66,5 @@ public class ApiResponse<T> {
                 .data(data)
                 .timestamp(LocalDateTime.now())
                 .build();
-    }
-
-    /**
-     * Alias method for success response with message and data.
-     *
-     * @param message Response description.
-     * @param data    Payload data.
-     * @return Formatted ApiResponse instance.
-     */
-    public static <T> ApiResponse<T> success(String message, T data) {
-        return ApiResponse.<T>builder()
-                .success(true)
-                .message(message)
-                .data(data)
-                .timestamp(LocalDateTime.now())
-                .build();
-    }
-
-    /**
-     * Alias method for success response with default message.
-     *
-     * @param data Payload data.
-     * @return Formatted ApiResponse instance.
-     */
-    public static <T> ApiResponse<T> success(T data) {
-        return success("Operation successful", data);
     }
 }

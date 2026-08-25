@@ -3,12 +3,9 @@ package com.zs.procurement.service;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
-import com.zs.procurement.dto.PurchaseOrderItemRequest;
-import com.zs.procurement.dto.PurchaseOrderItemResponse;
 import com.zs.procurement.dto.PurchaseOrderRequest;
 import com.zs.procurement.dto.PurchaseOrderResponse;
 import com.zs.procurement.model.PurchaseOrder;
-import com.zs.procurement.model.PurchaseOrderItem;
 import com.zs.procurement.repository.PurchaseOrderRepository;
 import com.zs.product.model.Product;
 import com.zs.product.repository.ProductRepository;
@@ -20,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -41,54 +37,44 @@ public class PurchaseOrderService {
      * @param request Purchase order payload.
      * @return Created PurchaseOrderResponse.
      * @throws DuplicateResourceException If poNumber already exists.
-     * @throws ResourceNotFoundException  If supplierId or any productId is invalid.
+     * @throws ResourceNotFoundException  If supplierId or productId is invalid.
      */
     @Transactional
     public PurchaseOrderResponse createPurchaseOrder(PurchaseOrderRequest request) {
-        if (purchaseOrderRepository.existsByPoNumber(request.getPoNumber())) {
-            throw new DuplicateResourceException("PurchaseOrder", "poNumber", request.getPoNumber());
+        String poNumber = (request.getPoNumber() != null && !request.getPoNumber().isBlank())
+                ? request.getPoNumber().trim().toUpperCase()
+                : "PO-" + System.currentTimeMillis();
+
+        if (purchaseOrderRepository.existsByPoNumber(poNumber)) {
+            throw new DuplicateResourceException("PurchaseOrder", "poNumber", poNumber);
         }
 
         Supplier supplier = supplierRepository.findById(request.getSupplierId())
                 .orElseThrow(() -> new ResourceNotFoundException("Supplier", "id", request.getSupplierId()));
 
+        Product product = productRepository.findById(request.getProductId())
+                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", request.getProductId()));
+
         LocalDate orderDate = request.getOrderDate() != null ? request.getOrderDate() : LocalDate.now();
         LocalDate expectedDeliveryDate = request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7);
 
+        BigDecimal totalAmount = request.getOrderedQuantity().multiply(request.getUnitPrice());
+
         PurchaseOrder purchaseOrder = PurchaseOrder.builder()
-                .poNumber(request.getPoNumber().trim().toUpperCase())
+                .poNumber(poNumber)
                 .supplier(supplier)
+                .product(product)
+                .orderedQuantity(request.getOrderedQuantity())
+                .unit(request.getUnit() != null ? request.getUnit() : product.getUnitOfMeasure())
+                .unitPrice(request.getUnitPrice())
+                .totalAmount(totalAmount)
                 .orderDate(orderDate)
                 .expectedDeliveryDate(expectedDeliveryDate)
                 .status(PurchaseOrderStatus.APPROVED)
                 .currency(request.getCurrency() != null ? request.getCurrency().trim().toUpperCase() : "USD")
                 .notes(request.getNotes())
-                .items(new ArrayList<>())
                 .build();
 
-        BigDecimal totalAmount = BigDecimal.ZERO;
-
-        for (PurchaseOrderItemRequest itemReq : request.getItems()) {
-            Product product = productRepository.findById(itemReq.getProductId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Product", "id", itemReq.getProductId()));
-
-            BigDecimal itemTotal = itemReq.getOrderedQuantity().multiply(itemReq.getUnitPrice());
-            totalAmount = totalAmount.add(itemTotal);
-
-            PurchaseOrderItem item = PurchaseOrderItem.builder()
-                    .purchaseOrder(purchaseOrder)
-                    .product(product)
-                    .orderedQuantity(itemReq.getOrderedQuantity())
-                    .unit(itemReq.getUnit() != null ? itemReq.getUnit() : product.getUnitOfMeasure())
-                    .unitPrice(itemReq.getUnitPrice())
-                    .totalPrice(itemTotal)
-                    .notes(itemReq.getNotes())
-                    .build();
-
-            purchaseOrder.getItems().add(item);
-        }
-
-        purchaseOrder.setTotalAmount(totalAmount);
         PurchaseOrder saved = purchaseOrderRepository.save(purchaseOrder);
         return mapToResponse(saved);
     }
@@ -140,35 +126,16 @@ public class PurchaseOrderService {
      * @return The response DTO.
      */
     private PurchaseOrderResponse mapToResponse(PurchaseOrder po) {
-        List<PurchaseOrderItemResponse> itemResponses = po.getItems().stream()
-                .map(item -> PurchaseOrderItemResponse.builder()
-                        .id(item.getId())
-                        .productId(item.getProduct().getId())
-                        .productCode(item.getProduct().getCode())
-                        .productName(item.getProduct().getName())
-                        .orderedQuantity(item.getOrderedQuantity())
-                        .unit(item.getUnit())
-                        .unitPrice(item.getUnitPrice())
-                        .totalPrice(item.getTotalPrice())
-                        .notes(item.getNotes())
-                        .build())
-                .collect(Collectors.toList());
-
         return PurchaseOrderResponse.builder()
                 .id(po.getId())
                 .poNumber(po.getPoNumber())
-                .supplierId(po.getSupplier().getId())
                 .supplierCode(po.getSupplier().getSupplierCode())
-                .supplierName(po.getSupplier().getName())
-                .orderDate(po.getOrderDate())
-                .expectedDeliveryDate(po.getExpectedDeliveryDate())
-                .status(po.getStatus())
+                .productCode(po.getProduct().getCode())
+                .orderedQuantity(po.getOrderedQuantity())
+                .unit(po.getUnit())
+                .unitPrice(po.getUnitPrice())
                 .totalAmount(po.getTotalAmount())
-                .currency(po.getCurrency())
-                .notes(po.getNotes())
-                .items(itemResponses)
-                .createdAt(po.getCreatedAt())
-                .updatedAt(po.getUpdatedAt())
+                .status(po.getStatus())
                 .build();
     }
 }

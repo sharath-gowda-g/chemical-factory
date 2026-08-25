@@ -4,7 +4,6 @@ import com.zs.sales.model.SalesOrder;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -28,12 +27,4 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
      * @return Optional containing the SalesOrder if found.
      */
     Optional<SalesOrder> findByOrderNumber(String orderNumber);
-
-    /**
-     * Finds all sales orders placed by a specific customer.
-     *
-     * @param customerId The customer database ID.
-     * @return List of matching SalesOrders.
-     */
-    List<SalesOrder> findByCustomerId(Long customerId);
 }

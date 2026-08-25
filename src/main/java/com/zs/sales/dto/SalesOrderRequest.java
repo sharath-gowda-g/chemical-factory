@@ -1,17 +1,16 @@
 package com.zs.sales.dto;
 
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
+import com.zs.common.enums.UnitOfMeasure;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.List;
 
 @Getter
 @Setter
@@ -20,11 +19,23 @@ import java.util.List;
 @Builder
 public class SalesOrderRequest {
 
-    @NotBlank(message = "Order number is required")
     private String orderNumber;
 
     @NotNull(message = "Customer ID is required")
     private Long customerId;
+
+    @NotNull(message = "Product ID is required")
+    private Long productId;
+
+    @NotNull(message = "Ordered quantity is required")
+    @Positive(message = "Ordered quantity must be greater than zero")
+    private BigDecimal orderedQuantity;
+
+    private UnitOfMeasure unit;
+
+    @NotNull(message = "Unit price is required")
+    @Positive(message = "Unit price must be greater than zero")
+    private BigDecimal unitPrice;
 
     private LocalDate orderDate;
     private LocalDate expectedDeliveryDate;
@@ -32,8 +43,5 @@ public class SalesOrderRequest {
     @Builder.Default
     private String currency = "USD";
 
-
-    @NotEmpty(message = "Sales order must contain at least one line item")
-    @Valid
-    private List<SalesOrderItemRequest> items;
+    private String notes;
 }

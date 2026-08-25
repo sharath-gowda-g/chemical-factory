@@ -38,6 +38,10 @@ public class CustomerController {
      */
     @PostMapping
     @Operation(summary = "Create a new customer")
+    // ResponseEntity = complete HTTP response
+    // ApiResponse = standard API response wrapper
+    // CustomerResponse = actual customer data
+    // So: HTTP response → API wrapper → customer data
     public ResponseEntity<ApiResponse<CustomerResponse>> createCustomer(@Valid @RequestBody CustomerRequest request) {
         CustomerResponse response = customerService.createCustomer(request);
         return new ResponseEntity<>(ApiResponse.created(response, "Customer created successfully"), HttpStatus.CREATED);

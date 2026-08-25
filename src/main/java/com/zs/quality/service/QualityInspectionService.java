@@ -46,12 +46,16 @@ public class QualityInspectionService {
      */
     @Transactional
     public QualityInspectionResponse createInspection(QualityInspectionRequest request) {
-        if (qualityInspectionRepository.existsByInspectionNumber(request.getInspectionNumber())) {
-            throw new DuplicateResourceException("QualityInspection", "inspectionNumber", request.getInspectionNumber());
-        }
-
         MaterialLot lot = materialLotRepository.findById(request.getMaterialLotId())
                 .orElseThrow(() -> new ResourceNotFoundException("MaterialLot", "id", request.getMaterialLotId()));
+
+        String inspectionNumber = (request.getInspectionNumber() != null && !request.getInspectionNumber().isBlank())
+                ? request.getInspectionNumber().trim().toUpperCase()
+                : "QC-" + lot.getLotNumber().replace("LOT-", "");
+
+        if (qualityInspectionRepository.existsByInspectionNumber(inspectionNumber)) {
+            throw new DuplicateResourceException("QualityInspection", "inspectionNumber", inspectionNumber);
+        }
 
         InspectionStatus inspectionStatus = request.getStatus() != null ? request.getStatus() : InspectionStatus.PASSED;
 
@@ -59,7 +63,7 @@ public class QualityInspectionService {
         if (inspectionStatus == InspectionStatus.PASSED) {
             lot.setStatus(LotStatus.RELEASED);
             lot.setLocation("Main Chemical Warehouse Bay-1");
-            coaNumber = "COA-" + request.getInspectionNumber().trim().toUpperCase();
+            coaNumber = "COA-" + inspectionNumber;
 
             Product product = lot.getProduct();
             product.setSafetyStockQuantity(product.getSafetyStockQuantity().add(lot.getQuantity()));
@@ -71,7 +75,7 @@ public class QualityInspectionService {
         materialLotRepository.save(lot);
 
         QualityInspection inspection = QualityInspection.builder()
-                .inspectionNumber(request.getInspectionNumber().trim().toUpperCase())
+                .inspectionNumber(inspectionNumber)
                 .materialLot(lot)
                 .inspectionDate(LocalDate.now())
                 .inspector(request.getInspector() != null ? request.getInspector() : "QC_LAB_ANALYST")
@@ -122,20 +126,10 @@ public class QualityInspectionService {
         return QualityInspectionResponse.builder()
                 .id(qi.getId())
                 .inspectionNumber(qi.getInspectionNumber())
-                .materialLotId(qi.getMaterialLot().getId())
                 .lotNumber(qi.getMaterialLot().getLotNumber())
-                .productId(qi.getMaterialLot().getProduct().getId())
-                .productCode(qi.getMaterialLot().getProduct().getCode())
-                .productName(qi.getMaterialLot().getProduct().getName())
-                .inspectionDate(qi.getInspectionDate())
-                .inspector(qi.getInspector())
                 .status(qi.getStatus())
                 .purityPercentage(qi.getPurityPercentage())
-                .phValue(qi.getPhValue())
                 .certificateOfAnalysisNumber(qi.getCertificateOfAnalysisNumber())
-                .remarks(qi.getRemarks())
-                .createdAt(qi.getCreatedAt())
-                .updatedAt(qi.getUpdatedAt())
                 .build();
     }
 }

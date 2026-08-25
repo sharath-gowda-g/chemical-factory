@@ -22,6 +22,9 @@ public class ErrorResponse {
     private String error;
     private String path;
     private Map<String, String> validationErrors;
+    //name     → "Name is required"
+    //price    → "Price must be greater than zero"
+    //quantity → "Quantity is required"
     @Builder.Default
     private LocalDateTime timestamp = LocalDateTime.now();
 }

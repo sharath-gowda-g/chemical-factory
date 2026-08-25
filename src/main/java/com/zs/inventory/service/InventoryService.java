@@ -1,0 +1,109 @@
+package com.zs.inventory.service;
+
+import com.zs.common.enums.LotStatus;
+import com.zs.common.enums.PurchaseOrderStatus;
+import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.inventory.dto.MaterialLotResponse;
+import com.zs.inventory.dto.ReceiveLotRequest;
+import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.repository.MaterialLotRepository;
+import com.zs.procurement.model.PurchaseOrder;
+import com.zs.procurement.repository.PurchaseOrderRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * Service class for inventory receiving and chemical lot management.
+ */
+@Service
+@RequiredArgsConstructor
+public class InventoryService {
+
+    private final MaterialLotRepository materialLotRepository;
+    private final PurchaseOrderRepository purchaseOrderRepository;
+
+    /**
+     * Receives shipments against a purchase order and creates internal chemical lots in QUARANTINE.
+     *
+     * @param request The receive lot payload containing the purchaseOrderId.
+     * @return List of created MaterialLotResponse objects.
+     */
+    @Transactional
+    public List<MaterialLotResponse> receiveLots(ReceiveLotRequest request) {
+        PurchaseOrder po = purchaseOrderRepository.findById(request.getPurchaseOrderId())
+                .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", "id", request.getPurchaseOrderId()));
+
+        String lotNumber = String.format("LOT-%s-%s",
+                po.getProduct().getCode().replace(" ", "-"),
+                po.getPoNumber().replace(" ", "-"));
+
+        String suppLot = request.getSupplierLotNumber() != null && !request.getSupplierLotNumber().isBlank()
+                ? request.getSupplierLotNumber()
+                : "SUPP-" + po.getSupplier().getSupplierCode() + "-LOT";
+
+        MaterialLot lot = MaterialLot.builder()
+                .lotNumber(lotNumber)
+                .supplierLotNumber(suppLot)
+                .product(po.getProduct())
+                .purchaseOrder(po)
+                .quantity(po.getOrderedQuantity())
+                .unit(po.getUnit())
+                .status(LotStatus.QUARANTINE)
+                .location("Quarantine Warehouse Zone")
+                .build();
+
+        MaterialLot saved = materialLotRepository.save(lot);
+
+        po.setStatus(PurchaseOrderStatus.RECEIVED);
+        purchaseOrderRepository.save(po);
+
+        List<MaterialLotResponse> createdLots = new ArrayList<>();
+        createdLots.add(mapLotToResponse(saved));
+        return createdLots;
+    }
+
+    /**
+     * Retrieves a chemical lot by its database ID.
+     *
+     * @param id The MaterialLot ID.
+     * @return MaterialLotResponse.
+     */
+    @Transactional(readOnly = true)
+    public MaterialLotResponse getLotById(Long id) {
+        MaterialLot lot = materialLotRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("MaterialLot", "id", id));
+        return mapLotToResponse(lot);
+    }
+
+    /**
+     * Lists all chemical lots across the factory.
+     *
+     * @return List of MaterialLotResponses.
+     */
+    @Transactional(readOnly = true)
+    public List<MaterialLotResponse> getAllLots() {
+        return materialLotRepository.findAll().stream()
+                .map(this::mapLotToResponse)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Maps MaterialLot entity to response DTO.
+     */
+    public MaterialLotResponse mapLotToResponse(MaterialLot lot) {
+        return MaterialLotResponse.builder()
+                .id(lot.getId())
+                .lotNumber(lot.getLotNumber())
+                .productCode(lot.getProduct().getCode())
+                .quantity(lot.getQuantity())
+                .unit(lot.getUnit())
+                .status(lot.getStatus())
+                .location(lot.getLocation())
+                .build();
+    }
+}

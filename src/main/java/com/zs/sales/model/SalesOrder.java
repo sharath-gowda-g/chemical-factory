@@ -1,9 +1,10 @@
 package com.zs.sales.model;
 
 import com.zs.common.enums.SalesOrderStatus;
+import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
 import com.zs.customer.model.Customer;
-import jakarta.persistence.CascadeType;
+import com.zs.product.model.Product;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -11,7 +12,6 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -21,8 +21,6 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
 
 @Entity
 @Table(name = "sales_orders")
@@ -40,6 +38,23 @@ public class SalesOrder extends BaseEntity {
     @JoinColumn(name = "customer_id", nullable = false)
     private Customer customer;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "product_id", nullable = false)
+    private Product product;
+
+    @Column(name = "ordered_quantity", precision = 15, scale = 4, nullable = false)
+    private BigDecimal orderedQuantity;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "unit", nullable = false, length = 30)
+    private UnitOfMeasure unit;
+
+    @Column(name = "unit_price", precision = 15, scale = 4, nullable = false)
+    private BigDecimal unitPrice;
+
+    @Column(name = "total_amount", precision = 15, scale = 2, nullable = false)
+    private BigDecimal totalAmount;
+
     @Column(name = "order_date", nullable = false)
     private LocalDate orderDate;
 
@@ -47,20 +62,17 @@ public class SalesOrder extends BaseEntity {
     private LocalDate expectedDeliveryDate;
 
     @Enumerated(EnumType.STRING)
+    @Builder.Default
     @Column(name = "status", nullable = false, length = 30)
-    private SalesOrderStatus status;
+    private SalesOrderStatus status = SalesOrderStatus.CONFIRMED;
 
-    @Column(name = "total_amount", precision = 15, scale = 2)
-    private BigDecimal totalAmount;
-
+    @Builder.Default
     @Column(name = "currency", length = 10)
-    private String currency;
+    private String currency = "USD";
 
     @Column(name = "shipping_address", length = 500)
     private String shippingAddress;
 
-
-    @Builder.Default
-    @OneToMany(mappedBy = "salesOrder", cascade = CascadeType.ALL, orphanRemoval = true)
-    private List<SalesOrderItem> items = new ArrayList<>();
+    @Column(name = "notes", length = 500)
+    private String notes;
 }

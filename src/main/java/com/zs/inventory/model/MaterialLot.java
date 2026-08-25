@@ -40,8 +40,8 @@ public class MaterialLot extends BaseEntity {
     private Product product;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "goods_receipt_id")
-    private GoodsReceipt goodsReceipt;
+    @JoinColumn(name = "purchase_order_id")
+    private com.zs.procurement.model.PurchaseOrder purchaseOrder;
 
     @Column(name = "quantity", nullable = false, precision = 15, scale = 4)
     private BigDecimal quantity;
