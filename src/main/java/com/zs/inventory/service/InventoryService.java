@@ -28,13 +28,13 @@ public class InventoryService {
     private final PurchaseOrderRepository purchaseOrderRepository;
 
     /**
-     * Receives shipments against a purchase order and creates internal chemical lots in QUARANTINE.
+     * Receives shipment against a purchase order and creates an internal chemical lot in QUARANTINE.
      *
      * @param request The receive lot payload containing the purchaseOrderId.
-     * @return List of created MaterialLotResponse objects.
+     * @return Created MaterialLotResponse object.
      */
     @Transactional
-    public List<MaterialLotResponse> receiveLots(ReceiveLotRequest request) {
+    public MaterialLotResponse receiveLot(ReceiveLotRequest request) {
         PurchaseOrder po = purchaseOrderRepository.findById(request.getPurchaseOrderId())
                 .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", "id", request.getPurchaseOrderId()));
 
@@ -42,13 +42,8 @@ public class InventoryService {
                 po.getProduct().getCode().replace(" ", "-"),
                 po.getPoNumber().replace(" ", "-"));
 
-        String suppLot = request.getSupplierLotNumber() != null && !request.getSupplierLotNumber().isBlank()
-                ? request.getSupplierLotNumber()
-                : "SUPP-" + po.getSupplier().getSupplierCode() + "-LOT";
-
         MaterialLot lot = MaterialLot.builder()
                 .lotNumber(lotNumber)
-                .supplierLotNumber(suppLot)
                 .product(po.getProduct())
                 .purchaseOrder(po)
                 .quantity(po.getOrderedQuantity())
@@ -62,9 +57,7 @@ public class InventoryService {
         po.setStatus(PurchaseOrderStatus.RECEIVED);
         purchaseOrderRepository.save(po);
 
-        List<MaterialLotResponse> createdLots = new ArrayList<>();
-        createdLots.add(mapLotToResponse(saved));
-        return createdLots;
+        return mapLotToResponse(saved);
     }
 
     /**

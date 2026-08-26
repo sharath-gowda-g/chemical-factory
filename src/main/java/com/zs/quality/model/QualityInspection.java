@@ -43,7 +43,7 @@ public class QualityInspection extends BaseEntity {
     @Column(name = "inspector", length = 100)
     private String inspector = "QC_ANALYST";
 
-    @Enumerated(EnumType.STRING)
+    @Enumerated(EnumType.STRING)//@Enumerated is used to map a Java enum
     @Builder.Default
     @Column(name = "status", nullable = false, length = 30)
     private InspectionStatus status = InspectionStatus.PASSED;

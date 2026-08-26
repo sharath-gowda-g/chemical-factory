@@ -31,9 +31,9 @@ public class InventoryController {
     private final InventoryService inventoryService;
 
     @PostMapping("/receive")
-    @Operation(summary = "Receive shipment from PO into Quarantine", description = "Generates internal chemical lot numbers and places materials into QUARANTINE.")
-    public ResponseEntity<ApiResponse<List<MaterialLotResponse>>> receiveLots(@Valid @RequestBody ReceiveLotRequest request) {
-        List<MaterialLotResponse> response = inventoryService.receiveLots(request);
+    @Operation(summary = "Receive shipment from PO into Quarantine", description = "Generates internal chemical lot number and places materials into QUARANTINE.")
+    public ResponseEntity<ApiResponse<MaterialLotResponse>> receiveLot(@Valid @RequestBody ReceiveLotRequest request) {
+        MaterialLotResponse response = inventoryService.receiveLot(request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.created(response, "Materials received into Quarantine successfully"));
     }

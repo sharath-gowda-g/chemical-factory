@@ -16,6 +16,4 @@ public class ReceiveLotRequest {
 
     @NotNull(message = "Purchase Order ID is required")
     private Long purchaseOrderId;
-
-    private String supplierLotNumber;
 }

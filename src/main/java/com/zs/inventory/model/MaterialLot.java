@@ -3,6 +3,7 @@ package com.zs.inventory.model;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
+import com.zs.procurement.model.PurchaseOrder;
 import com.zs.product.model.Product;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -32,16 +33,13 @@ public class MaterialLot extends BaseEntity {
     @Column(name = "lot_number", nullable = false, unique = true, length = 60)
     private String lotNumber;
 
-    @Column(name = "supplier_lot_number", length = 100)
-    private String supplierLotNumber;
-
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "product_id", nullable = false)
     private Product product;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "purchase_order_id")
-    private com.zs.procurement.model.PurchaseOrder purchaseOrder;
+    private PurchaseOrder purchaseOrder;
 
     @Column(name = "quantity", nullable = false, precision = 15, scale = 4)
     private BigDecimal quantity;

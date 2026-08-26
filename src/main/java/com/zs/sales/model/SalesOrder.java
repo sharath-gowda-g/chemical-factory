@@ -34,7 +34,7 @@ public class SalesOrder extends BaseEntity {
     @Column(name = "order_number", nullable = false, unique = true, length = 50)
     private String orderNumber;
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    @ManyToOne(fetch = FetchType.LAZY)//Loads the related entity immediately every single time whether you need it or not
     @JoinColumn(name = "customer_id", nullable = false)
     private Customer customer;
 

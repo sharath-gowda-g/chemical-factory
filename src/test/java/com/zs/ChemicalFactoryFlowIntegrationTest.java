@@ -198,7 +198,6 @@ public class ChemicalFactoryFlowIntegrationTest {
         // One-Click receiving of Purchase Order shipment directly into Quarantine
         ReceiveLotRequest receiveRequest = ReceiveLotRequest.builder()
                 .purchaseOrderId(createdPurchaseOrderId)
-                .supplierLotNumber("SUPP-BATCH-" + RUN_ID)
                 .build();
 
         MvcResult result = mockMvc.perform(post("/api/v1/inventory/receive")
@@ -206,12 +205,11 @@ public class ChemicalFactoryFlowIntegrationTest {
                         .content(objectMapper.writeValueAsString(receiveRequest)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.success", is(true)))
-                .andExpect(jsonPath("$.data", hasSize(1)))
-                .andExpect(jsonPath("$.data[0].status", is("QUARANTINE"))) // Verified Quarantine!
-                .andExpect(jsonPath("$.data[0].quantity", is(800.00)))
+                .andExpect(jsonPath("$.data.status", is("QUARANTINE"))) // Verified Quarantine!
+                .andExpect(jsonPath("$.data.quantity", is(800.00)))
                 .andReturn();
 
-        Number lotId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.data[0].id");
+        Number lotId = com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.data.id");
         createdMaterialLotId = lotId.longValue();
     }
 
