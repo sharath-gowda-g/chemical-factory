@@ -1,0 +1,987 @@
+/**
+ * Chemical Factory — Enterprise Operations Console
+ * Vanilla JS Application communicating with Spring Boot REST APIs
+ */
+
+const API_BASE = '/api/v1';
+
+class ChemicalFactoryApp {
+    constructor() {
+        this.products = [];
+        this.customers = [];
+        this.suppliers = [];
+        this.salesOrders = [];
+        this.purchaseOrders = [];
+        this.materialLots = [];
+        this.qcInspections = [];
+        this.materialRequirements = [];
+        this.currentLotFilter = 'ALL';
+        
+        // Search filters
+        this.searchTerm = {
+            products: '',
+            sales: '',
+            po: '',
+            lots: '',
+            qc: ''
+        };
+
+        // Auto Refresh
+        this.autoRefreshInterval = null;
+
+        this.init();
+    }
+
+    async init() {
+        this.bindEvents();
+        await this.loadAllData();
+        this.setupAutoRefresh();
+        this.updateConnectionStatus(true);
+    }
+
+    // --- Event Bindings ---
+    bindEvents() {
+        // Tab Navigation
+        document.querySelectorAll('.nav-item').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tab = btn.dataset.tab;
+                this.switchTab(tab);
+            });
+        });
+
+        // Pipeline Jump Links
+        document.querySelectorAll('.step-card').forEach(card => {
+            card.addEventListener('click', () => {
+                const targetTab = card.dataset.jump;
+                if (targetTab) this.switchTab(targetTab);
+            });
+        });
+
+        // Sync Data Button
+        document.getElementById('btnRefreshAll')?.addEventListener('click', () => {
+            this.loadAllData();
+            this.showToast('Data refreshed successfully', 'info');
+        });
+
+        // Auto Refresh Toggle
+        document.getElementById('chkAutoRefresh')?.addEventListener('change', (e) => {
+            if (e.target.checked) {
+                this.setupAutoRefresh();
+                this.showToast('Live Sync enabled (10s)', 'info');
+            } else {
+                this.clearAutoRefresh();
+                this.showToast('Live Sync paused', 'info');
+            }
+        });
+
+        // Clear Logs
+        document.getElementById('btnClearLogs')?.addEventListener('click', () => {
+            const logs = document.getElementById('activityLogs');
+            if (logs) logs.innerHTML = '<div class="log-entry log-info"><span class="log-time">Now</span><span class="log-msg">Logs cleared.</span></div>';
+        });
+
+        // Automated Flow Simulation
+        document.getElementById('btnSimulateFlow')?.addEventListener('click', () => this.runSimulation());
+
+        // Inventory Lot Filter Buttons
+        document.querySelectorAll('.lot-filter').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.lot-filter').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                this.currentLotFilter = btn.dataset.filter;
+                this.renderInventory();
+            });
+        });
+
+        // Search Inputs
+        document.getElementById('searchProducts')?.addEventListener('input', (e) => {
+            this.searchTerm.products = e.target.value.toLowerCase().trim();
+            this.renderProducts();
+        });
+        document.getElementById('searchSales')?.addEventListener('input', (e) => {
+            this.searchTerm.sales = e.target.value.toLowerCase().trim();
+            this.renderSalesOrders();
+        });
+        document.getElementById('searchPo')?.addEventListener('input', (e) => {
+            this.searchTerm.po = e.target.value.toLowerCase().trim();
+            this.renderProcurement();
+        });
+        document.getElementById('searchLots')?.addEventListener('input', (e) => {
+            this.searchTerm.lots = e.target.value.toLowerCase().trim();
+            this.renderInventory();
+        });
+        document.getElementById('searchQc')?.addEventListener('input', (e) => {
+            this.searchTerm.qc = e.target.value.toLowerCase().trim();
+            this.renderQuality();
+        });
+
+        // Modal Openers
+        document.getElementById('btnOpenProductModal')?.addEventListener('click', () => this.openModal('modalProduct'));
+        document.getElementById('btnOpenCustomerModal')?.addEventListener('click', () => this.openModal('modalCustomer'));
+        document.getElementById('btnOpenSupplierModal')?.addEventListener('click', () => this.openModal('modalSupplier'));
+        document.getElementById('btnOpenSalesModal')?.addEventListener('click', () => this.openSalesModal());
+        document.getElementById('btnOpenPoModal')?.addEventListener('click', () => this.openPoModal());
+        document.getElementById('btnOpenQcModal')?.addEventListener('click', () => this.openQcModal());
+
+        // Form Submissions
+        document.getElementById('formProduct')?.addEventListener('submit', (e) => this.handleProductSubmit(e));
+        document.getElementById('formCustomer')?.addEventListener('submit', (e) => this.handleCustomerSubmit(e));
+        document.getElementById('formSupplier')?.addEventListener('submit', (e) => this.handleSupplierSubmit(e));
+        document.getElementById('formSalesOrder')?.addEventListener('submit', (e) => this.handleSalesOrderSubmit(e));
+        document.getElementById('formPurchaseOrder')?.addEventListener('submit', (e) => this.handlePoSubmit(e));
+        document.getElementById('formQcInspection')?.addEventListener('submit', (e) => this.handleQcSubmit(e));
+
+        // Smart QC Purity Slider/Input validation
+        document.getElementById('qcPurity')?.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value || 0);
+            const verdictSelect = document.getElementById('qcVerdict');
+            if (verdictSelect) {
+                verdictSelect.value = val >= 95.0 ? 'PASSED' : 'FAILED';
+            }
+        });
+
+        // Dynamic Sales Order total calculation
+        const qtyInput = document.getElementById('soQuantity');
+        const priceInput = document.getElementById('soUnitPrice');
+        const updateTotal = () => {
+            const q = parseFloat(qtyInput?.value || 0);
+            const p = parseFloat(priceInput?.value || 0);
+            const el = document.getElementById('soCalculatedTotal');
+            if (el) el.innerText = `$${(q * p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        };
+        qtyInput?.addEventListener('input', updateTotal);
+        priceInput?.addEventListener('input', updateTotal);
+
+        // Click outside modals to close
+        document.querySelectorAll('.modal-overlay').forEach(overlay => {
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) {
+                    this.closeModal(overlay.id);
+                }
+            });
+        });
+
+        // Escape key to close any active modal
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                document.querySelectorAll('.modal-overlay.active').forEach(modal => {
+                    this.closeModal(modal.id);
+                });
+            }
+        });
+    }
+
+    setupAutoRefresh() {
+        this.clearAutoRefresh();
+        this.autoRefreshInterval = setInterval(() => {
+            // Only auto-refresh if no modal is currently open to avoid resetting form inputs
+            const activeModal = document.querySelector('.modal-overlay.active');
+            if (!activeModal) {
+                this.loadAllData(true);
+            }
+        }, 10000);
+    }
+
+    clearAutoRefresh() {
+        if (this.autoRefreshInterval) {
+            clearInterval(this.autoRefreshInterval);
+            this.autoRefreshInterval = null;
+        }
+    }
+
+    switchTab(tabId) {
+        // Update navigation buttons
+        document.querySelectorAll('.nav-item').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.tab === tabId);
+        });
+
+        // Update tab panes
+        document.querySelectorAll('.tab-pane').forEach(pane => {
+            pane.classList.toggle('active', pane.id === `tab-${tabId}`);
+        });
+
+        // Update header descriptions
+        const titles = {
+            dashboard: ['Operations Dashboard', 'Monitor chemical manufacturing flow, shortage alerts, and quality compliance'],
+            products: ['Chemical Products & Raw Materials', 'Manage chemical SKU catalog, safety thresholds, and active formulas'],
+            partners: ['Customer & Supplier Registry', 'Accounts placing chemical demand and certified raw material vendors'],
+            sales: ['Customer Sales Orders (Demand Intake)', 'Track sales contracts triggering MRP calculations and production'],
+            procurement: ['Material Requirement Planning (MRP) & Purchase Orders', 'Auto-calculate shortages and issue approved supplier replenishment POs'],
+            inventory: ['Factory Inventory & Quarantine Bay', 'Segregation zone for incoming raw chemicals and released active stock'],
+            quality: ['Quality Control (QC) & COA Lab', 'Perform analytical assay tests, verify purity/pH, and issue release certificates']
+        };
+
+        if (titles[tabId]) {
+            document.getElementById('pageTitle').innerText = titles[tabId][0];
+            document.getElementById('pageDescription').innerText = titles[tabId][1];
+        }
+    }
+
+    // --- API Fetch Helper ---
+    async api(endpoint, options = {}) {
+        try {
+            const res = await fetch(`${API_BASE}${endpoint}`, {
+                headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+                ...options
+            });
+            const json = await res.json();
+            if (!res.ok) {
+                const msg = json.message || json.errors?.join(', ') || 'API request failed';
+                throw new Error(msg);
+            }
+            return json.data;
+        } catch (err) {
+            this.showToast(err.message, 'error');
+            this.logActivity(`Error on ${endpoint}: ${err.message}`, 'danger');
+            throw err;
+        }
+    }
+
+    // --- Load All Data ---
+    async loadAllData(silent = false) {
+        try {
+            const [products, customers, suppliers, salesOrders, purchaseOrders, lots, qc, mrp] = await Promise.allSettled([
+                this.api('/products'),
+                this.api('/customers'),
+                this.api('/suppliers'),
+                this.api('/sales-orders'),
+                this.api('/purchase-orders'),
+                this.api('/inventory/lots'),
+                this.api('/qc-inspections'),
+                this.api('/material-requirements')
+            ]);
+
+            if (products.status === 'fulfilled') this.products = products.value || [];
+            if (customers.status === 'fulfilled') this.customers = customers.value || [];
+            if (suppliers.status === 'fulfilled') this.suppliers = suppliers.value || [];
+            if (salesOrders.status === 'fulfilled') this.salesOrders = salesOrders.value || [];
+            if (purchaseOrders.status === 'fulfilled') this.purchaseOrders = purchaseOrders.value || [];
+            if (lots.status === 'fulfilled') this.materialLots = lots.value || [];
+            if (qc.status === 'fulfilled') this.qcInspections = qc.value || [];
+            if (mrp.status === 'fulfilled') this.materialRequirements = mrp.value || [];
+
+            this.renderAll();
+            this.updateConnectionStatus(true);
+        } catch (err) {
+            console.error('Error loading factory data:', err);
+            this.updateConnectionStatus(false);
+        }
+    }
+
+    // --- Render Functions ---
+    renderAll() {
+        this.renderKPIs();
+        this.renderDashboardLots();
+        this.renderProducts();
+        this.renderPartners();
+        this.renderSalesOrders();
+        this.renderProcurement();
+        this.renderInventory();
+        this.renderQuality();
+    }
+
+    renderKPIs() {
+        document.getElementById('kpiProducts').innerText = this.products.length;
+        document.getElementById('kpiPartners').innerText = `${this.customers.length} / ${this.suppliers.length}`;
+        document.getElementById('kpiSalesOrders').innerText = this.salesOrders.length;
+        document.getElementById('kpiPurchaseOrders').innerText = this.purchaseOrders.length;
+
+        const quarantined = this.materialLots.filter(l => l.status === 'QUARANTINE').length;
+        const released = this.materialLots.filter(l => l.status === 'RELEASED').length;
+
+        document.getElementById('kpiQuarantinedLots').innerText = quarantined;
+        document.getElementById('kpiReleasedLots').innerText = released;
+        document.getElementById('kpiCoaCount').innerText = this.qcInspections.filter(q => q.status === 'PASSED').length;
+    }
+
+    renderDashboardLots() {
+        const tbody = document.querySelector('#dashboardLotsTable tbody');
+        if (!tbody) return;
+
+        if (this.materialLots.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No chemical lots in factory inventory yet.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = this.materialLots.slice(0, 5).map(lot => `
+            <tr>
+                <td class="mono font-bold">${lot.lotNumber}</td>
+                <td><span class="badge badge-info">${lot.productCode || 'N/A'}</span></td>
+                <td>${lot.quantity} ${lot.unit || ''}</td>
+                <td>${this.getStatusBadge(lot.status)}</td>
+                <td><span class="mono">${lot.location || 'N/A'}</span></td>
+            </tr>
+        `).join('');
+    }
+
+    renderProducts() {
+        const tbody = document.querySelector('#productsTable tbody');
+        if (!tbody) return;
+
+        let filtered = this.products;
+        if (this.searchTerm.products) {
+            filtered = filtered.filter(p => 
+                p.code.toLowerCase().includes(this.searchTerm.products) || 
+                p.name.toLowerCase().includes(this.searchTerm.products)
+            );
+        }
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted">No matching chemicals found. <button class="btn btn-outline btn-sm ml-2" onclick="app.openModal('modalProduct')">+ Add Chemical</button></td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(p => `
+            <tr>
+                <td class="mono">${p.id}</td>
+                <td class="mono"><strong>${p.code}</strong></td>
+                <td>${p.name}</td>
+                <td><span class="badge badge-info">${p.unitOfMeasure}</span></td>
+                <td>${p.safetyStockQuantity || 0}</td>
+                <td>$${parseFloat(p.standardCost || 0).toFixed(2)}</td>
+                <td>${p.isActive ? '<span class="badge badge-success">ACTIVE</span>' : '<span class="badge badge-danger">INACTIVE</span>'}</td>
+            </tr>
+        `).join('');
+    }
+
+    renderPartners() {
+        // Customers
+        const custTbody = document.querySelector('#customersTable tbody');
+        if (custTbody) {
+            if (this.customers.length === 0) {
+                custTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No customers registered.</td></tr>';
+            } else {
+                custTbody.innerHTML = this.customers.map(c => `
+                    <tr>
+                        <td class="mono"><strong>${c.customerCode}</strong></td>
+                        <td>${c.name}</td>
+                        <td>${c.email || '—'}</td>
+                        <td>${c.address || '—'}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        // Suppliers
+        const suppTbody = document.querySelector('#suppliersTable tbody');
+        if (suppTbody) {
+            if (this.suppliers.length === 0) {
+                suppTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No suppliers registered.</td></tr>';
+            } else {
+                suppTbody.innerHTML = this.suppliers.map(s => `
+                    <tr>
+                        <td class="mono"><strong>${s.supplierCode}</strong></td>
+                        <td>${s.name}</td>
+                        <td>${s.email || '—'}</td>
+                        <td>${s.isApproved ? '<span class="badge badge-success">APPROVED</span>' : '<span class="badge badge-warning">AUDIT REQUIRED</span>'}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+    }
+
+    renderSalesOrders() {
+        const tbody = document.querySelector('#salesOrdersTable tbody');
+        if (!tbody) return;
+
+        let filtered = this.salesOrders;
+        if (this.searchTerm.sales) {
+            filtered = filtered.filter(so => 
+                so.orderNumber.toLowerCase().includes(this.searchTerm.sales) || 
+                so.customerCode.toLowerCase().includes(this.searchTerm.sales) ||
+                so.productCode.toLowerCase().includes(this.searchTerm.sales)
+            );
+        }
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No sales orders found.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(so => `
+            <tr>
+                <td class="mono"><strong>${so.orderNumber}</strong></td>
+                <td>${so.customerCode}</td>
+                <td><span class="badge badge-info">${so.productCode}</span></td>
+                <td><strong>${so.orderedQuantity} ${so.unit || ''}</strong></td>
+                <td>$${parseFloat(so.unitPrice || 0).toFixed(2)}</td>
+                <td><strong>$${parseFloat(so.totalAmount || 0).toFixed(2)}</strong></td>
+                <td>${this.getStatusBadge(so.status)}</td>
+                <td>
+                    <button class="btn btn-outline btn-sm" onclick="app.checkMrp(${so.id})">
+                        ⚡ Check MRP
+                    </button>
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    renderProcurement() {
+        // MRP Shortages
+        const mrpTbody = document.querySelector('#mrpTable tbody');
+        if (mrpTbody) {
+            if (this.materialRequirements.length === 0) {
+                mrpTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No shortages calculated yet. Click "⚡ Check MRP" on any Sales Order.</td></tr>';
+            } else {
+                mrpTbody.innerHTML = this.materialRequirements.map(m => `
+                    <tr>
+                        <td class="mono font-bold">${m.requirementNumber}</td>
+                        <td class="mono">${m.salesOrderNumber}</td>
+                        <td><span class="badge badge-info">${m.productCode}</span></td>
+                        <td>${m.requiredQuantity} ${m.unit || ''}</td>
+                        <td>${m.currentStockQuantity} ${m.unit || ''}</td>
+                        <td><strong class="text-warning">${m.shortageQuantity} ${m.unit || ''}</strong></td>
+                        <td>${this.getStatusBadge(m.status)}</td>
+                        <td>
+                            <button class="btn btn-primary btn-sm" onclick="app.openPoModalWithShortage('${m.productCode}', ${m.shortageQuantity})">
+                                + Issue PO
+                            </button>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        // Purchase Orders
+        const poTbody = document.querySelector('#purchaseOrdersTable tbody');
+        if (poTbody) {
+            let filtered = this.purchaseOrders;
+            if (this.searchTerm.po) {
+                filtered = filtered.filter(po => 
+                    po.poNumber.toLowerCase().includes(this.searchTerm.po) || 
+                    po.supplierCode.toLowerCase().includes(this.searchTerm.po) ||
+                    po.productCode.toLowerCase().includes(this.searchTerm.po)
+                );
+            }
+
+            if (filtered.length === 0) {
+                poTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No purchase orders found.</td></tr>';
+            } else {
+                poTbody.innerHTML = filtered.map(po => `
+                    <tr>
+                        <td class="mono"><strong>${po.poNumber}</strong></td>
+                        <td>${po.supplierCode}</td>
+                        <td><span class="badge badge-info">${po.productCode}</span></td>
+                        <td><strong>${po.orderedQuantity} ${po.unit || ''}</strong></td>
+                        <td>$${parseFloat(po.unitPrice || 0).toFixed(2)}</td>
+                        <td><strong>$${parseFloat(po.totalAmount || 0).toFixed(2)}</strong></td>
+                        <td>${this.getStatusBadge(po.status)}</td>
+                        <td>
+                            <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${po.id})">
+                                📥 Receive into Quarantine
+                            </button>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+        }
+    }
+
+    renderInventory() {
+        const tbody = document.querySelector('#inventoryTable tbody');
+        if (!tbody) return;
+
+        let filtered = this.materialLots;
+        if (this.currentLotFilter !== 'ALL') {
+            filtered = this.materialLots.filter(l => l.status === this.currentLotFilter);
+        }
+
+        if (this.searchTerm.lots) {
+            filtered = filtered.filter(l => 
+                l.lotNumber.toLowerCase().includes(this.searchTerm.lots) || 
+                l.productCode.toLowerCase().includes(this.searchTerm.lots) ||
+                l.location.toLowerCase().includes(this.searchTerm.lots)
+            );
+        }
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No chemical lots found matching your filter.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(lot => `
+            <tr>
+                <td class="mono"><strong>${lot.lotNumber}</strong></td>
+                <td><span class="badge badge-info">${lot.productCode}</span></td>
+                <td><span class="mono">${lot.location}</span></td>
+                <td><strong>${lot.quantity} ${lot.unit || ''}</strong></td>
+                <td>${this.getStatusBadge(lot.status)}</td>
+                <td>
+                    ${lot.status === 'QUARANTINE' ? `
+                        <button class="btn btn-primary btn-sm" onclick="app.openQcModalWithLot(${lot.id})">
+                            🔬 Send to QC Lab
+                        </button>
+                    ` : '<span class="text-muted">—</span>'}
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    renderQuality() {
+        const tbody = document.querySelector('#qcTable tbody');
+        if (!tbody) return;
+
+        let filtered = this.qcInspections;
+        if (this.searchTerm.qc) {
+            filtered = filtered.filter(qc => 
+                qc.inspectionNumber.toLowerCase().includes(this.searchTerm.qc) || 
+                qc.lotNumber.toLowerCase().includes(this.searchTerm.qc) ||
+                (qc.certificateOfAnalysisNumber && qc.certificateOfAnalysisNumber.toLowerCase().includes(this.searchTerm.qc))
+            );
+        }
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No QC inspections recorded.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(qc => `
+            <tr>
+                <td class="mono"><strong>${qc.inspectionNumber}</strong></td>
+                <td class="mono">${qc.lotNumber}</td>
+                <td><strong>${qc.purityPercentage || '—'}%</strong></td>
+                <td>${this.getStatusBadge(qc.status)}</td>
+                <td><span class="mono font-bold text-success">${qc.certificateOfAnalysisNumber || '—'}</span></td>
+                <td>
+                    ${qc.certificateOfAnalysisNumber ? `
+                        <button class="btn btn-outline btn-sm" onclick="app.viewCoa('${qc.certificateOfAnalysisNumber}', '${qc.lotNumber}', '${qc.inspectionNumber}', '${qc.purityPercentage}')">
+                            📜 View COA
+                        </button>
+                    ` : '<span class="text-muted">—</span>'}
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    // --- Badges & Formatting ---
+    getStatusBadge(status) {
+        if (!status) return '—';
+        const str = status.toString();
+        if (['RELEASED', 'APPROVED', 'PASSED', 'COMPLETED'].includes(str)) {
+            return `<span class="badge badge-success">${str}</span>`;
+        }
+        if (['QUARANTINE', 'PURCHASE_REQUISITION_RAISED', 'PROCESSING'].includes(str)) {
+            return `<span class="badge badge-warning">${str}</span>`;
+        }
+        if (['REJECTED', 'FAILED', 'CANCELLED'].includes(str)) {
+            return `<span class="badge badge-danger">${str}</span>`;
+        }
+        return `<span class="badge badge-info">${str}</span>`;
+    }
+
+    // --- Modal Helpers ---
+    openModal(modalId) {
+        const el = document.getElementById(modalId);
+        if (el) el.classList.add('active');
+    }
+
+    closeModal(modalId) {
+        const el = document.getElementById(modalId);
+        if (el) el.classList.remove('active');
+    }
+
+    openSalesModal() {
+        const custSelect = document.getElementById('soCustomerId');
+        const prodSelect = document.getElementById('soProductId');
+
+        if (custSelect) {
+            custSelect.innerHTML = this.customers.length > 0 
+                ? this.customers.map(c => `<option value="${c.id}">${c.customerCode} — ${c.name}</option>`).join('')
+                : '<option disabled>No customers registered. Add a customer first.</option>';
+        }
+        if (prodSelect) {
+            prodSelect.innerHTML = this.products.length > 0
+                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name}</option>`).join('')
+                : '<option disabled>No products registered. Add a chemical product first.</option>';
+        }
+
+        this.openModal('modalSalesOrder');
+    }
+
+    openPoModal() {
+        const suppSelect = document.getElementById('poSupplierId');
+        const prodSelect = document.getElementById('poProductId');
+
+        if (suppSelect) {
+            const approved = this.suppliers.filter(s => s.isApproved);
+            suppSelect.innerHTML = approved.length > 0
+                ? approved.map(s => `<option value="${s.id}">${s.supplierCode} — ${s.name}</option>`).join('')
+                : '<option disabled>No approved suppliers. Add or approve a supplier first.</option>';
+        }
+        if (prodSelect) {
+            prodSelect.innerHTML = this.products.length > 0
+                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name}</option>`).join('')
+                : '<option disabled>No products registered.</option>';
+        }
+
+        this.openModal('modalPurchaseOrder');
+    }
+
+    openPoModalWithShortage(productCode, shortageQuantity) {
+        this.openPoModal();
+        const prodSelect = document.getElementById('poProductId');
+        const qtyInput = document.getElementById('poQuantity');
+
+        if (prodSelect) {
+            const prod = this.products.find(p => p.code === productCode);
+            if (prod) prodSelect.value = prod.id;
+        }
+        if (qtyInput && shortageQuantity) {
+            qtyInput.value = shortageQuantity;
+        }
+    }
+
+    openQcModal() {
+        const lotSelect = document.getElementById('qcLotId');
+        if (lotSelect) {
+            const quarantined = this.materialLots.filter(l => l.status === 'QUARANTINE');
+            if (quarantined.length === 0) {
+                lotSelect.innerHTML = this.materialLots.map(l => `<option value="${l.id}">${l.lotNumber} (${l.status})</option>`).join('');
+            } else {
+                lotSelect.innerHTML = quarantined.map(l => `<option value="${l.id}">⚠️ ${l.lotNumber} (${l.productCode} - ${l.quantity} ${l.unit})</option>`).join('');
+            }
+        }
+        this.openModal('modalQcInspection');
+    }
+
+    openQcModalWithLot(lotId) {
+        this.openQcModal();
+        const lotSelect = document.getElementById('qcLotId');
+        if (lotSelect) lotSelect.value = lotId;
+    }
+
+    viewCoa(coaNumber, lotNumber, inspectionNumber, purity) {
+        document.getElementById('coaCertNumber').innerText = coaNumber;
+        document.getElementById('coaLotNumber').innerText = lotNumber;
+        document.getElementById('coaInspectionNumber').innerText = inspectionNumber;
+        document.getElementById('coaPurity').innerText = `${purity}% (Certified High Grade)`;
+        this.openModal('modalCoa');
+    }
+
+    // --- Action Handlers ---
+    async handleProductSubmit(e) {
+        e.preventDefault();
+        const payload = {
+            code: document.getElementById('prodCode').value.trim(),
+            name: document.getElementById('prodName').value.trim(),
+            unitOfMeasure: document.getElementById('prodUom').value,
+            safetyStockQuantity: parseFloat(document.getElementById('prodSafetyStock').value || 0),
+            standardCost: parseFloat(document.getElementById('prodStdCost').value || 0)
+        };
+
+        try {
+            const res = await this.api('/products', { method: 'POST', body: JSON.stringify(payload) });
+            this.showToast(`Chemical ${res.code} created!`, 'success');
+            this.logActivity(`Registered new chemical product: ${res.code} (${res.name})`, 'success');
+            this.closeModal('modalProduct');
+            document.getElementById('formProduct').reset();
+            await this.loadAllData();
+        } catch (err) {}
+    }
+
+    async handleCustomerSubmit(e) {
+        e.preventDefault();
+        const payload = {
+            customerCode: document.getElementById('custCode').value.trim(),
+            name: document.getElementById('custName').value.trim(),
+            email: document.getElementById('custEmail').value.trim(),
+            address: document.getElementById('custAddress').value.trim()
+        };
+
+        try {
+            const res = await this.api('/customers', { method: 'POST', body: JSON.stringify(payload) });
+            this.showToast(`Customer ${res.customerCode} created!`, 'success');
+            this.logActivity(`Onboarded customer: ${res.customerCode} (${res.name})`, 'info');
+            this.closeModal('modalCustomer');
+            document.getElementById('formCustomer').reset();
+            await this.loadAllData();
+        } catch (err) {}
+    }
+
+    async handleSupplierSubmit(e) {
+        e.preventDefault();
+        const payload = {
+            supplierCode: document.getElementById('suppCode').value.trim(),
+            name: document.getElementById('suppName').value.trim(),
+            email: document.getElementById('suppEmail').value.trim(),
+            isApproved: document.getElementById('suppApproved').value === 'true'
+        };
+
+        try {
+            const res = await this.api('/suppliers', { method: 'POST', body: JSON.stringify(payload) });
+            this.showToast(`Supplier ${res.supplierCode} registered!`, 'success');
+            this.logActivity(`Registered chemical supplier: ${res.supplierCode} (Approved: ${res.isApproved})`, 'info');
+            this.closeModal('modalSupplier');
+            document.getElementById('formSupplier').reset();
+            await this.loadAllData();
+        } catch (err) {}
+    }
+
+    async handleSalesOrderSubmit(e) {
+        e.preventDefault();
+        const customerId = parseInt(document.getElementById('soCustomerId').value);
+        const productId = parseInt(document.getElementById('soProductId').value);
+
+        if (isNaN(customerId) || isNaN(productId)) {
+            this.showToast('Please select a valid customer and product.', 'error');
+            return;
+        }
+
+        const payload = {
+            customerId: customerId,
+            productId: productId,
+            orderedQuantity: parseFloat(document.getElementById('soQuantity').value),
+            unitPrice: parseFloat(document.getElementById('soUnitPrice').value)
+        };
+
+        try {
+            const res = await this.api('/sales-orders', { method: 'POST', body: JSON.stringify(payload) });
+            this.showToast(`Sales Order ${res.orderNumber} confirmed!`, 'success');
+            this.logActivity(`Sales order created: ${res.orderNumber} for ${res.orderedQuantity} ${res.unit} of ${res.productCode}`, 'success');
+            this.closeModal('modalSalesOrder');
+            await this.loadAllData();
+        } catch (err) {}
+    }
+
+    async handlePoSubmit(e) {
+        e.preventDefault();
+        const supplierId = parseInt(document.getElementById('poSupplierId').value);
+        const productId = parseInt(document.getElementById('poProductId').value);
+
+        if (isNaN(supplierId) || isNaN(productId)) {
+            this.showToast('Please select a valid supplier and product.', 'error');
+            return;
+        }
+
+        const payload = {
+            supplierId: supplierId,
+            productId: productId,
+            orderedQuantity: parseFloat(document.getElementById('poQuantity').value),
+            unitPrice: parseFloat(document.getElementById('poUnitPrice').value)
+        };
+
+        try {
+            const res = await this.api('/purchase-orders', { method: 'POST', body: JSON.stringify(payload) });
+            this.showToast(`Purchase Order ${res.poNumber} issued!`, 'success');
+            this.logActivity(`Issued Purchase Order ${res.poNumber} to supplier ${res.supplierCode}`, 'info');
+            this.closeModal('modalPurchaseOrder');
+            await this.loadAllData();
+        } catch (err) {}
+    }
+
+    async handleQcSubmit(e) {
+        e.preventDefault();
+        const lotId = parseInt(document.getElementById('qcLotId').value);
+        if (isNaN(lotId)) {
+            this.showToast('Please select a valid lot to inspect.', 'error');
+            return;
+        }
+
+        const payload = {
+            materialLotId: lotId,
+            purityPercentage: parseFloat(document.getElementById('qcPurity').value),
+            phValue: parseFloat(document.getElementById('qcPh').value),
+            inspector: document.getElementById('qcInspector').value,
+            status: document.getElementById('qcVerdict').value
+        };
+
+        try {
+            const res = await this.api('/qc-inspections', { method: 'POST', body: JSON.stringify(payload) });
+            if (res.status === 'PASSED') {
+                this.showToast(`QC PASSED! COA Generated: ${res.certificateOfAnalysisNumber}`, 'success');
+                this.logActivity(`QC Lab PASSED lot ${res.lotNumber}. Minted COA: ${res.certificateOfAnalysisNumber}. Lot RELEASED to warehouse.`, 'success');
+            } else {
+                this.showToast(`QC FAILED. Lot marked REJECTED.`, 'error');
+                this.logActivity(`QC Lab REJECTED lot ${res.lotNumber}. Status set to REJECTED.`, 'danger');
+            }
+            this.closeModal('modalQcInspection');
+            await this.loadAllData();
+        } catch (err) {}
+    }
+
+    async checkMrp(salesOrderId) {
+        try {
+            this.logActivity(`Calculating MRP shortages for Sales Order ID ${salesOrderId}...`, 'info');
+            const data = await this.api(`/material-requirements/${salesOrderId}`);
+            this.showToast(`MRP shortage calculation completed!`, 'info');
+            await this.loadAllData();
+            this.switchTab('procurement');
+        } catch (err) {}
+    }
+
+    async receiveLot(purchaseOrderId) {
+        try {
+            const res = await this.api('/inventory/receive', {
+                method: 'POST',
+                body: JSON.stringify({ purchaseOrderId })
+            });
+            this.showToast(`Shipment received! Lot ${res.lotNumber} placed in QUARANTINE`, 'warning');
+            this.logActivity(`Dock received PO #${purchaseOrderId}. Generated internal lot: ${res.lotNumber} in QUARANTINE_BAY.`, 'warning');
+            await this.loadAllData();
+            this.switchTab('inventory');
+        } catch (err) {}
+    }
+
+    // --- Full 8-Step Automated Simulation ---
+    async runSimulation() {
+        const btn = document.getElementById('btnSimulateFlow');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span>⏳</span> Simulating Flow...';
+        }
+
+        const rand = Math.floor(1000 + Math.random() * 9000);
+        this.logActivity(`--- STARTING 8-STEP FACTORY SIMULATION (RUN #${rand}) ---`, 'info');
+
+        try {
+            // Step 1: Create Product
+            this.showToast('Step 1: Registering Chemical Product...', 'info');
+            const product = await this.api('/products', {
+                method: 'POST',
+                body: JSON.stringify({
+                    code: `CHEM-HEXANE-${rand}`,
+                    name: `Hexane High Purity Solvent #${rand}`,
+                    unitOfMeasure: 'LITER',
+                    safetyStockQuantity: 100,
+                    standardCost: 15.00
+                })
+            });
+            this.logActivity(`[1/8] Product Registered: ${product.code}`, 'success');
+
+            // Step 2: Create Customer
+            this.showToast('Step 2: Onboarding Customer...', 'info');
+            const customer = await this.api('/customers', {
+                method: 'POST',
+                body: JSON.stringify({
+                    customerCode: `CUST-BIO-${rand}`,
+                    name: `Biotech Synthesis Corp #${rand}`,
+                    email: `orders@biotech${rand}.com`,
+                    address: `742 Evergreen Chem Park, Suite ${rand}`
+                })
+            });
+            this.logActivity(`[2/8] Customer Onboarded: ${customer.customerCode}`, 'success');
+
+            // Step 3: Create Supplier
+            this.showToast('Step 3: Registering Approved Supplier...', 'info');
+            const supplier = await this.api('/suppliers', {
+                method: 'POST',
+                body: JSON.stringify({
+                    supplierCode: `SUPP-GLOBAL-${rand}`,
+                    name: `Global Solvents Refinery #${rand}`,
+                    email: `dispatch@globalsolvents${rand}.com`,
+                    isApproved: true
+                })
+            });
+            this.logActivity(`[3/8] Supplier Approved: ${supplier.supplierCode}`, 'success');
+
+            // Step 4: Create Sales Order
+            this.showToast('Step 4: Customer Placing Sales Order...', 'info');
+            const salesOrder = await this.api('/sales-orders', {
+                method: 'POST',
+                body: JSON.stringify({
+                    customerId: customer.id,
+                    productId: product.id,
+                    orderedQuantity: 500,
+                    unitPrice: 32.50
+                })
+            });
+            this.logActivity(`[4/8] Sales Order Confirmed: ${salesOrder.orderNumber} ($${salesOrder.totalAmount})`, 'success');
+
+            // Step 5: Check MRP Shortage
+            this.showToast('Step 5: Running MRP Shortage Analysis...', 'info');
+            const mrp = await this.api(`/material-requirements/${salesOrder.id}`);
+            this.logActivity(`[5/8] MRP Shortage Flagged: 500L deficit calculated for PO replenishment.`, 'warning');
+
+            // Step 6: Create Purchase Order
+            this.showToast('Step 6: Sourcing Raw Materials via PO...', 'info');
+            const po = await this.api('/purchase-orders', {
+                method: 'POST',
+                body: JSON.stringify({
+                    supplierId: supplier.id,
+                    productId: product.id,
+                    orderedQuantity: 500,
+                    unitPrice: 15.00
+                })
+            });
+            this.logActivity(`[6/8] Purchase Order Issued: ${po.poNumber} to ${supplier.supplierCode}`, 'info');
+
+            // Step 7: Receive PO into Quarantine
+            this.showToast('Step 7: Receiving Shipment into Quarantine Bay...', 'warning');
+            const lot = await this.api('/inventory/receive', {
+                method: 'POST',
+                body: JSON.stringify({ purchaseOrderId: po.id })
+            });
+            this.logActivity(`[7/8] Dock Received: Internal lot ${lot.lotNumber} locked in QUARANTINE.`, 'warning');
+
+            // Step 8: QC Lab Assay & COA Release
+            this.showToast('Step 8: QC Lab Chemical Assay & COA Release...', 'info');
+            const qc = await this.api('/qc-inspections', {
+                method: 'POST',
+                body: JSON.stringify({
+                    materialLotId: lot.id,
+                    purityPercentage: 99.7,
+                    phValue: 7.1,
+                    inspector: 'Dr. E. Vance (Chief Chemist)',
+                    status: 'PASSED'
+                })
+            });
+            this.logActivity(`[8/8] QC PASSED! Minted ${qc.certificateOfAnalysisNumber}. Lot RELEASED to active stock!`, 'success');
+
+            this.showToast('🎉 Complete 8-step chemical manufacturing flow verified!', 'success');
+            this.logActivity(`--- SIMULATION #${rand} COMPLETED SUCCESSFULLY ---`, 'success');
+
+            await this.loadAllData();
+            this.switchTab('quality');
+        } catch (err) {
+            this.showToast(`Simulation failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<span>⚡</span> Run Full 8-Step Simulation';
+            }
+        }
+    }
+
+    // --- Helpers ---
+    showToast(message, type = 'info') {
+        const container = document.getElementById('toastContainer');
+        if (!container) return;
+
+        const toast = document.createElement('div');
+        toast.className = `toast toast-${type}`;
+        const icons = { success: '✅', error: '❌', warning: '⚠️', info: 'ℹ️' };
+        toast.innerHTML = `<span>${icons[type] || 'ℹ️'}</span><span>${message}</span>`;
+        container.appendChild(toast);
+
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            setTimeout(() => toast.remove(), 300);
+        }, 4000);
+    }
+
+    logActivity(msg, level = 'info') {
+        const container = document.getElementById('activityLogs');
+        if (!container) return;
+
+        const now = new Date().toLocaleTimeString();
+        const entry = document.createElement('div');
+        entry.className = `log-entry log-${level}`;
+        entry.innerHTML = `<span class="log-time">${now}</span><span class="log-msg">${msg}</span>`;
+        container.insertBefore(entry, container.firstChild);
+    }
+
+    updateConnectionStatus(isOnline) {
+        const dot = document.getElementById('serverStatusDot');
+        const text = document.getElementById('serverStatusText');
+        if (dot && text) {
+            dot.className = `status-indicator ${isOnline ? 'online' : 'offline'}`;
+            text.innerText = isOnline ? 'Backend Online' : 'Server Offline';
+        }
+    }
+}
+
+// Initialize Application on DOM Ready
+let app;
+document.addEventListener('DOMContentLoaded', () => {
+    app = new ChemicalFactoryApp();
+});
