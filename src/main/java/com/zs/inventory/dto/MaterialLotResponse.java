@@ -1,0 +1,27 @@
+package com.zs.inventory.dto;
+
+import com.zs.common.enums.LotStatus;
+import com.zs.common.enums.UnitOfMeasure;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.math.BigDecimal;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class MaterialLotResponse {
+
+    private Long id;
+    private String lotNumber;
+    private String productCode;
+    private BigDecimal quantity;
+    private UnitOfMeasure unit;
+    private LotStatus status;
+    private String location;
+}
