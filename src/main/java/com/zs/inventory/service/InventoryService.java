@@ -97,6 +97,7 @@ public class InventoryService {
                 .unit(lot.getUnit())
                 .status(lot.getStatus())
                 .location(lot.getLocation())
+                .createdAt(lot.getCreatedAt())
                 .build();
     }
 }

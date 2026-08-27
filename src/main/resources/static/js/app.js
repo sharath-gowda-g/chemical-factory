@@ -131,7 +131,7 @@ class ChemicalFactoryApp {
         document.getElementById('formPurchaseOrder')?.addEventListener('submit', (e) => this.handlePoSubmit(e));
         document.getElementById('formQcInspection')?.addEventListener('submit', (e) => this.handleQcSubmit(e));
 
-        // Smart QC Purity Slider/Input validation
+        // Smart QC Purity validation
         document.getElementById('qcPurity')?.addEventListener('input', (e) => {
             const val = parseFloat(e.target.value || 0);
             const verdictSelect = document.getElementById('qcVerdict');
@@ -161,7 +161,7 @@ class ChemicalFactoryApp {
             });
         });
 
-        // Escape key to close any active modal
+        // Escape key to close active modal
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 document.querySelectorAll('.modal-overlay.active').forEach(modal => {
@@ -171,10 +171,32 @@ class ChemicalFactoryApp {
         });
     }
 
+    // --- Timestamp Formatting Helper ---
+    formatDateTime(isoString) {
+        if (!isoString) return '<span class="text-muted">—</span>';
+        try {
+            const date = new Date(isoString);
+            if (isNaN(date.getTime())) return `<span class="mono">${isoString}</span>`;
+            
+            // Format: "Aug 27, 2026 12:20:15 PM"
+            const options = {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true
+            };
+            return `<span class="mono timestamp-badge">${date.toLocaleString('en-US', options)}</span>`;
+        } catch (e) {
+            return `<span class="mono">${isoString}</span>`;
+        }
+    }
+
     setupAutoRefresh() {
         this.clearAutoRefresh();
         this.autoRefreshInterval = setInterval(() => {
-            // Only auto-refresh if no modal is currently open to avoid resetting form inputs
             const activeModal = document.querySelector('.modal-overlay.active');
             if (!activeModal) {
                 this.loadAllData(true);
@@ -190,17 +212,14 @@ class ChemicalFactoryApp {
     }
 
     switchTab(tabId) {
-        // Update navigation buttons
         document.querySelectorAll('.nav-item').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.tab === tabId);
         });
 
-        // Update tab panes
         document.querySelectorAll('.tab-pane').forEach(pane => {
             pane.classList.toggle('active', pane.id === `tab-${tabId}`);
         });
 
-        // Update header descriptions
         const titles = {
             dashboard: ['Operations Dashboard', 'Monitor chemical manufacturing flow, shortage alerts, and quality compliance'],
             products: ['Chemical Products & Raw Materials', 'Manage chemical SKU catalog, safety thresholds, and active formulas'],
@@ -299,7 +318,7 @@ class ChemicalFactoryApp {
         if (!tbody) return;
 
         if (this.materialLots.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No chemical lots in factory inventory yet.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No chemical lots in factory inventory yet.</td></tr>';
             return;
         }
 
@@ -310,6 +329,7 @@ class ChemicalFactoryApp {
                 <td>${lot.quantity} ${lot.unit || ''}</td>
                 <td>${this.getStatusBadge(lot.status)}</td>
                 <td><span class="mono">${lot.location || 'N/A'}</span></td>
+                <td>${this.formatDateTime(lot.createdAt)}</td>
             </tr>
         `).join('');
     }
@@ -327,7 +347,7 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted">No matching chemicals found. <button class="btn btn-outline btn-sm ml-2" onclick="app.openModal('modalProduct')">+ Add Chemical</button></td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted">No matching chemicals found. <button class="btn btn-outline btn-sm ml-2" onclick="app.openModal('modalProduct')">+ Add Chemical</button></td></tr>`;
             return;
         }
 
@@ -340,6 +360,7 @@ class ChemicalFactoryApp {
                 <td>${p.safetyStockQuantity || 0}</td>
                 <td>$${parseFloat(p.standardCost || 0).toFixed(2)}</td>
                 <td>${p.isActive ? '<span class="badge badge-success">ACTIVE</span>' : '<span class="badge badge-danger">INACTIVE</span>'}</td>
+                <td>${this.formatDateTime(p.createdAt)}</td>
             </tr>
         `).join('');
     }
@@ -349,7 +370,7 @@ class ChemicalFactoryApp {
         const custTbody = document.querySelector('#customersTable tbody');
         if (custTbody) {
             if (this.customers.length === 0) {
-                custTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No customers registered.</td></tr>';
+                custTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No customers registered.</td></tr>';
             } else {
                 custTbody.innerHTML = this.customers.map(c => `
                     <tr>
@@ -357,6 +378,7 @@ class ChemicalFactoryApp {
                         <td>${c.name}</td>
                         <td>${c.email || '—'}</td>
                         <td>${c.address || '—'}</td>
+                        <td>${this.formatDateTime(c.createdAt)}</td>
                     </tr>
                 `).join('');
             }
@@ -366,7 +388,7 @@ class ChemicalFactoryApp {
         const suppTbody = document.querySelector('#suppliersTable tbody');
         if (suppTbody) {
             if (this.suppliers.length === 0) {
-                suppTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No suppliers registered.</td></tr>';
+                suppTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No suppliers registered.</td></tr>';
             } else {
                 suppTbody.innerHTML = this.suppliers.map(s => `
                     <tr>
@@ -374,6 +396,7 @@ class ChemicalFactoryApp {
                         <td>${s.name}</td>
                         <td>${s.email || '—'}</td>
                         <td>${s.isApproved ? '<span class="badge badge-success">APPROVED</span>' : '<span class="badge badge-warning">AUDIT REQUIRED</span>'}</td>
+                        <td>${this.formatDateTime(s.createdAt)}</td>
                     </tr>
                 `).join('');
             }
@@ -394,7 +417,7 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No sales orders found.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No sales orders found.</td></tr>';
             return;
         }
 
@@ -407,6 +430,7 @@ class ChemicalFactoryApp {
                 <td>$${parseFloat(so.unitPrice || 0).toFixed(2)}</td>
                 <td><strong>$${parseFloat(so.totalAmount || 0).toFixed(2)}</strong></td>
                 <td>${this.getStatusBadge(so.status)}</td>
+                <td>${this.formatDateTime(so.createdAt)}</td>
                 <td>
                     <button class="btn btn-outline btn-sm" onclick="app.checkMrp(${so.id})">
                         ⚡ Check MRP
@@ -421,7 +445,7 @@ class ChemicalFactoryApp {
         const mrpTbody = document.querySelector('#mrpTable tbody');
         if (mrpTbody) {
             if (this.materialRequirements.length === 0) {
-                mrpTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No shortages calculated yet. Click "⚡ Check MRP" on any Sales Order.</td></tr>';
+                mrpTbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No shortages calculated yet. Click "⚡ Check MRP" on any Sales Order.</td></tr>';
             } else {
                 mrpTbody.innerHTML = this.materialRequirements.map(m => `
                     <tr>
@@ -432,6 +456,7 @@ class ChemicalFactoryApp {
                         <td>${m.currentStockQuantity} ${m.unit || ''}</td>
                         <td><strong class="text-warning">${m.shortageQuantity} ${m.unit || ''}</strong></td>
                         <td>${this.getStatusBadge(m.status)}</td>
+                        <td>${this.formatDateTime(m.createdAt)}</td>
                         <td>
                             <button class="btn btn-primary btn-sm" onclick="app.openPoModalWithShortage('${m.productCode}', ${m.shortageQuantity})">
                                 + Issue PO
@@ -455,7 +480,7 @@ class ChemicalFactoryApp {
             }
 
             if (filtered.length === 0) {
-                poTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No purchase orders found.</td></tr>';
+                poTbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No purchase orders found.</td></tr>';
             } else {
                 poTbody.innerHTML = filtered.map(po => `
                     <tr>
@@ -466,6 +491,7 @@ class ChemicalFactoryApp {
                         <td>$${parseFloat(po.unitPrice || 0).toFixed(2)}</td>
                         <td><strong>$${parseFloat(po.totalAmount || 0).toFixed(2)}</strong></td>
                         <td>${this.getStatusBadge(po.status)}</td>
+                        <td>${this.formatDateTime(po.createdAt)}</td>
                         <td>
                             <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${po.id})">
                                 📥 Receive into Quarantine
@@ -495,7 +521,7 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No chemical lots found matching your filter.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No chemical lots found matching your filter.</td></tr>';
             return;
         }
 
@@ -506,6 +532,7 @@ class ChemicalFactoryApp {
                 <td><span class="mono">${lot.location}</span></td>
                 <td><strong>${lot.quantity} ${lot.unit || ''}</strong></td>
                 <td>${this.getStatusBadge(lot.status)}</td>
+                <td>${this.formatDateTime(lot.createdAt)}</td>
                 <td>
                     ${lot.status === 'QUARANTINE' ? `
                         <button class="btn btn-primary btn-sm" onclick="app.openQcModalWithLot(${lot.id})">
@@ -531,7 +558,7 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No QC inspections recorded.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No QC inspections recorded.</td></tr>';
             return;
         }
 
@@ -542,9 +569,10 @@ class ChemicalFactoryApp {
                 <td><strong>${qc.purityPercentage || '—'}%</strong></td>
                 <td>${this.getStatusBadge(qc.status)}</td>
                 <td><span class="mono font-bold text-success">${qc.certificateOfAnalysisNumber || '—'}</span></td>
+                <td>${this.formatDateTime(qc.createdAt)}</td>
                 <td>
                     ${qc.certificateOfAnalysisNumber ? `
-                        <button class="btn btn-outline btn-sm" onclick="app.viewCoa('${qc.certificateOfAnalysisNumber}', '${qc.lotNumber}', '${qc.inspectionNumber}', '${qc.purityPercentage}')">
+                        <button class="btn btn-outline btn-sm" onclick="app.viewCoa('${qc.certificateOfAnalysisNumber}', '${qc.lotNumber}', '${qc.inspectionNumber}', '${qc.purityPercentage}', '${qc.createdAt || ''}')">
                             📜 View COA
                         </button>
                     ` : '<span class="text-muted">—</span>'}
@@ -650,11 +678,21 @@ class ChemicalFactoryApp {
         if (lotSelect) lotSelect.value = lotId;
     }
 
-    viewCoa(coaNumber, lotNumber, inspectionNumber, purity) {
+    viewCoa(coaNumber, lotNumber, inspectionNumber, purity, createdAt) {
         document.getElementById('coaCertNumber').innerText = coaNumber;
         document.getElementById('coaLotNumber').innerText = lotNumber;
         document.getElementById('coaInspectionNumber').innerText = inspectionNumber;
         document.getElementById('coaPurity').innerText = `${purity}% (Certified High Grade)`;
+        
+        const certDateEl = document.getElementById('coaCertifiedAt');
+        if (certDateEl) {
+            const d = createdAt ? new Date(createdAt) : new Date();
+            certDateEl.innerText = d.toLocaleString('en-US', {
+                month: 'short', day: 'numeric', year: 'numeric',
+                hour: '2-digit', minute: '2-digit', hour12: true
+            });
+        }
+
         this.openModal('modalCoa');
     }
 

@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Getter
 @Setter
@@ -22,4 +23,5 @@ public class QualityInspectionResponse {
     private InspectionStatus status;
     private BigDecimal purityPercentage;
     private String certificateOfAnalysisNumber;
+    private LocalDateTime createdAt;
 }

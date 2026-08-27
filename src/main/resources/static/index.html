@@ -223,10 +223,11 @@
                                         <th>Quantity</th>
                                         <th>Status</th>
                                         <th>Location</th>
+                                        <th>Received At</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="5" class="text-center text-muted">Loading chemical lots...</td></tr>
+                                    <tr><td colspan="6" class="text-center text-muted">Loading chemical lots...</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -275,10 +276,11 @@
                                     <th>Safety Stock</th>
                                     <th>Std Cost</th>
                                     <th>Status</th>
+                                    <th>Created At</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="7" class="text-center text-muted">No chemical products registered.</td></tr>
+                                <tr><td colspan="8" class="text-center text-muted">No chemical products registered.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -305,10 +307,11 @@
                                         <th>Name</th>
                                         <th>Email</th>
                                         <th>Address</th>
+                                        <th>Registered At</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="4" class="text-center text-muted">No customers found.</td></tr>
+                                    <tr><td colspan="5" class="text-center text-muted">No customers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -331,10 +334,11 @@
                                         <th>Supplier Name</th>
                                         <th>Email</th>
                                         <th>Compliance</th>
+                                        <th>Registered At</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="4" class="text-center text-muted">No suppliers found.</td></tr>
+                                    <tr><td colspan="5" class="text-center text-muted">No suppliers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -370,11 +374,12 @@
                                     <th>Unit Price</th>
                                     <th>Total Amount</th>
                                     <th>Status</th>
+                                    <th>Order Time</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="8" class="text-center text-muted">No sales orders found.</td></tr>
+                                <tr><td colspan="9" class="text-center text-muted">No sales orders found.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -402,11 +407,12 @@
                                     <th>Stock Available</th>
                                     <th>Shortage Qty</th>
                                     <th>MRP Status</th>
+                                    <th>Calculated At</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="8" class="text-center text-muted">No shortages calculated yet. Click "Check MRP" on a Sales Order.</td></tr>
+                                <tr><td colspan="9" class="text-center text-muted">No shortages calculated yet. Click "Check MRP" on a Sales Order.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -439,11 +445,12 @@
                                     <th>Unit Price</th>
                                     <th>Total Amount</th>
                                     <th>Status</th>
+                                    <th>Issued Time</th>
                                     <th>Dock Receiving</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="8" class="text-center text-muted">No purchase orders created.</td></tr>
+                                <tr><td colspan="9" class="text-center text-muted">No purchase orders created.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -478,11 +485,12 @@
                                     <th>Location</th>
                                     <th>Quantity</th>
                                     <th>Status</th>
+                                    <th>Received At</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="6" class="text-center text-muted">No chemical lots found.</td></tr>
+                                <tr><td colspan="7" class="text-center text-muted">No chemical lots found.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -515,11 +523,12 @@
                                     <th>Purity %</th>
                                     <th>Status</th>
                                     <th>Certificate of Analysis (COA)</th>
+                                    <th>Tested At</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="6" class="text-center text-muted">No QC inspections recorded.</td></tr>
+                                <tr><td colspan="7" class="text-center text-muted">No QC inspections recorded.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -794,6 +803,10 @@
                         <div>
                             <strong>pH Level:</strong>
                             <span id="coaPh">6.8</span>
+                        </div>
+                        <div>
+                            <strong>Certified On:</strong>
+                            <span id="coaCertifiedAt" class="mono">Aug 27, 2026 12:20 PM</span>
                         </div>
                     </div>
                     <div class="coa-verdict-box" id="coaVerdictBox">

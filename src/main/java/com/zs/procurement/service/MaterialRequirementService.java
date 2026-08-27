@@ -139,6 +139,7 @@ public class MaterialRequirementService {
                 .shortageQuantity(r.getShortageQuantity())
                 .unit(r.getUnit())
                 .status(r.getStatus())
+                .createdAt(r.getCreatedAt())
                 .build();
     }
 }
