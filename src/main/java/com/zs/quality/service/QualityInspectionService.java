@@ -130,6 +130,7 @@ public class QualityInspectionService {
                 .status(qi.getStatus())
                 .purityPercentage(qi.getPurityPercentage())
                 .certificateOfAnalysisNumber(qi.getCertificateOfAnalysisNumber())
+                .createdAt(qi.getCreatedAt())
                 .build();
     }
 }

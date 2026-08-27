@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chemical Factory — Operations & Manufacturing Console</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+    <!-- Toast Container -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <!-- App Container -->
+    <div class="app-container">
+        
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-icon">⚗️</div>
+                <div class="brand-text">
+                    <h2>Chemical-Factory</h2>
+                    <span class="brand-subtitle">Enterprise Operations</span>
+                </div>
+            </div>
+
+            <nav class="nav-menu">
+                <button class="nav-item active" data-tab="dashboard">
+                    <span class="nav-icon">📊</span>
+                    <span>Dashboard & Flow</span>
+                </button>
+                <button class="nav-item" data-tab="products">
+                    <span class="nav-icon">🧪</span>
+                    <span>Chemical Products</span>
+                </button>
+                <button class="nav-item" data-tab="partners">
+                    <span class="nav-icon">👥</span>
+                    <span>Customers & Suppliers</span>
+                </button>
+                <button class="nav-item" data-tab="sales">
+                    <span class="nav-icon">📋</span>
+                    <span>Sales Orders (Demand)</span>
+                </button>
+                <button class="nav-item" data-tab="procurement">
+                    <span class="nav-icon">📦</span>
+                    <span>MRP & Purchase Orders</span>
+                </button>
+                <button class="nav-item" data-tab="inventory">
+                    <span class="nav-icon">🏭</span>
+                    <span>Inventory & Quarantine</span>
+                </button>
+                <button class="nav-item" data-tab="quality">
+                    <span class="nav-icon">🔬</span>
+                    <span>Quality Lab & COA</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="system-status">
+                    <span class="status-indicator online" id="serverStatusDot"></span>
+                    <span class="status-label" id="serverStatusText">Backend Connected</span>
+                </div>
+                <div class="auto-refresh-toggle">
+                    <label class="switch-label">
+                        <input type="checkbox" id="chkAutoRefresh" checked>
+                        <span>Live Sync (10s)</span>
+                    </label>
+                </div>
+                <button class="btn btn-secondary btn-sm full-width mt-8" id="btnRefreshAll">
+                    🔄 Sync Data Now
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            <!-- Top Header Bar -->
+            <header class="top-header">
+                <div class="header-left">
+                    <h1 id="pageTitle">Operations Dashboard</h1>
+                    <p id="pageDescription">Monitor chemical manufacturing flow, shortage alerts, and quality compliance</p>
+                </div>
+                <div class="header-right">
+                    <button class="btn btn-primary" id="btnSimulateFlow">
+                        <span>⚡</span> Run Full 8-Step Simulation
+                    </button>
+                    <a href="/swagger-ui/index.html" target="_blank" class="btn btn-outline">
+                        <span>📖</span> Swagger API
+                    </a>
+                </div>
+            </header>
+
+            <!-- TAB 1: DASHBOARD -->
+            <section id="tab-dashboard" class="tab-pane active">
+                <!-- Lifecycle Workflow Bar -->
+                <div class="workflow-stepper card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Factory Lifecycle Pipeline</h3>
+                            <p class="section-subtitle">Click any stage to navigate and execute operations directly</p>
+                        </div>
+                        <span class="badge badge-info">End-to-End Traceability</span>
+                    </div>
+                    <div class="stepper-track">
+                        <div class="step-card" data-jump="products">
+                            <div class="step-number">1</div>
+                            <div class="step-info">
+                                <h4>Chemical Catalog</h4>
+                                <p>Master SKU Setup</p>
+                            </div>
+                        </div>
+                        <div class="step-arrow">→</div>
+                        <div class="step-card" data-jump="sales">
+                            <div class="step-number">2</div>
+                            <div class="step-info">
+                                <h4>Customer Demand</h4>
+                                <p>Sales Order Intake</p>
+                            </div>
+                        </div>
+                        <div class="step-arrow">→</div>
+                        <div class="step-card" data-jump="procurement">
+                            <div class="step-number">3</div>
+                            <div class="step-info">
+                                <h4>MRP Shortage</h4>
+                                <p>Requisition Calculation</p>
+                            </div>
+                        </div>
+                        <div class="step-arrow">→</div>
+                        <div class="step-card" data-jump="procurement">
+                            <div class="step-number">4</div>
+                            <div class="step-info">
+                                <h4>Procurement</h4>
+                                <p>Approved PO Sourcing</p>
+                            </div>
+                        </div>
+                        <div class="step-arrow">→</div>
+                        <div class="step-card" data-jump="inventory">
+                            <div class="step-number">5</div>
+                            <div class="step-info">
+                                <h4>Quarantine Receiving</h4>
+                                <p>Chemical Lot Generated</p>
+                            </div>
+                        </div>
+                        <div class="step-arrow">→</div>
+                        <div class="step-card" data-jump="quality">
+                            <div class="step-number">6</div>
+                            <div class="step-info">
+                                <h4>QC Inspection</h4>
+                                <p>COA Release to Factory</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- KPI Metric Grid -->
+                <div class="kpi-grid">
+                    <div class="kpi-card" onclick="app.switchTab('products')">
+                        <div class="kpi-icon icon-blue">🧪</div>
+                        <div class="kpi-data">
+                            <span class="kpi-label">Active Chemicals</span>
+                            <span class="kpi-value" id="kpiProducts">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('partners')">
+                        <div class="kpi-icon icon-cyan">👥</div>
+                        <div class="kpi-data">
+                            <span class="kpi-label">Customers / Suppliers</span>
+                            <span class="kpi-value" id="kpiPartners">0 / 0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('sales')">
+                        <div class="kpi-icon icon-purple">📋</div>
+                        <div class="kpi-data">
+                            <span class="kpi-label">Sales Orders</span>
+                            <span class="kpi-value" id="kpiSalesOrders">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('procurement')">
+                        <div class="kpi-icon icon-indigo">📦</div>
+                        <div class="kpi-data">
+                            <span class="kpi-label">Purchase Orders</span>
+                            <span class="kpi-value" id="kpiPurchaseOrders">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('inventory')">
+                        <div class="kpi-icon icon-amber">⚠️</div>
+                        <div class="kpi-data">
+                            <span class="kpi-label">Quarantined Lots</span>
+                            <span class="kpi-value" id="kpiQuarantinedLots">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('inventory')">
+                        <div class="kpi-icon icon-emerald">✅</div>
+                        <div class="kpi-data">
+                            <span class="kpi-label">Released Stock Lots</span>
+                            <span class="kpi-value" id="kpiReleasedLots">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('quality')">
+                        <div class="kpi-icon icon-green">📜</div>
+                        <div class="kpi-data">
+                            <span class="kpi-label">COA Certificates</span>
+                            <span class="kpi-value" id="kpiCoaCount">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Recent Activity & Quick Overview -->
+                <div class="dashboard-split">
+                    <div class="card flex-1">
+                        <div class="card-header">
+                            <h3>🏭 Active Factory Lots (Quarantine & Released)</h3>
+                            <button class="btn btn-outline btn-sm" onclick="app.switchTab('inventory')">View All</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table" id="dashboardLotsTable">
+                                <thead>
+                                    <tr>
+                                        <th>Lot Number</th>
+                                        <th>Product</th>
+                                        <th>Quantity</th>
+                                        <th>Status</th>
+                                        <th>Location</th>
+                                        <th>Received At</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr><td colspan="6" class="text-center text-muted">Loading chemical lots...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="card flex-1">
+                        <div class="card-header">
+                            <h3>⚡ Real-Time Activity Log</h3>
+                            <button class="btn btn-outline btn-sm" id="btnClearLogs">Clear</button>
+                        </div>
+                        <div class="activity-log-container" id="activityLogs">
+                            <div class="log-entry log-info">
+                                <span class="log-time">Now</span>
+                                <span class="log-msg">System initialized. Connected to PostgreSQL chemical database.</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 2: CHEMICAL PRODUCTS -->
+            <section id="tab-products" class="tab-pane">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Chemical Catalog & Raw Materials</h3>
+                            <p class="section-subtitle">Manage registered chemical reagents, raw materials, and finished formulas</p>
+                        </div>
+                        <div class="header-actions">
+                            <div class="search-box">
+                                <input type="text" id="searchProducts" placeholder="🔍 Search SKU or name...">
+                            </div>
+                            <button class="btn btn-primary" id="btnOpenProductModal">
+                                <span>+</span> Register New Chemical
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="productsTable">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Chemical SKU</th>
+                                    <th>Product Name</th>
+                                    <th>Unit (UOM)</th>
+                                    <th>Safety Stock</th>
+                                    <th>Std Cost</th>
+                                    <th>Status</th>
+                                    <th>Created At</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="8" class="text-center text-muted">No chemical products registered.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 3: CUSTOMERS & SUPPLIERS -->
+            <section id="tab-partners" class="tab-pane">
+                <div class="dashboard-split">
+                    <!-- Customers Panel -->
+                    <div class="card flex-1">
+                        <div class="card-header">
+                            <div>
+                                <h3>Customer Accounts</h3>
+                                <p class="section-subtitle">Clients placing chemical purchase demands</p>
+                            </div>
+                            <button class="btn btn-primary btn-sm" id="btnOpenCustomerModal">+ Add Customer</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table" id="customersTable">
+                                <thead>
+                                    <tr>
+                                        <th>Code</th>
+                                        <th>Name</th>
+                                        <th>Email</th>
+                                        <th>Address</th>
+                                        <th>Registered At</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr><td colspan="5" class="text-center text-muted">No customers found.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Suppliers Panel -->
+                    <div class="card flex-1">
+                        <div class="card-header">
+                            <div>
+                                <h3>Approved Chemical Suppliers</h3>
+                                <p class="section-subtitle">Vetted chemical vendors for raw material sourcing</p>
+                            </div>
+                            <button class="btn btn-primary btn-sm" id="btnOpenSupplierModal">+ Add Supplier</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="data-table" id="suppliersTable">
+                                <thead>
+                                    <tr>
+                                        <th>Code</th>
+                                        <th>Supplier Name</th>
+                                        <th>Email</th>
+                                        <th>Compliance</th>
+                                        <th>Registered At</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr><td colspan="5" class="text-center text-muted">No suppliers found.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 4: SALES ORDERS -->
+            <section id="tab-sales" class="tab-pane">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Customer Sales Orders (Demand Intake)</h3>
+                            <p class="section-subtitle">Confirmed customer contracts triggering production and material requirement planning</p>
+                        </div>
+                        <div class="header-actions">
+                            <div class="search-box">
+                                <input type="text" id="searchSales" placeholder="🔍 Search Order # or Customer...">
+                            </div>
+                            <button class="btn btn-primary" id="btnOpenSalesModal">
+                                <span>+</span> Create Sales Order
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="salesOrdersTable">
+                            <thead>
+                                <tr>
+                                    <th>Order #</th>
+                                    <th>Customer</th>
+                                    <th>Product</th>
+                                    <th>Ordered Qty</th>
+                                    <th>Unit Price</th>
+                                    <th>Total Amount</th>
+                                    <th>Status</th>
+                                    <th>Order Time</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="9" class="text-center text-muted">No sales orders found.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 5: PROCUREMENT & MRP -->
+            <section id="tab-procurement" class="tab-pane">
+                <!-- Shortage Requisitions Section -->
+                <div class="card mb-20">
+                    <div class="card-header">
+                        <div>
+                            <h3>Material Requirement Planning (MRP Shortages)</h3>
+                            <p class="section-subtitle">Calculates raw material deficits between sales order demand and available stock</p>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="mrpTable">
+                            <thead>
+                                <tr>
+                                    <th>Req #</th>
+                                    <th>Sales Order</th>
+                                    <th>Product</th>
+                                    <th>Required Qty</th>
+                                    <th>Stock Available</th>
+                                    <th>Shortage Qty</th>
+                                    <th>MRP Status</th>
+                                    <th>Calculated At</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="9" class="text-center text-muted">No shortages calculated yet. Click "Check MRP" on a Sales Order.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Purchase Orders Section -->
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Purchase Orders (Raw Material Procurement)</h3>
+                            <p class="section-subtitle">Legally approved supplier orders to replenish chemical raw material shortages</p>
+                        </div>
+                        <div class="header-actions">
+                            <div class="search-box">
+                                <input type="text" id="searchPo" placeholder="🔍 Search PO # or Supplier...">
+                            </div>
+                            <button class="btn btn-primary" id="btnOpenPoModal">
+                                <span>+</span> Create Purchase Order
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="purchaseOrdersTable">
+                            <thead>
+                                <tr>
+                                    <th>PO #</th>
+                                    <th>Approved Supplier</th>
+                                    <th>Product</th>
+                                    <th>Ordered Qty</th>
+                                    <th>Unit Price</th>
+                                    <th>Total Amount</th>
+                                    <th>Status</th>
+                                    <th>Issued Time</th>
+                                    <th>Dock Receiving</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="9" class="text-center text-muted">No purchase orders created.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 6: INVENTORY & QUARANTINE -->
+            <section id="tab-inventory" class="tab-pane">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Factory Inventory & Chemical Lots</h3>
+                            <p class="section-subtitle">Strict segregation: Quarantined lots must undergo QC testing before moving to active stock</p>
+                        </div>
+                        <div class="header-actions">
+                            <div class="search-box">
+                                <input type="text" id="searchLots" placeholder="🔍 Search Lot # or SKU...">
+                            </div>
+                            <div class="btn-group">
+                                <button class="btn btn-outline btn-sm active lot-filter" data-filter="ALL">All Lots</button>
+                                <button class="btn btn-outline btn-sm lot-filter" data-filter="QUARANTINE">⚠️ Quarantine Only</button>
+                                <button class="btn btn-outline btn-sm lot-filter" data-filter="RELEASED">✅ Released Stock</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="inventoryTable">
+                            <thead>
+                                <tr>
+                                    <th>Lot Number</th>
+                                    <th>Chemical SKU</th>
+                                    <th>Location</th>
+                                    <th>Quantity</th>
+                                    <th>Status</th>
+                                    <th>Received At</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="7" class="text-center text-muted">No chemical lots found.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 7: QUALITY LAB & COA -->
+            <section id="tab-quality" class="tab-pane">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Quality Control (QC) & Analytical Inspections</h3>
+                            <p class="section-subtitle">Laboratory assay testing, purity verification, and Certificate of Analysis (COA) minting</p>
+                        </div>
+                        <div class="header-actions">
+                            <div class="search-box">
+                                <input type="text" id="searchQc" placeholder="🔍 Search Inspection or COA #...">
+                            </div>
+                            <button class="btn btn-primary" id="btnOpenQcModal">
+                                <span>🔬</span> Record Lab Inspection
+                            </button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="qcTable">
+                            <thead>
+                                <tr>
+                                    <th>Inspection #</th>
+                                    <th>Lot Tested</th>
+                                    <th>Purity %</th>
+                                    <th>Status</th>
+                                    <th>Certificate of Analysis (COA)</th>
+                                    <th>Tested At</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="7" class="text-center text-muted">No QC inspections recorded.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- MODAL: ADD PRODUCT -->
+    <div id="modalProduct" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Register New Chemical Product / Raw Material</h3>
+                <button class="btn-close" onclick="app.closeModal('modalProduct')">&times;</button>
+            </div>
+            <form id="formProduct">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Chemical SKU Code <span class="required">*</span></label>
+                        <input type="text" id="prodCode" placeholder="e.g. CHEM-ETHANOL-99" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Chemical Name <span class="required">*</span></label>
+                        <input type="text" id="prodName" placeholder="e.g. Ethanol Absolute 99.8%" required>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Unit of Measure (UOM)</label>
+                            <select id="prodUom">
+                                <option value="LITER">LITER</option>
+                                <option value="KG">KG</option>
+                            </select>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Safety Stock Threshold</label>
+                            <input type="number" id="prodSafetyStock" value="100" min="0" step="any">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Standard Unit Cost ($)</label>
+                        <input type="number" id="prodStdCost" value="12.50" min="0" step="0.01">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalProduct')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Product</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: ADD CUSTOMER -->
+    <div id="modalCustomer" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Register Customer Account</h3>
+                <button class="btn-close" onclick="app.closeModal('modalCustomer')">&times;</button>
+            </div>
+            <form id="formCustomer">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Customer Code <span class="required">*</span></label>
+                        <input type="text" id="custCode" placeholder="e.g. CUST-PHARMA-CORP" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Company Name <span class="required">*</span></label>
+                        <input type="text" id="custName" placeholder="e.g. Apex Pharmaceuticals Ltd" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Email Address</label>
+                        <input type="email" id="custEmail" placeholder="orders@apexpharma.com">
+                    </div>
+                    <div class="form-group">
+                        <label>Delivery Address</label>
+                        <input type="text" id="custAddress" placeholder="Building 4, Industrial Biotech Zone, NY">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalCustomer')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Customer</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: ADD SUPPLIER -->
+    <div id="modalSupplier" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Register Approved Chemical Vendor</h3>
+                <button class="btn-close" onclick="app.closeModal('modalSupplier')">&times;</button>
+            </div>
+            <form id="formSupplier">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Supplier Code <span class="required">*</span></label>
+                        <input type="text" id="suppCode" placeholder="e.g. SUPP-SOLVENTS-INC" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Supplier Name <span class="required">*</span></label>
+                        <input type="text" id="suppName" placeholder="e.g. Pure Solvents Global Inc" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Contact Email</label>
+                        <input type="email" id="suppEmail" placeholder="sales@puresolvents.com">
+                    </div>
+                    <div class="form-group">
+                        <label>Compliance Status</label>
+                        <select id="suppApproved">
+                            <option value="true">Approved Vendor (Certified)</option>
+                            <option value="false">Unapproved (Pending Audit)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalSupplier')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Supplier</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: CREATE SALES ORDER -->
+    <div id="modalSalesOrder" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Create Customer Sales Order</h3>
+                <button class="btn-close" onclick="app.closeModal('modalSalesOrder')">&times;</button>
+            </div>
+            <form id="formSalesOrder">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Select Customer <span class="required">*</span></label>
+                        <select id="soCustomerId" required></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Select Chemical Product <span class="required">*</span></label>
+                        <select id="soProductId" required></select>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Ordered Quantity <span class="required">*</span></label>
+                            <input type="number" id="soQuantity" value="500" min="1" step="any" required>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Agreed Unit Price ($) <span class="required">*</span></label>
+                            <input type="number" id="soUnitPrice" value="25.00" min="0.01" step="0.01" required>
+                        </div>
+                    </div>
+                    <div class="order-summary-box">
+                        <span>Estimated Total:</span>
+                        <strong id="soCalculatedTotal">$12,500.00</strong>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalSalesOrder')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Confirm & Create Sales Order</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: CREATE PURCHASE ORDER -->
+    <div id="modalPurchaseOrder" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Create Purchase Order (Procurement)</h3>
+                <button class="btn-close" onclick="app.closeModal('modalPurchaseOrder')">&times;</button>
+            </div>
+            <form id="formPurchaseOrder">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Approved Chemical Supplier <span class="required">*</span></label>
+                        <select id="poSupplierId" required></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Raw Material Chemical <span class="required">*</span></label>
+                        <select id="poProductId" required></select>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Order Quantity <span class="required">*</span></label>
+                            <input type="number" id="poQuantity" value="500" min="1" step="any" required>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Unit Purchase Price ($) <span class="required">*</span></label>
+                            <input type="number" id="poUnitPrice" value="12.00" min="0.01" step="0.01" required>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalPurchaseOrder')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Issue Approved PO</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: RECORD QC INSPECTION -->
+    <div id="modalQcInspection" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>🧪 Chemical Laboratory QC Assay</h3>
+                <button class="btn-close" onclick="app.closeModal('modalQcInspection')">&times;</button>
+            </div>
+            <form id="formQcInspection">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>Quarantined Lot to Inspect <span class="required">*</span></label>
+                        <select id="qcLotId" required></select>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Purity Assay (%) <span class="required">*</span></label>
+                            <input type="number" id="qcPurity" value="99.4" min="0" max="100" step="0.1" required>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>pH Value</label>
+                            <input type="number" id="qcPh" value="6.8" min="0" max="14" step="0.1">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Inspector Name</label>
+                        <input type="text" id="qcInspector" value="Dr. E. Vance (Chief Chemist)">
+                    </div>
+                    <div class="form-group">
+                        <label>Analytical Verdict</label>
+                        <select id="qcVerdict">
+                            <option value="PASSED">PASSED — Generate COA & Release to Warehouse</option>
+                            <option value="FAILED">FAILED — Reject & Quarantine Permanently</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalQcInspection')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Submit QC & Release Lot</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: VIEW CERTIFICATE OF ANALYSIS (COA) -->
+    <div id="modalCoa" class="modal-overlay">
+        <div class="modal-box modal-lg">
+            <div class="modal-header">
+                <h3>Official Certificate of Analysis (COA)</h3>
+                <button class="btn-close" onclick="app.closeModal('modalCoa')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="coa-certificate" id="coaPrintableArea">
+                    <div class="coa-header">
+                        <div class="coa-seal">⚗️ CHEMICAL FACTORY LABS</div>
+                        <div class="coa-title">
+                            <h2>CERTIFICATE OF ANALYSIS</h2>
+                            <p class="coa-number" id="coaCertNumber">COA-LOT-CHEM-2026-001</p>
+                        </div>
+                    </div>
+                    <hr class="coa-divider">
+                    <div class="coa-meta-grid">
+                        <div>
+                            <strong>Lot Number:</strong>
+                            <span id="coaLotNumber">LOT-CHEM-001</span>
+                        </div>
+                        <div>
+                            <strong>Inspection #:</strong>
+                            <span id="coaInspectionNumber">QC-1001</span>
+                        </div>
+                        <div>
+                            <strong>Purity Result:</strong>
+                            <span id="coaPurity">99.4%</span>
+                        </div>
+                        <div>
+                            <strong>pH Level:</strong>
+                            <span id="coaPh">6.8</span>
+                        </div>
+                        <div>
+                            <strong>Certified On:</strong>
+                            <span id="coaCertifiedAt" class="mono">Aug 27, 2026 12:20 PM</span>
+                        </div>
+                    </div>
+                    <div class="coa-verdict-box" id="coaVerdictBox">
+                        <div class="coa-verdict-title">QUALITY COMPLIANCE STATUS</div>
+                        <div class="coa-verdict-status" id="coaVerdictStatus">PASSED — RELEASED FOR PRODUCTION</div>
+                    </div>
+                    <div class="coa-footer">
+                        <div class="coa-signature">
+                            <div class="sig-line"></div>
+                            <p>Authorized QA Lab Chemist</p>
+                        </div>
+                        <div class="coa-stamp">
+                            <span class="stamp-text">VERIFIED & RELEASED</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="window.print()">🖨️ Print COA</button>
+                <button type="button" class="btn btn-primary" onclick="app.closeModal('modalCoa')">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/app.js"></script>
+</body>
+</html>

@@ -137,6 +137,7 @@ public class SalesOrderService {
                 .unitPrice(order.getUnitPrice())
                 .totalAmount(order.getTotalAmount())
                 .status(order.getStatus())
+                .createdAt(order.getCreatedAt())
                 .build();
     }
 }

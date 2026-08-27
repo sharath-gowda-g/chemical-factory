@@ -136,6 +136,7 @@ public class PurchaseOrderService {
                 .unitPrice(po.getUnitPrice())
                 .totalAmount(po.getTotalAmount())
                 .status(po.getStatus())
+                .createdAt(po.getCreatedAt())
                 .build();
     }
 }
