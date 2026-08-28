@@ -572,6 +572,17 @@ body {
     background: var(--bg-hover);
 }
 
+.btn-danger {
+    background: var(--danger);
+    color: #fff;
+    border: 1px solid var(--danger);
+}
+.btn-danger:hover {
+    background: #dc2626;
+    border-color: #dc2626;
+    transform: translateY(-1px);
+}
+
 .btn-outline {
     background: transparent;
     color: var(--text-secondary);

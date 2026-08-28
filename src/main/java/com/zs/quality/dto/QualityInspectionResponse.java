@@ -22,6 +22,8 @@ public class QualityInspectionResponse {
     private String lotNumber;
     private InspectionStatus status;
     private BigDecimal purityPercentage;
+    private BigDecimal phValue;
+    private String inspector;
     private String certificateOfAnalysisNumber;
     private LocalDateTime createdAt;
 }

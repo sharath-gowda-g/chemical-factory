@@ -7,6 +7,7 @@ const API_BASE = '/api/v1';
 
 class ChemicalFactoryApp {
     constructor() {
+        window.app = this;
         this.products = [];
         this.customers = [];
         this.suppliers = [];
@@ -79,6 +80,9 @@ class ChemicalFactoryApp {
             const logs = document.getElementById('activityLogs');
             if (logs) logs.innerHTML = '<div class="log-entry log-info"><span class="log-time">Now</span><span class="log-msg">Logs cleared.</span></div>';
         });
+
+        // Reset Factory Data
+        document.getElementById('btnResetData')?.addEventListener('click', () => this.resetSystemData());
 
         // Automated Flow Simulation
         document.getElementById('btnSimulateFlow')?.addEventListener('click', () => this.runSimulation());
@@ -433,7 +437,7 @@ class ChemicalFactoryApp {
                 <td>${this.formatDateTime(so.createdAt)}</td>
                 <td>
                     <button class="btn btn-outline btn-sm" onclick="app.checkMrp(${so.id})">
-                        ⚡ Check MRP
+                        Check MRP
                     </button>
                 </td>
             </tr>
@@ -445,7 +449,7 @@ class ChemicalFactoryApp {
         const mrpTbody = document.querySelector('#mrpTable tbody');
         if (mrpTbody) {
             if (this.materialRequirements.length === 0) {
-                mrpTbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No shortages calculated yet. Click "⚡ Check MRP" on any Sales Order.</td></tr>';
+                mrpTbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No shortages calculated yet. Click "Check MRP" on any Sales Order.</td></tr>';
             } else {
                 mrpTbody.innerHTML = this.materialRequirements.map(m => `
                     <tr>
@@ -494,7 +498,7 @@ class ChemicalFactoryApp {
                         <td>${this.formatDateTime(po.createdAt)}</td>
                         <td>
                             <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${po.id})">
-                                📥 Receive into Quarantine
+                                Receive into Quarantine
                             </button>
                         </td>
                     </tr>
@@ -536,7 +540,7 @@ class ChemicalFactoryApp {
                 <td>
                     ${lot.status === 'QUARANTINE' ? `
                         <button class="btn btn-primary btn-sm" onclick="app.openQcModalWithLot(${lot.id})">
-                            🔬 Send to QC Lab
+                            Send to QC Lab
                         </button>
                     ` : '<span class="text-muted">—</span>'}
                 </td>
@@ -572,8 +576,8 @@ class ChemicalFactoryApp {
                 <td>${this.formatDateTime(qc.createdAt)}</td>
                 <td>
                     ${qc.certificateOfAnalysisNumber ? `
-                        <button class="btn btn-outline btn-sm" onclick="app.viewCoa('${qc.certificateOfAnalysisNumber}', '${qc.lotNumber}', '${qc.inspectionNumber}', '${qc.purityPercentage}', '${qc.createdAt || ''}')">
-                            📜 View COA
+                        <button class="btn btn-outline btn-sm" onclick="app.viewCoaById(${qc.id})">
+                            View COA
                         </button>
                     ` : '<span class="text-muted">—</span>'}
                 </td>
@@ -666,7 +670,7 @@ class ChemicalFactoryApp {
             if (quarantined.length === 0) {
                 lotSelect.innerHTML = this.materialLots.map(l => `<option value="${l.id}">${l.lotNumber} (${l.status})</option>`).join('');
             } else {
-                lotSelect.innerHTML = quarantined.map(l => `<option value="${l.id}">⚠️ ${l.lotNumber} (${l.productCode} - ${l.quantity} ${l.unit})</option>`).join('');
+                lotSelect.innerHTML = quarantined.map(l => `<option value="${l.id}">${l.lotNumber} (${l.productCode} - ${l.quantity} ${l.unit})</option>`).join('');
             }
         }
         this.openModal('modalQcInspection');
@@ -678,15 +682,48 @@ class ChemicalFactoryApp {
         if (lotSelect) lotSelect.value = lotId;
     }
 
-    viewCoa(coaNumber, lotNumber, inspectionNumber, purity, createdAt) {
-        document.getElementById('coaCertNumber').innerText = coaNumber;
-        document.getElementById('coaLotNumber').innerText = lotNumber;
-        document.getElementById('coaInspectionNumber').innerText = inspectionNumber;
-        document.getElementById('coaPurity').innerText = `${purity}% (Certified High Grade)`;
+    viewCoaById(qcId) {
+        const qc = this.qcInspections.find(q => q.id === qcId);
+        if (qc) {
+            this.populateCoaModal(qc);
+        }
+    }
+
+    viewCoa(coaNumber, lotNumber, inspectionNumber, purity, phValue, createdAt) {
+        this.populateCoaModal({
+            certificateOfAnalysisNumber: coaNumber,
+            lotNumber: lotNumber,
+            inspectionNumber: inspectionNumber,
+            purityPercentage: purity,
+            phValue: phValue,
+            createdAt: createdAt
+        });
+    }
+
+    populateCoaModal(qc) {
+        document.getElementById('coaCertNumber').innerText = qc.certificateOfAnalysisNumber || '—';
+        document.getElementById('coaLotNumber').innerText = qc.lotNumber || '—';
+        document.getElementById('coaInspectionNumber').innerText = qc.inspectionNumber || '—';
+        document.getElementById('coaPurity').innerText = qc.purityPercentage != null ? `${qc.purityPercentage}% (Certified High Grade)` : '—';
         
+        const phEl = document.getElementById('coaPh');
+        if (phEl) {
+            phEl.innerText = (qc.phValue !== undefined && qc.phValue !== null && qc.phValue !== '') ? `${qc.phValue}` : '—';
+        }
+
+        const chemistEl = document.getElementById('coaInspector');
+        if (chemistEl) {
+            chemistEl.innerText = qc.inspector || 'Dr. E. Vance (Chief Chemist)';
+        }
+
+        const chemistSigEl = document.getElementById('coaSignatureChemist');
+        if (chemistSigEl) {
+            chemistSigEl.innerText = qc.inspector || 'Dr. E. Vance (Chief Chemist)';
+        }
+
         const certDateEl = document.getElementById('coaCertifiedAt');
         if (certDateEl) {
-            const d = createdAt ? new Date(createdAt) : new Date();
+            const d = qc.createdAt ? new Date(qc.createdAt) : new Date();
             certDateEl.innerText = d.toLocaleString('en-US', {
                 month: 'short', day: 'numeric', year: 'numeric',
                 hour: '2-digit', minute: '2-digit', hour12: true
@@ -860,12 +897,45 @@ class ChemicalFactoryApp {
         } catch (err) {}
     }
 
+    // --- System Data Reset ---
+    openResetModal() {
+        this.openModal('modalResetConfirm');
+    }
+
+    async executeReset() {
+        const btn = document.getElementById('btnConfirmReset');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerText = 'Clearing Factory Data...';
+        }
+
+        try {
+            await this.api('/system/reset', { method: 'POST' });
+            this.showToast('All factory data cleared successfully!', 'success');
+            this.logActivity('System reset: All chemical catalog items, orders, lots, and lab records cleared.', 'warning');
+            this.closeModal('modalResetConfirm');
+            await this.loadAllData();
+            this.switchTab('dashboard');
+        } catch (err) {
+            this.showToast(`Reset failed: ${err.message}`, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = 'Yes, Reset Everything';
+            }
+        }
+    }
+
+    async resetSystemData() {
+        this.openResetModal();
+    }
+
     // --- Full 8-Step Automated Simulation ---
     async runSimulation() {
         const btn = document.getElementById('btnSimulateFlow');
         if (btn) {
             btn.disabled = true;
-            btn.innerHTML = '<span>⏳</span> Simulating Flow...';
+            btn.innerHTML = 'Simulating Flow...';
         }
 
         const rand = Math.floor(1000 + Math.random() * 9000);
@@ -965,7 +1035,7 @@ class ChemicalFactoryApp {
             });
             this.logActivity(`[8/8] QC PASSED! Minted ${qc.certificateOfAnalysisNumber}. Lot RELEASED to active stock!`, 'success');
 
-            this.showToast('🎉 Complete 8-step chemical manufacturing flow verified!', 'success');
+            this.showToast('Complete 8-step chemical manufacturing flow verified!', 'success');
             this.logActivity(`--- SIMULATION #${rand} COMPLETED SUCCESSFULLY ---`, 'success');
 
             await this.loadAllData();
@@ -975,7 +1045,7 @@ class ChemicalFactoryApp {
         } finally {
             if (btn) {
                 btn.disabled = false;
-                btn.innerHTML = '<span>⚡</span> Run Full 8-Step Simulation';
+                btn.innerHTML = 'Run Full 8-Step Simulation';
             }
         }
     }
@@ -987,8 +1057,7 @@ class ChemicalFactoryApp {
 
         const toast = document.createElement('div');
         toast.className = `toast toast-${type}`;
-        const icons = { success: '✅', error: '❌', warning: '⚠️', info: 'ℹ️' };
-        toast.innerHTML = `<span>${icons[type] || 'ℹ️'}</span><span>${message}</span>`;
+        toast.innerHTML = `<span>${message}</span>`;
         container.appendChild(toast);
 
         setTimeout(() => {
@@ -1022,4 +1091,5 @@ class ChemicalFactoryApp {
 let app;
 document.addEventListener('DOMContentLoaded', () => {
     app = new ChemicalFactoryApp();
+    window.app = app;
 });

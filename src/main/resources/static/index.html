@@ -3,8 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <title>Chemical Factory — Operations & Manufacturing Console</title>
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/style.css?v=11">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -19,7 +22,6 @@
         <!-- Sidebar Navigation -->
         <aside class="sidebar">
             <div class="brand">
-                <div class="brand-icon">⚗️</div>
                 <div class="brand-text">
                     <h2>Chemical-Factory</h2>
                     <span class="brand-subtitle">Enterprise Operations</span>
@@ -28,31 +30,24 @@
 
             <nav class="nav-menu">
                 <button class="nav-item active" data-tab="dashboard">
-                    <span class="nav-icon">📊</span>
                     <span>Dashboard & Flow</span>
                 </button>
                 <button class="nav-item" data-tab="products">
-                    <span class="nav-icon">🧪</span>
                     <span>Chemical Products</span>
                 </button>
                 <button class="nav-item" data-tab="partners">
-                    <span class="nav-icon">👥</span>
                     <span>Customers & Suppliers</span>
                 </button>
                 <button class="nav-item" data-tab="sales">
-                    <span class="nav-icon">📋</span>
                     <span>Sales Orders (Demand)</span>
                 </button>
                 <button class="nav-item" data-tab="procurement">
-                    <span class="nav-icon">📦</span>
                     <span>MRP & Purchase Orders</span>
                 </button>
                 <button class="nav-item" data-tab="inventory">
-                    <span class="nav-icon">🏭</span>
                     <span>Inventory & Quarantine</span>
                 </button>
                 <button class="nav-item" data-tab="quality">
-                    <span class="nav-icon">🔬</span>
                     <span>Quality Lab & COA</span>
                 </button>
             </nav>
@@ -69,7 +64,7 @@
                     </label>
                 </div>
                 <button class="btn btn-secondary btn-sm full-width mt-8" id="btnRefreshAll">
-                    🔄 Sync Data Now
+                    Sync Data Now
                 </button>
             </div>
         </aside>
@@ -83,11 +78,14 @@
                     <p id="pageDescription">Monitor chemical manufacturing flow, shortage alerts, and quality compliance</p>
                 </div>
                 <div class="header-right">
+                    <button class="btn btn-outline" id="btnResetData" onclick="app.openResetModal()" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;" title="Clear all chemicals and reset database for a clean slate">
+                        Reset Factory Data
+                    </button>
                     <button class="btn btn-primary" id="btnSimulateFlow">
-                        <span>⚡</span> Run Full 8-Step Simulation
+                        Run Full 8-Step Simulation
                     </button>
                     <a href="/swagger-ui/index.html" target="_blank" class="btn btn-outline">
-                        <span>📖</span> Swagger API
+                        Swagger API
                     </a>
                 </div>
             </header>
@@ -157,49 +155,42 @@
                 <!-- KPI Metric Grid -->
                 <div class="kpi-grid">
                     <div class="kpi-card" onclick="app.switchTab('products')">
-                        <div class="kpi-icon icon-blue">🧪</div>
                         <div class="kpi-data">
                             <span class="kpi-label">Active Chemicals</span>
                             <span class="kpi-value" id="kpiProducts">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('partners')">
-                        <div class="kpi-icon icon-cyan">👥</div>
                         <div class="kpi-data">
                             <span class="kpi-label">Customers / Suppliers</span>
                             <span class="kpi-value" id="kpiPartners">0 / 0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('sales')">
-                        <div class="kpi-icon icon-purple">📋</div>
                         <div class="kpi-data">
                             <span class="kpi-label">Sales Orders</span>
                             <span class="kpi-value" id="kpiSalesOrders">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('procurement')">
-                        <div class="kpi-icon icon-indigo">📦</div>
                         <div class="kpi-data">
                             <span class="kpi-label">Purchase Orders</span>
                             <span class="kpi-value" id="kpiPurchaseOrders">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('inventory')">
-                        <div class="kpi-icon icon-amber">⚠️</div>
                         <div class="kpi-data">
                             <span class="kpi-label">Quarantined Lots</span>
                             <span class="kpi-value" id="kpiQuarantinedLots">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('inventory')">
-                        <div class="kpi-icon icon-emerald">✅</div>
                         <div class="kpi-data">
                             <span class="kpi-label">Released Stock Lots</span>
                             <span class="kpi-value" id="kpiReleasedLots">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('quality')">
-                        <div class="kpi-icon icon-green">📜</div>
                         <div class="kpi-data">
                             <span class="kpi-label">COA Certificates</span>
                             <span class="kpi-value" id="kpiCoaCount">0</span>
@@ -211,7 +202,7 @@
                 <div class="dashboard-split">
                     <div class="card flex-1">
                         <div class="card-header">
-                            <h3>🏭 Active Factory Lots (Quarantine & Released)</h3>
+                            <h3>Active Factory Lots (Quarantine & Released)</h3>
                             <button class="btn btn-outline btn-sm" onclick="app.switchTab('inventory')">View All</button>
                         </div>
                         <div class="table-responsive">
@@ -235,7 +226,7 @@
 
                     <div class="card flex-1">
                         <div class="card-header">
-                            <h3>⚡ Real-Time Activity Log</h3>
+                            <h3>Real-Time Activity Log</h3>
                             <button class="btn btn-outline btn-sm" id="btnClearLogs">Clear</button>
                         </div>
                         <div class="activity-log-container" id="activityLogs">
@@ -258,10 +249,13 @@
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
-                                <input type="text" id="searchProducts" placeholder="🔍 Search SKU or name...">
+                                <input type="text" id="searchProducts" placeholder="Search SKU or name...">
                             </div>
+                            <button class="btn btn-outline btn-sm" onclick="app.openResetModal()" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
+                                Clear All Data
+                            </button>
                             <button class="btn btn-primary" id="btnOpenProductModal">
-                                <span>+</span> Register New Chemical
+                                + Register New Chemical
                             </button>
                         </div>
                     </div>
@@ -356,10 +350,10 @@
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
-                                <input type="text" id="searchSales" placeholder="🔍 Search Order # or Customer...">
+                                <input type="text" id="searchSales" placeholder="Search Order # or Customer...">
                             </div>
                             <button class="btn btn-primary" id="btnOpenSalesModal">
-                                <span>+</span> Create Sales Order
+                                + Create Sales Order
                             </button>
                         </div>
                     </div>
@@ -427,10 +421,10 @@
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
-                                <input type="text" id="searchPo" placeholder="🔍 Search PO # or Supplier...">
+                                <input type="text" id="searchPo" placeholder="Search PO # or Supplier...">
                             </div>
                             <button class="btn btn-primary" id="btnOpenPoModal">
-                                <span>+</span> Create Purchase Order
+                                + Create Purchase Order
                             </button>
                         </div>
                     </div>
@@ -467,12 +461,12 @@
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
-                                <input type="text" id="searchLots" placeholder="🔍 Search Lot # or SKU...">
+                                <input type="text" id="searchLots" placeholder="Search Lot # or SKU...">
                             </div>
                             <div class="btn-group">
                                 <button class="btn btn-outline btn-sm active lot-filter" data-filter="ALL">All Lots</button>
-                                <button class="btn btn-outline btn-sm lot-filter" data-filter="QUARANTINE">⚠️ Quarantine Only</button>
-                                <button class="btn btn-outline btn-sm lot-filter" data-filter="RELEASED">✅ Released Stock</button>
+                                <button class="btn btn-outline btn-sm lot-filter" data-filter="QUARANTINE">Quarantine Only</button>
+                                <button class="btn btn-outline btn-sm lot-filter" data-filter="RELEASED">Released Stock</button>
                             </div>
                         </div>
                     </div>
@@ -507,10 +501,10 @@
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
-                                <input type="text" id="searchQc" placeholder="🔍 Search Inspection or COA #...">
+                                <input type="text" id="searchQc" placeholder="Search Inspection or COA #...">
                             </div>
                             <button class="btn btn-primary" id="btnOpenQcModal">
-                                <span>🔬</span> Record Lab Inspection
+                                Record Lab Inspection
                             </button>
                         </div>
                     </div>
@@ -731,7 +725,7 @@
     <div id="modalQcInspection" class="modal-overlay">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>🧪 Chemical Laboratory QC Assay</h3>
+                <h3>Chemical Laboratory QC Assay</h3>
                 <button class="btn-close" onclick="app.closeModal('modalQcInspection')">&times;</button>
             </div>
             <form id="formQcInspection">
@@ -747,7 +741,7 @@
                         </div>
                         <div class="form-group flex-1">
                             <label>pH Value</label>
-                            <input type="number" id="qcPh" value="6.8" min="0" max="14" step="0.1">
+                            <input type="number" id="qcPh" placeholder="e.g. 7.0" min="0" max="14" step="0.1">
                         </div>
                     </div>
                     <div class="form-group">
@@ -780,33 +774,37 @@
             <div class="modal-body">
                 <div class="coa-certificate" id="coaPrintableArea">
                     <div class="coa-header">
-                        <div class="coa-seal">⚗️ CHEMICAL FACTORY LABS</div>
+                        <div class="coa-seal">CHEMICAL FACTORY LABS</div>
                         <div class="coa-title">
                             <h2>CERTIFICATE OF ANALYSIS</h2>
-                            <p class="coa-number" id="coaCertNumber">COA-LOT-CHEM-2026-001</p>
+                            <p class="coa-number" id="coaCertNumber">—</p>
                         </div>
                     </div>
                     <hr class="coa-divider">
                     <div class="coa-meta-grid">
                         <div>
                             <strong>Lot Number:</strong>
-                            <span id="coaLotNumber">LOT-CHEM-001</span>
+                            <span id="coaLotNumber">—</span>
                         </div>
                         <div>
                             <strong>Inspection #:</strong>
-                            <span id="coaInspectionNumber">QC-1001</span>
+                            <span id="coaInspectionNumber">—</span>
                         </div>
                         <div>
                             <strong>Purity Result:</strong>
-                            <span id="coaPurity">99.4%</span>
+                            <span id="coaPurity">—</span>
                         </div>
                         <div>
                             <strong>pH Level:</strong>
-                            <span id="coaPh">6.8</span>
+                            <span id="coaPh">—</span>
+                        </div>
+                        <div>
+                            <strong>Tested By (Chemist):</strong>
+                            <span id="coaInspector">—</span>
                         </div>
                         <div>
                             <strong>Certified On:</strong>
-                            <span id="coaCertifiedAt" class="mono">Aug 27, 2026 12:20 PM</span>
+                            <span id="coaCertifiedAt" class="mono">—</span>
                         </div>
                     </div>
                     <div class="coa-verdict-box" id="coaVerdictBox">
@@ -816,7 +814,8 @@
                     <div class="coa-footer">
                         <div class="coa-signature">
                             <div class="sig-line"></div>
-                            <p>Authorized QA Lab Chemist</p>
+                            <p id="coaSignatureChemist" style="font-weight: 600; color: #fff; margin-bottom: 2px;">—</p>
+                            <p style="font-size: 0.78rem; color: var(--text-muted);">Authorized QA Lab Chemist</p>
                         </div>
                         <div class="coa-stamp">
                             <span class="stamp-text">VERIFIED & RELEASED</span>
@@ -825,12 +824,36 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="window.print()">🖨️ Print COA</button>
+                <button type="button" class="btn btn-secondary" onclick="window.print()">Print COA</button>
                 <button type="button" class="btn btn-primary" onclick="app.closeModal('modalCoa')">Close</button>
             </div>
         </div>
     </div>
 
-    <script src="js/app.js"></script>
+    <!-- MODAL: CONFIRM DATA RESET -->
+    <div id="modalResetConfirm" class="modal-overlay">
+        <div class="modal-box" style="max-width: 500px;">
+            <div class="modal-header">
+                <h3>Reset All Factory Data?</h3>
+                <button class="btn-close" onclick="app.closeModal('modalResetConfirm')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p style="margin-bottom: 12px; font-size: 14px; line-height: 1.6; color: var(--text-primary);">
+                    This will permanently clear <strong>all chemical catalog items, customers, suppliers, sales orders, purchase orders, inventory lots, and lab QC inspections</strong>.
+                </p>
+                <p style="font-size: 13px; color: var(--text-muted);">
+                    All database sequences will reset to ID 1 so you can start with a fresh, clean single-chemical flow.
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalResetConfirm')">Cancel</button>
+                <button type="button" class="btn btn-danger" id="btnConfirmReset" onclick="app.executeReset()">
+                    Yes, Reset Everything
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/app.js?v=12"></script>
 </body>
 </html>

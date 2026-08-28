@@ -129,6 +129,8 @@ public class QualityInspectionService {
                 .lotNumber(qi.getMaterialLot().getLotNumber())
                 .status(qi.getStatus())
                 .purityPercentage(qi.getPurityPercentage())
+                .phValue(qi.getPhValue())
+                .inspector(qi.getInspector())
                 .certificateOfAnalysisNumber(qi.getCertificateOfAnalysisNumber())
                 .createdAt(qi.getCreatedAt())
                 .build();

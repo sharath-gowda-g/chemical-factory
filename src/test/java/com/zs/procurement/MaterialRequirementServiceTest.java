@@ -1,0 +1,142 @@
+package com.zs.procurement;
+
+import com.zs.common.enums.RequirementStatus;
+import com.zs.common.enums.UnitOfMeasure;
+import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.procurement.dto.MaterialRequirementResponse;
+import com.zs.procurement.model.MaterialRequirement;
+import com.zs.procurement.repository.MaterialRequirementRepository;
+import com.zs.procurement.service.MaterialRequirementService;
+import com.zs.product.model.Product;
+import com.zs.sales.model.SalesOrder;
+import com.zs.sales.repository.SalesOrderRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class MaterialRequirementServiceTest {
+
+    @Mock
+    private MaterialRequirementRepository materialRequirementRepository;
+    @Mock
+    private SalesOrderRepository salesOrderRepository;
+
+    @InjectMocks
+    private MaterialRequirementService materialRequirementService;
+
+    private Product product;
+    private SalesOrder salesOrder;
+    private MaterialRequirement requirement;
+
+    @BeforeEach
+    void setUp() {
+        product = Product.builder()
+                .code("CHEM-HCL-37")
+                .name("Hydrochloric Acid 37%")
+                .unitOfMeasure(UnitOfMeasure.LITER)
+                .safetyStockQuantity(new BigDecimal("200.00")) // 200L available in stock
+                .build();
+        product.setId(1L);
+
+        salesOrder = SalesOrder.builder()
+                .orderNumber("SO-1001")
+                .product(product)
+                .orderedQuantity(new BigDecimal("1000.00")) // 1000L ordered -> Shortage = 800L
+                .unit(UnitOfMeasure.LITER)
+                .build();
+        salesOrder.setId(10L);
+
+        requirement = MaterialRequirement.builder()
+                .requirementNumber("MR-SO-1001")
+                .product(product)
+                .salesOrder(salesOrder)
+                .requiredQuantity(new BigDecimal("1000.00"))
+                .currentStockQuantity(new BigDecimal("200.00"))
+                .shortageQuantity(new BigDecimal("800.00"))
+                .unit(UnitOfMeasure.LITER)
+                .status(RequirementStatus.PURCHASE_REQUISITION_RAISED)
+                .build();
+        requirement.setId(100L);
+    }
+
+    @Test
+    @DisplayName("Should detect shortage and auto-raise purchase requisition when stock is insufficient")
+    void calculateAndGetRequirements_withShortage() {
+        when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
+        when(materialRequirementRepository.findBySalesOrderIdAndProductId(10L, 1L)).thenReturn(Optional.empty());
+        when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenReturn(requirement);
+
+        List<MaterialRequirementResponse> responses = materialRequirementService.calculateAndGetRequirementsBySalesOrder(10L);
+
+        assertThat(responses).hasSize(1);
+        MaterialRequirementResponse res = responses.get(0);
+        assertThat(res.getRequirementNumber()).isEqualTo("MR-SO-1001");
+        assertThat(res.getProductCode()).isEqualTo("CHEM-HCL-37");
+        assertThat(res.getRequiredQuantity()).isEqualTo(new BigDecimal("1000.00"));
+        assertThat(res.getCurrentStockQuantity()).isEqualTo(new BigDecimal("200.00"));
+        assertThat(res.getShortageQuantity()).isEqualTo(new BigDecimal("800.00"));
+        assertThat(res.getStatus()).isEqualTo(RequirementStatus.PURCHASE_REQUISITION_RAISED);
+        verify(materialRequirementRepository).save(any(MaterialRequirement.class));
+    }
+
+    @Test
+    @DisplayName("Should allocate stock when available stock is sufficient (zero shortage)")
+    void calculateAndGetRequirements_sufficientStock_noShortage() {
+        product.setSafetyStockQuantity(new BigDecimal("1500.00")); // 1500L available > 1000L ordered
+        MaterialRequirement noShortageReq = MaterialRequirement.builder()
+                .requirementNumber("MR-SO-1001")
+                .product(product)
+                .salesOrder(salesOrder)
+                .requiredQuantity(new BigDecimal("1000.00"))
+                .currentStockQuantity(new BigDecimal("1500.00"))
+                .shortageQuantity(BigDecimal.ZERO)
+                .unit(UnitOfMeasure.LITER)
+                .status(RequirementStatus.STOCK_ALLOCATED)
+                .build();
+
+        when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
+        when(materialRequirementRepository.findBySalesOrderIdAndProductId(10L, 1L)).thenReturn(Optional.empty());
+        when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenReturn(noShortageReq);
+
+        List<MaterialRequirementResponse> responses = materialRequirementService.calculateAndGetRequirementsBySalesOrder(10L);
+
+        assertThat(responses).hasSize(1);
+        assertThat(responses.get(0).getShortageQuantity()).isEqualTo(BigDecimal.ZERO);
+        assertThat(responses.get(0).getStatus()).isEqualTo(RequirementStatus.STOCK_ALLOCATED);
+    }
+
+    @Test
+    @DisplayName("Should throw ResourceNotFoundException when sales order is invalid")
+    void calculateAndGetRequirements_invalidSalesOrderId_throwsException() {
+        when(salesOrderRepository.findById(99L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> materialRequirementService.calculateAndGetRequirementsBySalesOrder(99L))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("Should list all material requirements")
+    void getAllRequirements_success() {
+        when(materialRequirementRepository.findAll()).thenReturn(List.of(requirement));
+
+        List<MaterialRequirementResponse> responses = materialRequirementService.getAllRequirements();
+
+        assertThat(responses).hasSize(1);
+        assertThat(responses.get(0).getRequirementNumber()).isEqualTo("MR-SO-1001");
+    }
+}
