@@ -79,13 +79,18 @@ class SalesOrderControllerTest {
     }
 
     @Test
-    @DisplayName("Should return HTTP 200 when listing sales orders")
-    void getAllSalesOrders_returns200() {
-        when(salesOrderService.getAllSalesOrders()).thenReturn(List.of(salesOrderResponse));
+    @DisplayName("Should return HTTP 200 when delivering sales order")
+    void deliverSalesOrder_returns200() {
+        SalesOrderResponse deliveredResponse = SalesOrderResponse.builder()
+                .id(1L)
+                .orderNumber("SO-1001")
+                .status(SalesOrderStatus.DELIVERED)
+                .build();
+        when(salesOrderService.deliverSalesOrder(1L)).thenReturn(deliveredResponse);
 
-        ResponseEntity<ApiResponse<List<SalesOrderResponse>>> response = salesOrderController.getAllSalesOrders();
+        ResponseEntity<ApiResponse<SalesOrderResponse>> response = salesOrderController.deliverSalesOrder(1L);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody().getData()).hasSize(1);
+        assertThat(response.getBody().getData().getStatus()).isEqualTo(SalesOrderStatus.DELIVERED);
     }
 }

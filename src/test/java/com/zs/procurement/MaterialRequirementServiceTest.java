@@ -35,6 +35,8 @@ class MaterialRequirementServiceTest {
     private MaterialRequirementRepository materialRequirementRepository;
     @Mock
     private SalesOrderRepository salesOrderRepository;
+    @Mock
+    private com.zs.inventory.repository.MaterialLotRepository materialLotRepository;
 
     @InjectMocks
     private MaterialRequirementService materialRequirementService;

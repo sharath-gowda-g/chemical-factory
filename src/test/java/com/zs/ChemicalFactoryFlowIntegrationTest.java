@@ -76,12 +76,12 @@ public class ChemicalFactoryFlowIntegrationTest {
     @Test
     @DisplayName("Execute Full 8-Step Chemical Manufacturing Flow End-to-End")
     void executeFullChemicalLifecycleFlow() {
-        // Step 1: Register Chemical Product
+        // Step 1: Create Chemical Product
         ProductResponse product = productService.createProduct(ProductRequest.builder()
                 .code("CHEM-" + runId)
                 .name("Sulfuric Acid 98% Reagent")
                 .unitOfMeasure(UnitOfMeasure.LITER)
-                .safetyStockQuantity(new BigDecimal("100.00")) // 100L initial stock
+                .safetyStockQuantity(BigDecimal.ZERO)
                 .standardCost(new BigDecimal("18.50"))
                 .build());
 
@@ -110,20 +110,24 @@ public class ChemicalFactoryFlowIntegrationTest {
         assertThat(supplier).isNotNull();
         assertThat(supplier.getIsApproved()).isTrue();
 
-        // Step 4: Create Sales Order (Demand of 600L)
+        // Step 4: Create Sales Order (Demand of 500L)
         SalesOrderResponse salesOrder = salesOrderService.createSalesOrder(SalesOrderRequest.builder()
                 .orderNumber("SO-" + runId)
                 .customerId(customer.getId())
                 .productId(product.getId())
-                .orderedQuantity(new BigDecimal("600.00"))
+                .orderedQuantity(new BigDecimal("500.00"))
                 .unitPrice(new BigDecimal("35.00"))
                 .build());
 
         assertThat(salesOrder).isNotNull();
-        assertThat(salesOrder.getTotalAmount()).isEqualByComparingTo(new BigDecimal("21000.00"));
+        assertThat(salesOrder.getTotalAmount()).isEqualByComparingTo(new BigDecimal("17500.00"));
+        assertThat(salesOrder.getUnitCost()).isEqualByComparingTo(new BigDecimal("18.50"));
+        assertThat(salesOrder.getTotalCost()).isEqualByComparingTo(new BigDecimal("9250.00"));
+        assertThat(salesOrder.getGrossProfit()).isEqualByComparingTo(new BigDecimal("8250.00"));
+        assertThat(salesOrder.getProfitMarginPercentage()).isEqualByComparingTo(new BigDecimal("47.14"));
         assertThat(salesOrder.getStatus()).isEqualTo(SalesOrderStatus.CONFIRMED);
 
-        // Step 5: Calculate MRP Shortage (600L demanded - 100L in stock = 500L shortage)
+        // Step 5: Calculate MRP Shortage (500L demanded - 0L in stock = 500L shortage)
         List<MaterialRequirementResponse> requirements = materialRequirementService
                 .calculateAndGetRequirementsBySalesOrder(salesOrder.getId());
 
@@ -172,6 +176,16 @@ public class ChemicalFactoryFlowIntegrationTest {
         // Verify lot status is now RELEASED in the warehouse
         MaterialLotResponse releasedLot = inventoryService.getLotById(lot.getId());
         assertThat(releasedLot.getStatus()).isEqualTo(LotStatus.RELEASED);
+
+        // Step 9: Deliver & Dispatch Sales Order to Customer (Consumes Released Inventory)
+        SalesOrderResponse deliveredOrder = salesOrderService.deliverSalesOrder(salesOrder.getId());
+        assertThat(deliveredOrder).isNotNull();
+        assertThat(deliveredOrder.getStatus()).isEqualTo(SalesOrderStatus.DELIVERED);
+
+        // Verify inventory lot is now consumed/reduced
+        MaterialLotResponse consumedLot = inventoryService.getLotById(lot.getId());
+        assertThat(consumedLot.getQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(consumedLot.getStatus()).isEqualTo(LotStatus.CONSUMED);
         assertThat(releasedLot.getLocation()).isEqualTo("Main Chemical Warehouse Bay-1");
     }
 }

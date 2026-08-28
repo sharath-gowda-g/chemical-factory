@@ -1,8 +1,11 @@
 package com.zs.product.service;
 
+import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.product.dto.ProductRequest;
 import com.zs.product.dto.ProductResponse;
 import com.zs.product.model.Product;
@@ -23,6 +26,7 @@ import java.util.stream.Collectors;
 public class ProductService {
 
     private final ProductRepository productRepository;
+    private final MaterialLotRepository materialLotRepository;
 
     /**
      * Creates and persists a new product record after uniqueness checks and applying smart defaults.
@@ -37,17 +41,130 @@ public class ProductService {
             throw new DuplicateResourceException("Product", "code", request.getCode());
         }
 
+        BigDecimal rawMatCost = request.getRawMaterialCost() != null ? request.getRawMaterialCost() : BigDecimal.ZERO;
+        BigDecimal prodCost = request.getProductionCost() != null ? request.getProductionCost() : BigDecimal.ZERO;
+        BigDecimal stdCost = (request.getStandardCost() != null && request.getStandardCost().compareTo(BigDecimal.ZERO) > 0)
+                ? request.getStandardCost()
+                : rawMatCost.add(prodCost);
+
         Product product = Product.builder()
                 .code(request.getCode().trim().toUpperCase())
                 .name(request.getName().trim())
                 .unitOfMeasure(request.getUnitOfMeasure() != null ? request.getUnitOfMeasure() : UnitOfMeasure.LITER)
                 .safetyStockQuantity(request.getSafetyStockQuantity() != null ? request.getSafetyStockQuantity() : BigDecimal.ZERO)
-                .standardCost(request.getStandardCost() != null ? request.getStandardCost() : BigDecimal.ZERO)
+                .rawMaterialCost(rawMatCost)
+                .productionCost(prodCost)
+                .standardCost(stdCost)
+                .benchmarkSellingPrice(request.getBenchmarkSellingPrice() != null ? request.getBenchmarkSellingPrice() : BigDecimal.ZERO)
+                .rawMaterialsDescription(request.getRawMaterialsDescription())
                 .isActive(true)
                 .build();
 
         Product saved = productRepository.save(product);
         return mapToResponse(saved);
+    }
+
+    /**
+     * Seeds the fixed factory production chemical catalog if repository is empty.
+     */
+    @Transactional
+    public void seedDefaultProductsIfEmpty() {
+        if (productRepository.count() > 0) {
+            return;
+        }
+
+        List<Product> defaults = List.of(
+                Product.builder()
+                        .code("CHEM-HCL-37")
+                        .name("Hydrochloric Acid 37% (Industrial Grade)")
+                        .unitOfMeasure(UnitOfMeasure.LITER)
+                        .rawMaterialCost(new BigDecimal("8.00"))
+                        .productionCost(new BigDecimal("4.00"))
+                        .standardCost(new BigDecimal("12.00"))
+                        .benchmarkSellingPrice(new BigDecimal("18.00"))
+                        .rawMaterialsDescription("Chlorine Gas + Hydrogen Gas (Direct Synthesis)")
+                        .isActive(true)
+                        .build(),
+                Product.builder()
+                        .code("CHEM-H2SO4-98")
+                        .name("Sulfuric Acid 98% (Technical Grade)")
+                        .unitOfMeasure(UnitOfMeasure.LITER)
+                        .rawMaterialCost(new BigDecimal("14.00"))
+                        .productionCost(new BigDecimal("6.00"))
+                        .standardCost(new BigDecimal("20.00"))
+                        .benchmarkSellingPrice(new BigDecimal("28.00"))
+                        .rawMaterialsDescription("Elemental Sulfur + Catalytic Air Oxidation (DCDA)")
+                        .isActive(true)
+                        .build(),
+                Product.builder()
+                        .code("CHEM-NAOH-48")
+                        .name("Caustic Soda Lye 48% (Sodium Hydroxide)")
+                        .unitOfMeasure(UnitOfMeasure.KG)
+                        .rawMaterialCost(new BigDecimal("16.00"))
+                        .productionCost(new BigDecimal("7.00"))
+                        .standardCost(new BigDecimal("23.00"))
+                        .benchmarkSellingPrice(new BigDecimal("32.00"))
+                        .rawMaterialsDescription("Vacuum Salt Brine (Membrane Chlor-Alkali)")
+                        .isActive(true)
+                        .build(),
+                Product.builder()
+                        .code("CHEM-ETHANOL-99")
+                        .name("Ethanol Absolute 99.9% (Pharma / Solvent Grade)")
+                        .unitOfMeasure(UnitOfMeasure.LITER)
+                        .rawMaterialCost(new BigDecimal("40.00"))
+                        .productionCost(new BigDecimal("10.00"))
+                        .standardCost(new BigDecimal("50.00"))
+                        .benchmarkSellingPrice(new BigDecimal("65.00"))
+                        .rawMaterialsDescription("Rectified Spirit 96% (Molecular Sieve Dehydration)")
+                        .isActive(true)
+                        .build(),
+                Product.builder()
+                        .code("CHEM-HNO3-68")
+                        .name("Nitric Acid 68% (Reagent Grade)")
+                        .unitOfMeasure(UnitOfMeasure.LITER)
+                        .rawMaterialCost(new BigDecimal("24.00"))
+                        .productionCost(new BigDecimal("9.00"))
+                        .standardCost(new BigDecimal("33.00"))
+                        .benchmarkSellingPrice(new BigDecimal("45.00"))
+                        .rawMaterialsDescription("Anhydrous Ammonia + Catalyst (Ostwald Process)")
+                        .isActive(true)
+                        .build(),
+                Product.builder()
+                        .code("CHEM-NAOCL-12")
+                        .name("Sodium Hypochlorite 12% (Industrial Disinfectant)")
+                        .unitOfMeasure(UnitOfMeasure.LITER)
+                        .rawMaterialCost(new BigDecimal("7.00"))
+                        .productionCost(new BigDecimal("3.50"))
+                        .standardCost(new BigDecimal("10.50"))
+                        .benchmarkSellingPrice(new BigDecimal("16.00"))
+                        .rawMaterialsDescription("Caustic Soda Lye + Chlorine Gas Absorption")
+                        .isActive(true)
+                        .build(),
+                Product.builder()
+                        .code("CHEM-CH3COOH-99")
+                        .name("Acetic Acid Glacial 99.8%")
+                        .unitOfMeasure(UnitOfMeasure.LITER)
+                        .rawMaterialCost(new BigDecimal("30.00"))
+                        .productionCost(new BigDecimal("10.00"))
+                        .standardCost(new BigDecimal("40.00"))
+                        .benchmarkSellingPrice(new BigDecimal("55.00"))
+                        .rawMaterialsDescription("Methanol + Carbon Monoxide (Carbonylation)")
+                        .isActive(true)
+                        .build(),
+                Product.builder()
+                        .code("CHEM-H2O2-50")
+                        .name("Hydrogen Peroxide 50% (Industrial Grade)")
+                        .unitOfMeasure(UnitOfMeasure.LITER)
+                        .rawMaterialCost(new BigDecimal("18.00"))
+                        .productionCost(new BigDecimal("7.00"))
+                        .standardCost(new BigDecimal("25.00"))
+                        .benchmarkSellingPrice(new BigDecimal("35.00"))
+                        .rawMaterialsDescription("Anthraquinone Working Solution + H2 + O2")
+                        .isActive(true)
+                        .build()
+        );
+
+        productRepository.saveAll(defaults);
     }
 
     /**
@@ -91,19 +208,36 @@ public class ProductService {
     }
 
     /**
-     * Helper method to map a Product entity to a ProductResponse DTO.
+     * Helper method to map a Product entity to a ProductResponse DTO with physical warehouse lot totals.
      *
      * @param p The Product entity.
      * @return Mapped ProductResponse.
      */
     private ProductResponse mapToResponse(Product p) {
+        List<MaterialLot> lots = materialLotRepository.findByProductId(p.getId());
+        BigDecimal availableStock = lots.stream()
+                .filter(l -> l.getStatus() == LotStatus.RELEASED)
+                .map(MaterialLot::getQuantity)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal quarantineStock = lots.stream()
+                .filter(l -> l.getStatus() == LotStatus.QUARANTINE)
+                .map(MaterialLot::getQuantity)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
         return ProductResponse.builder()
                 .id(p.getId())
                 .code(p.getCode())
                 .name(p.getName())
                 .unitOfMeasure(p.getUnitOfMeasure())
                 .safetyStockQuantity(p.getSafetyStockQuantity())
+                .rawMaterialCost(p.getRawMaterialCost())
+                .productionCost(p.getProductionCost())
                 .standardCost(p.getStandardCost())
+                .benchmarkSellingPrice(p.getBenchmarkSellingPrice())
+                .rawMaterialsDescription(p.getRawMaterialsDescription())
+                .availableStock(availableStock)
+                .quarantineStock(quarantineStock)
+                .totalStock(availableStock.add(quarantineStock))
                 .isActive(p.getIsActive())
                 .createdAt(p.getCreatedAt())
                 .updatedAt(p.getUpdatedAt())

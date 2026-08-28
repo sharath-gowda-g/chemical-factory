@@ -31,7 +31,21 @@ public class ProductRequest {
     @Builder.Default
     private BigDecimal safetyStockQuantity = BigDecimal.ZERO;
 
+    @PositiveOrZero(message = "Raw material cost must be positive or zero")
+    @Builder.Default
+    private BigDecimal rawMaterialCost = BigDecimal.ZERO;
+
+    @PositiveOrZero(message = "Production cost must be positive or zero")
+    @Builder.Default
+    private BigDecimal productionCost = BigDecimal.ZERO;
+
     @PositiveOrZero(message = "Standard cost must be positive or zero")
     @Builder.Default
     private BigDecimal standardCost = BigDecimal.ZERO;
+
+    @PositiveOrZero(message = "Benchmark selling price must be positive or zero")
+    @Builder.Default
+    private BigDecimal benchmarkSellingPrice = BigDecimal.ZERO;
+
+    private String rawMaterialsDescription;
 }

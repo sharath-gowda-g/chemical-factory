@@ -21,6 +21,9 @@ class SystemResetServiceTest {
     @Mock
     private EntityManager entityManager;
 
+    @Mock
+    private com.zs.product.service.ProductService productService;
+
     @InjectMocks
     private SystemResetService systemResetService;
 
@@ -35,5 +38,6 @@ class SystemResetServiceTest {
 
         verify(entityManager).createNativeQuery(anyString());
         verify(query).executeUpdate();
+        verify(productService).seedDefaultProductsIfEmpty();
     }
 }

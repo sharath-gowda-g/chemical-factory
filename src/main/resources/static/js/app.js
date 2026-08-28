@@ -16,6 +16,7 @@ class ChemicalFactoryApp {
         this.materialLots = [];
         this.qcInspections = [];
         this.materialRequirements = [];
+        this.costingAnalyses = [];
         this.currentLotFilter = 'ALL';
         
         // Search filters
@@ -144,17 +145,64 @@ class ChemicalFactoryApp {
             }
         });
 
-        // Dynamic Sales Order total calculation
+        // Dynamic Sales Order deal financial calculation
+        const prodSelect = document.getElementById('soProductId');
         const qtyInput = document.getElementById('soQuantity');
         const priceInput = document.getElementById('soUnitPrice');
-        const updateTotal = () => {
+        const updateSalesFinancials = () => {
             const q = parseFloat(qtyInput?.value || 0);
             const p = parseFloat(priceInput?.value || 0);
-            const el = document.getElementById('soCalculatedTotal');
-            if (el) el.innerText = `$${(q * p).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const prodId = parseInt(prodSelect?.value);
+            const product = this.products.find(prod => prod.id === prodId);
+            
+            const rawMatCost = product ? parseFloat(product.rawMaterialCost || 0) : 0;
+            const prodCost = product ? parseFloat(product.productionCost || 0) : 0;
+            const stdCost = product ? parseFloat(product.standardCost || (rawMatCost + prodCost)) : (rawMatCost + prodCost);
+            
+            const revenue = q * p;
+            const matCostTotal = q * (rawMatCost > 0 ? rawMatCost : stdCost);
+            const prodCostTotal = q * prodCost;
+            const totalCogs = matCostTotal + prodCostTotal;
+            const profit = revenue - totalCogs;
+            const margin = revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : 0;
+
+            const revEl = document.getElementById('soCalculatedRevenue');
+            if (revEl) revEl.innerText = `₹${revenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+            const matEl = document.getElementById('soCalculatedMatCost');
+            if (matEl) matEl.innerText = `₹${matCostTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (₹${(rawMatCost > 0 ? rawMatCost : stdCost).toFixed(2)}/unit raw material)`;
+
+            const prodEl = document.getElementById('soCalculatedProdCost');
+            if (prodEl) prodEl.innerText = `₹${prodCostTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (₹${prodCost.toFixed(2)}/unit reactor processing)`;
+
+            const costEl = document.getElementById('soCalculatedCost');
+            if (costEl) costEl.innerText = `₹${totalCogs.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (₹${(totalCogs / (q || 1)).toFixed(2)}/unit total COGS)`;
+
+            const profitEl = document.getElementById('soCalculatedProfit');
+            if (profitEl) {
+                if (profit > 0) {
+                    profitEl.style.color = '#34d399';
+                    profitEl.innerText = `+₹${profit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (+${margin}% margin)`;
+                } else if (profit < 0) {
+                    profitEl.style.color = '#f87171';
+                    profitEl.innerText = `-₹${Math.abs(profit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${margin}% loss)`;
+                } else {
+                    profitEl.style.color = '#94a3b8';
+                    profitEl.innerText = `₹0.00 (0.0% break-even)`;
+                }
+            }
         };
-        qtyInput?.addEventListener('input', updateTotal);
-        priceInput?.addEventListener('input', updateTotal);
+        prodSelect?.addEventListener('change', () => {
+            const prodId = parseInt(prodSelect?.value);
+            const product = this.products.find(prod => prod.id === prodId);
+            if (product && product.benchmarkSellingPrice && priceInput) {
+                priceInput.value = parseFloat(product.benchmarkSellingPrice).toFixed(2);
+            }
+            updateSalesFinancials();
+        });
+        qtyInput?.addEventListener('input', updateSalesFinancials);
+        priceInput?.addEventListener('input', updateSalesFinancials);
+        this.updateSalesFinancials = updateSalesFinancials;
 
         // Click outside modals to close
         document.querySelectorAll('.modal-overlay').forEach(overlay => {
@@ -231,12 +279,18 @@ class ChemicalFactoryApp {
             sales: ['Customer Sales Orders (Demand Intake)', 'Track sales contracts triggering MRP calculations and production'],
             procurement: ['Material Requirement Planning (MRP) & Purchase Orders', 'Auto-calculate shortages and issue approved supplier replenishment POs'],
             inventory: ['Factory Inventory & Quarantine Bay', 'Segregation zone for incoming raw chemicals and released active stock'],
-            quality: ['Quality Control (QC) & COA Lab', 'Perform analytical assay tests, verify purity/pH, and issue release certificates']
+            quality: ['Quality Control (QC) & COA Lab', 'Perform analytical assay tests, verify purity/pH, and issue release certificates'],
+            costing: ['Profit & Loss Calculations (P&L)', 'Multi-tier ready stock vs shortage replenishment costing and deal margin analysis']
         };
 
         if (titles[tabId]) {
             document.getElementById('pageTitle').innerText = titles[tabId][0];
             document.getElementById('pageDescription').innerText = titles[tabId][1];
+        }
+
+        if (tabId === 'costing') {
+            this.initCostingSimulator();
+            this.renderCostingOrders();
         }
     }
 
@@ -263,7 +317,7 @@ class ChemicalFactoryApp {
     // --- Load All Data ---
     async loadAllData(silent = false) {
         try {
-            const [products, customers, suppliers, salesOrders, purchaseOrders, lots, qc, mrp] = await Promise.allSettled([
+            const [products, customers, suppliers, salesOrders, purchaseOrders, lots, qc, mrp, costing] = await Promise.allSettled([
                 this.api('/products'),
                 this.api('/customers'),
                 this.api('/suppliers'),
@@ -271,7 +325,8 @@ class ChemicalFactoryApp {
                 this.api('/purchase-orders'),
                 this.api('/inventory/lots'),
                 this.api('/qc-inspections'),
-                this.api('/material-requirements')
+                this.api('/material-requirements'),
+                this.api('/costing/sales-orders')
             ]);
 
             if (products.status === 'fulfilled') this.products = products.value || [];
@@ -282,6 +337,7 @@ class ChemicalFactoryApp {
             if (lots.status === 'fulfilled') this.materialLots = lots.value || [];
             if (qc.status === 'fulfilled') this.qcInspections = qc.value || [];
             if (mrp.status === 'fulfilled') this.materialRequirements = mrp.value || [];
+            if (costing.status === 'fulfilled') this.costingAnalyses = costing.value || [];
 
             this.renderAll();
             this.updateConnectionStatus(true);
@@ -301,20 +357,58 @@ class ChemicalFactoryApp {
         this.renderProcurement();
         this.renderInventory();
         this.renderQuality();
+        this.renderCostingOrders();
+        this.initCostingSimulator();
     }
 
     renderKPIs() {
-        document.getElementById('kpiProducts').innerText = this.products.length;
-        document.getElementById('kpiPartners').innerText = `${this.customers.length} / ${this.suppliers.length}`;
-        document.getElementById('kpiSalesOrders').innerText = this.salesOrders.length;
-        document.getElementById('kpiPurchaseOrders').innerText = this.purchaseOrders.length;
+        const prodEl = document.getElementById('kpiTotalProducts') || document.getElementById('kpiProducts');
+        if (prodEl) prodEl.innerText = this.products.length;
+
+        const partEl = document.getElementById('kpiPartners');
+        if (partEl) partEl.innerText = `${this.customers.length} / ${this.suppliers.length}`;
+
+        const soEl = document.getElementById('kpiConfirmedOrders') || document.getElementById('kpiSalesOrders');
+        if (soEl) soEl.innerText = this.salesOrders.length;
+
+        const poEl = document.getElementById('kpiOpenPo') || document.getElementById('kpiPurchaseOrders');
+        if (poEl) poEl.innerText = this.purchaseOrders.filter(p => p.status !== 'RECEIVED' && p.status !== 'CANCELLED').length;
+
+        const mrpEl = document.getElementById('kpiMrpShortages');
+        if (mrpEl) mrpEl.innerText = this.materialRequirements.filter(m => parseFloat(m.shortageQuantity || 0) > 0).length;
 
         const quarantined = this.materialLots.filter(l => l.status === 'QUARANTINE').length;
         const released = this.materialLots.filter(l => l.status === 'RELEASED').length;
 
-        document.getElementById('kpiQuarantinedLots').innerText = quarantined;
-        document.getElementById('kpiReleasedLots').innerText = released;
-        document.getElementById('kpiCoaCount').innerText = this.qcInspections.filter(q => q.status === 'PASSED').length;
+        const qLotEl = document.getElementById('kpiQuarantinedLots');
+        if (qLotEl) qLotEl.innerText = quarantined;
+
+        const rLotEl = document.getElementById('kpiReleasedLots');
+        if (rLotEl) rLotEl.innerText = released;
+
+        const coaEl = document.getElementById('kpiCoaCount');
+        if (coaEl) coaEl.innerText = this.qcInspections.filter(q => q.status === 'PASSED').length;
+
+        let totalProfit = 0;
+        let totalRev = 0;
+        this.salesOrders.forEach(so => {
+            totalProfit += parseFloat(so.grossProfit || 0);
+            totalRev += parseFloat(so.totalAmount || 0);
+        });
+        const profitEl = document.getElementById('kpiGrossProfit');
+        if (profitEl) {
+            const margin = totalRev > 0 ? ((totalProfit / totalRev) * 100).toFixed(1) : 0;
+            if (totalProfit > 0) {
+                profitEl.style.color = '#34d399';
+                profitEl.innerText = `+₹${totalProfit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (+${margin}%)`;
+            } else if (totalProfit < 0) {
+                profitEl.style.color = '#f87171';
+                profitEl.innerText = `-₹${Math.abs(totalProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${margin}%)`;
+            } else {
+                profitEl.style.color = '#94a3b8';
+                profitEl.innerText = '₹0.00 (0.0%)';
+            }
+        }
     }
 
     renderDashboardLots() {
@@ -351,22 +445,47 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted">No matching chemicals found. <button class="btn btn-outline btn-sm ml-2" onclick="app.openModal('modalProduct')">+ Add Chemical</button></td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="11" class="text-center text-muted">No matching chemicals found. <button class="btn btn-outline btn-sm ml-2" onclick="app.openModal('modalProduct')">+ Register Chemical</button></td></tr>`;
             return;
         }
 
-        tbody.innerHTML = filtered.map(p => `
-            <tr>
-                <td class="mono">${p.id}</td>
-                <td class="mono"><strong>${p.code}</strong></td>
-                <td>${p.name}</td>
-                <td><span class="badge badge-info">${p.unitOfMeasure}</span></td>
-                <td>${p.safetyStockQuantity || 0}</td>
-                <td>$${parseFloat(p.standardCost || 0).toFixed(2)}</td>
-                <td>${p.isActive ? '<span class="badge badge-success">ACTIVE</span>' : '<span class="badge badge-danger">INACTIVE</span>'}</td>
-                <td>${this.formatDateTime(p.createdAt)}</td>
-            </tr>
-        `).join('');
+        tbody.innerHTML = filtered.map(p => {
+            const avail = parseFloat(p.availableStock || 0);
+            const quar = parseFloat(p.quarantineStock || 0);
+            const rawMat = parseFloat(p.rawMaterialCost || 0);
+            const prodCost = parseFloat(p.productionCost || 0);
+            const stdCost = parseFloat(p.standardCost || (rawMat + prodCost));
+            const benchmarkPrice = parseFloat(p.benchmarkSellingPrice || 0);
+            const stdProfit = benchmarkPrice - stdCost;
+            const stdMargin = benchmarkPrice > 0 ? ((stdProfit / benchmarkPrice) * 100).toFixed(1) : 0;
+
+            return `
+                <tr>
+                    <td class="mono"><strong>${p.code}</strong></td>
+                    <td><strong>${p.name}</strong></td>
+                    <td><span class="badge badge-info">${p.unitOfMeasure}</span></td>
+                    <td>₹${rawMat.toFixed(2)}</td>
+                    <td>₹${prodCost.toFixed(2)}</td>
+                    <td><strong class="text-warning">₹${stdCost.toFixed(2)}</strong></td>
+                    <td><strong>₹${benchmarkPrice.toFixed(2)}</strong></td>
+                    <td>
+                        <span class="${stdProfit >= 0 ? 'badge-profit' : 'badge-loss'}">
+                            ${stdProfit >= 0 ? '+' : '-'}₹${Math.abs(stdProfit).toFixed(2)} (${stdMargin}%)
+                        </span>
+                    </td>
+                    <td><span class="text-muted" style="font-size: 0.85rem;">${p.rawMaterialsDescription || '—'}</span></td>
+                    <td>
+                        <strong style="color: ${avail > 0 ? '#34d399' : '#f87171'}">${avail.toLocaleString('en-IN')} ${p.unitOfMeasure}</strong>
+                        ${quar > 0 ? `<br><small style="color: #fbbf24;">(${quar.toLocaleString('en-IN')} in QC)</small>` : ''}
+                    </td>
+                    <td>
+                        <button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${p.id})">
+                            Create Deal
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
     }
 
     renderPartners() {
@@ -421,27 +540,57 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No sales orders found.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="12" class="text-center text-muted">No sales orders found.</td></tr>';
             return;
         }
 
-        tbody.innerHTML = filtered.map(so => `
-            <tr>
-                <td class="mono"><strong>${so.orderNumber}</strong></td>
-                <td>${so.customerCode}</td>
-                <td><span class="badge badge-info">${so.productCode}</span></td>
-                <td><strong>${so.orderedQuantity} ${so.unit || ''}</strong></td>
-                <td>$${parseFloat(so.unitPrice || 0).toFixed(2)}</td>
-                <td><strong>$${parseFloat(so.totalAmount || 0).toFixed(2)}</strong></td>
-                <td>${this.getStatusBadge(so.status)}</td>
-                <td>${this.formatDateTime(so.createdAt)}</td>
-                <td>
-                    <button class="btn btn-outline btn-sm" onclick="app.checkMrp(${so.id})">
-                        Check MRP
-                    </button>
-                </td>
-            </tr>
-        `).join('');
+        tbody.innerHTML = filtered.map(so => {
+            const unitPrice = parseFloat(so.unitPrice || 0);
+            const product = this.products.find(p => p.code === so.productCode);
+            const unitCost = so.unitCost != null ? parseFloat(so.unitCost) : (product ? parseFloat(product.standardCost || 0) : 0);
+            const totalAmount = parseFloat(so.totalAmount || 0);
+            const totalCost = so.totalCost != null ? parseFloat(so.totalCost) : (parseFloat(so.orderedQuantity || 0) * unitCost);
+            const grossProfit = so.grossProfit != null ? parseFloat(so.grossProfit) : (totalAmount - totalCost);
+            const marginPct = so.profitMarginPercentage != null ? parseFloat(so.profitMarginPercentage) : (totalAmount > 0 ? ((grossProfit / totalAmount) * 100) : 0);
+
+            let profitBadge;
+            if (grossProfit > 0) {
+                profitBadge = `<span class="badge-profit">+₹${grossProfit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (+${marginPct.toFixed(1)}%)</span>`;
+            } else if (grossProfit < 0) {
+                profitBadge = `<span class="badge-loss">-₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${marginPct.toFixed(1)}%)</span>`;
+            } else {
+                profitBadge = `<span class="badge-even">₹0.00 (0.0%)</span>`;
+            }
+
+            const isConfirmed = so.status === 'CONFIRMED';
+            return `
+                <tr>
+                    <td class="mono"><strong>${so.orderNumber}</strong></td>
+                    <td>${so.customerCode}</td>
+                    <td><span class="badge badge-info">${so.productCode}</span></td>
+                    <td><strong>${so.orderedQuantity} ${so.unit || ''}</strong></td>
+                    <td>₹${unitPrice.toFixed(2)}</td>
+                    <td class="text-muted">₹${unitCost.toFixed(2)}</td>
+                    <td><strong>₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
+                    <td class="text-muted">₹${totalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td>${profitBadge}</td>
+                    <td>${this.getStatusBadge(so.status)}</td>
+                    <td>${this.formatDateTime(so.createdAt)}</td>
+                    <td>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            <button class="btn btn-outline btn-sm" onclick="app.checkMrp(${so.id})">
+                                Check MRP
+                            </button>
+                            ${isConfirmed ? `
+                                <button class="btn btn-primary btn-sm" onclick="app.deliverSalesOrder(${so.id})">
+                                    Dispatch Order
+                                </button>
+                            ` : ''}
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
     }
 
     renderProcurement() {
@@ -492,14 +641,16 @@ class ChemicalFactoryApp {
                         <td>${po.supplierCode}</td>
                         <td><span class="badge badge-info">${po.productCode}</span></td>
                         <td><strong>${po.orderedQuantity} ${po.unit || ''}</strong></td>
-                        <td>$${parseFloat(po.unitPrice || 0).toFixed(2)}</td>
-                        <td><strong>$${parseFloat(po.totalAmount || 0).toFixed(2)}</strong></td>
+                        <td>₹${parseFloat(po.unitPrice || 0).toFixed(2)}</td>
+                        <td><strong>₹${parseFloat(po.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
                         <td>${this.getStatusBadge(po.status)}</td>
                         <td>${this.formatDateTime(po.createdAt)}</td>
                         <td>
-                            <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${po.id})">
-                                Receive into Quarantine
-                            </button>
+                            ${po.status !== 'RECEIVED' ? `
+                                <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${po.id})">
+                                    Receive into Quarantine
+                                </button>
+                            ` : '<span class="text-muted">Received</span>'}
                         </td>
                     </tr>
                 `).join('');
@@ -525,7 +676,7 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No chemical lots found matching your filter.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted">No chemical lots found matching your filter.</td></tr>';
             return;
         }
 
@@ -533,6 +684,7 @@ class ChemicalFactoryApp {
             <tr>
                 <td class="mono"><strong>${lot.lotNumber}</strong></td>
                 <td><span class="badge badge-info">${lot.productCode}</span></td>
+                <td><strong>₹${parseFloat(lot.unitCost || 0).toFixed(2)}</strong></td>
                 <td><span class="mono">${lot.location}</span></td>
                 <td><strong>${lot.quantity} ${lot.unit || ''}</strong></td>
                 <td>${this.getStatusBadge(lot.status)}</td>
@@ -585,11 +737,242 @@ class ChemicalFactoryApp {
         `).join('');
     }
 
+    // --- Costing & Profit/Loss Methods ---
+    initCostingSimulator() {
+        const prodSelect = document.getElementById('calcProductId');
+        if (!prodSelect) return;
+
+        if (this.products.length > 0 && prodSelect.options.length === 0) {
+            prodSelect.innerHTML = this.products.map(p => 
+                `<option value="${p.id}">${p.code} — ${p.name} (Ready: ${p.availableStock || 0} ${p.unitOfMeasure})</option>`
+            ).join('');
+
+            prodSelect.addEventListener('change', () => {
+                const prodId = parseInt(prodSelect.value);
+                const product = this.products.find(p => p.id === prodId);
+                if (product) {
+                    const priceInput = document.getElementById('calcSellPrice');
+                    const rawCostInput = document.getElementById('calcShortageRawCost');
+                    const prodCostInput = document.getElementById('calcProdCost');
+
+                    if (priceInput && product.benchmarkSellingPrice) {
+                        priceInput.value = parseFloat(product.benchmarkSellingPrice).toFixed(2);
+                    }
+                    if (rawCostInput && product.rawMaterialCost) {
+                        rawCostInput.value = parseFloat(product.rawMaterialCost).toFixed(2);
+                    }
+                    if (prodCostInput && product.productionCost) {
+                        prodCostInput.value = parseFloat(product.productionCost).toFixed(2);
+                    }
+                    this.runLiveCostingCalculation();
+                }
+            });
+
+            // Initial simulation run on DOM load
+            this.runLiveCostingCalculation();
+        }
+    }
+
+    async runLiveCostingCalculation() {
+        const prodSelect = document.getElementById('calcProductId');
+        const qtyInput = document.getElementById('calcOrderedQty');
+        const priceInput = document.getElementById('calcSellPrice');
+        const shortageRawInput = document.getElementById('calcShortageRawCost');
+        const prodCostInput = document.getElementById('calcProdCost');
+
+        const productId = parseInt(prodSelect?.value || (this.products[0] ? this.products[0].id : 0));
+        const orderedQuantity = parseFloat(qtyInput?.value || 500);
+        const unitSellPrice = parseFloat(priceInput?.value || 10);
+        const shortageRawMaterialCost = parseFloat(shortageRawInput?.value || 5);
+        const productionCostOverride = parseFloat(prodCostInput?.value || 4);
+
+        if (!productId || isNaN(productId)) return;
+
+        try {
+            const res = await this.api('/costing/simulate', {
+                method: 'POST',
+                body: JSON.stringify({
+                    productId,
+                    orderedQuantity,
+                    unitSellPrice,
+                    shortageRawMaterialCost,
+                    productionCostOverride,
+                    currency: 'INR'
+                })
+            });
+
+            if (!res) return;
+
+            document.getElementById('calcResultRevenue').innerText = `₹${parseFloat(res.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('calcResultRawCost').innerText = `₹${parseFloat(res.totalRawMaterialCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('calcResultProdCost').innerText = `₹${parseFloat(res.totalProductionCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('calcResultTotalCogs').innerText = `₹${parseFloat(res.totalCogs || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('calcResultBlendedUnit').innerText = `₹${parseFloat(res.blendedUnitCost || 0).toFixed(2)} / unit cost`;
+
+            const profitEl = document.getElementById('calcResultNetProfit');
+            const marginEl = document.getElementById('calcResultMarginPct');
+            const profit = parseFloat(res.totalGrossProfit || 0);
+            const margin = parseFloat(res.profitMarginPercentage || 0);
+
+            if (profitEl && marginEl) {
+                if (profit >= 0) {
+                    profitEl.style.color = '#34d399';
+                    profitEl.innerText = `+₹${profit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                    marginEl.style.color = '#34d399';
+                    marginEl.innerText = `+${margin.toFixed(1)}% Margin`;
+                } else {
+                    profitEl.style.color = '#f87171';
+                    profitEl.innerText = `-₹${Math.abs(profit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                    marginEl.style.color = '#f87171';
+                    marginEl.innerText = `${margin.toFixed(1)}% Loss`;
+                }
+            }
+
+            const narrativeEl = document.getElementById('calcResultNarrative');
+            if (narrativeEl) {
+                narrativeEl.innerText = res.summaryBreakdown || '—';
+            }
+
+            const tiersTbody = document.querySelector('#calcTiersTable tbody');
+            if (tiersTbody && res.tiers) {
+                tiersTbody.innerHTML = res.tiers.map(t => {
+                    const unitProfit = parseFloat(t.unitProfit || 0);
+                    const totalProfit = parseFloat(t.totalProfit || 0);
+                    const marginPct = parseFloat(t.marginPercentage || 0);
+
+                    return `
+                        <tr>
+                            <td><strong>${t.tierName}</strong></td>
+                            <td><span class="badge badge-info">${t.sourceDescription}</span></td>
+                            <td><strong>${parseFloat(t.quantity).toLocaleString('en-IN')} ${t.unit || ''}</strong></td>
+                            <td>₹${parseFloat(t.rawMaterialUnitCost || 0).toFixed(2)}</td>
+                            <td>₹${parseFloat(t.productionUnitCost || 0).toFixed(2)}</td>
+                            <td><strong class="text-warning">₹${parseFloat(t.totalUnitCost || 0).toFixed(2)}</strong></td>
+                            <td><strong>₹${parseFloat(t.unitSellPrice || 0).toFixed(2)}</strong></td>
+                            <td>
+                                <strong style="color: ${unitProfit >= 0 ? '#34d399' : '#f87171'}">
+                                    ${unitProfit >= 0 ? '+' : '-'}₹${Math.abs(unitProfit).toFixed(2)}
+                                </strong>
+                            </td>
+                            <td>₹${parseFloat(t.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            <td class="text-muted">₹${parseFloat(t.totalCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            <td>
+                                <span class="${totalProfit >= 0 ? 'badge-profit' : 'badge-loss'}">
+                                    ${totalProfit >= 0 ? '+' : '-'}₹${Math.abs(totalProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${marginPct.toFixed(1)}%)
+                                </span>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+        } catch (err) {}
+    }
+
+    renderCostingOrders() {
+        const tbody = document.querySelector('#costingOrdersTable tbody');
+        if (!tbody) return;
+
+        if (this.salesOrders.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="12" class="text-center text-muted">No sales orders to analyze. Create a sales order to see deal margins.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = this.salesOrders.map(so => {
+            const unitPrice = parseFloat(so.unitPrice || 0);
+            const unitCost = parseFloat(so.unitCost || 0);
+            const totalRevenue = parseFloat(so.totalAmount || 0);
+            const totalCost = parseFloat(so.totalCost || 0);
+            const grossProfit = parseFloat(so.grossProfit || 0);
+            const marginPct = parseFloat(so.profitMarginPercentage || 0);
+
+            return `
+                <tr>
+                    <td class="mono font-bold">${so.orderNumber}</td>
+                    <td>${so.customerCode}</td>
+                    <td><span class="badge badge-info">${so.productCode}</span></td>
+                    <td><strong>${so.orderedQuantity} ${so.unit || ''}</strong></td>
+                    <td>₹${unitPrice.toFixed(2)}</td>
+                    <td class="text-muted">₹${unitCost.toFixed(2)}</td>
+                    <td><strong>₹${totalRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
+                    <td class="text-muted">₹${totalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td>
+                        <span class="${grossProfit >= 0 ? 'badge-profit' : 'badge-loss'}">
+                            ${grossProfit >= 0 ? '+' : '-'}₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                    </td>
+                    <td><strong>${marginPct.toFixed(1)}%</strong></td>
+                    <td>${this.getStatusBadge(so.status)}</td>
+                    <td>
+                        <button class="btn btn-outline btn-sm" onclick="app.openOrderCostingModal(${so.id})">
+                            View Tier Details
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    async openOrderCostingModal(salesOrderId) {
+        try {
+            const data = await this.api(`/costing/sales-orders/${salesOrderId}`);
+            if (!data) return;
+
+            document.getElementById('modalCostingTitle').innerText = `Deal Costing Breakdown — ${data.orderNumber} (${data.customerCode})`;
+            document.getElementById('modalCostingRevenue').innerText = `₹${parseFloat(data.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('modalCostingCogs').innerText = `₹${parseFloat(data.totalCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('modalCostingUnitCost').innerText = `₹${parseFloat(data.unitCost || 0).toFixed(2)} / ${data.unit || 'unit'}`;
+
+            const profitEl = document.getElementById('modalCostingProfit');
+            const grossProfit = parseFloat(data.grossProfit || 0);
+            const marginPct = parseFloat(data.profitMarginPercentage || 0);
+            if (profitEl) {
+                if (grossProfit >= 0) {
+                    profitEl.style.color = '#34d399';
+                    profitEl.innerText = `+₹${grossProfit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (+${marginPct.toFixed(1)}%)`;
+                } else {
+                    profitEl.style.color = '#f87171';
+                    profitEl.innerText = `-₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${marginPct.toFixed(1)}%)`;
+                }
+            }
+
+            const narrativeEl = document.getElementById('modalCostingNarrative');
+            if (narrativeEl && data.costBreakdown) {
+                narrativeEl.innerText = data.costBreakdown.summaryBreakdown || '—';
+            }
+
+            const tbody = document.querySelector('#modalCostingTiersTable tbody');
+            if (tbody && data.costBreakdown && data.costBreakdown.tiers) {
+                tbody.innerHTML = data.costBreakdown.tiers.map(t => `
+                    <tr>
+                        <td><strong>${t.tierName}</strong></td>
+                        <td><span class="badge badge-info">${t.sourceDescription}</span></td>
+                        <td><strong>${t.quantity} ${t.unit || ''}</strong></td>
+                        <td>₹${parseFloat(t.totalUnitCost || 0).toFixed(2)}</td>
+                        <td>₹${parseFloat(t.unitSellPrice || 0).toFixed(2)}</td>
+                        <td>
+                            <strong style="color: ${parseFloat(t.unitProfit || 0) >= 0 ? '#34d399' : '#f87171'}">
+                                ${parseFloat(t.unitProfit || 0) >= 0 ? '+' : '-'}₹${Math.abs(parseFloat(t.unitProfit || 0)).toFixed(2)}
+                            </strong>
+                        </td>
+                        <td>₹${parseFloat(t.totalCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        <td>
+                            <span class="${parseFloat(t.totalProfit || 0) >= 0 ? 'badge-profit' : 'badge-loss'}">
+                                ${parseFloat(t.totalProfit || 0) >= 0 ? '+' : '-'}₹${Math.abs(parseFloat(t.totalProfit || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${parseFloat(t.marginPercentage || 0).toFixed(1)}%)
+                            </span>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+
+            this.openModal('modalOrderCostingBreakdown');
+        } catch (err) {}
+    }
+
     // --- Badges & Formatting ---
     getStatusBadge(status) {
         if (!status) return '—';
         const str = status.toString();
-        if (['RELEASED', 'APPROVED', 'PASSED', 'COMPLETED'].includes(str)) {
+        if (['RELEASED', 'APPROVED', 'PASSED', 'COMPLETED', 'DELIVERED', 'DISPATCHED'].includes(str)) {
             return `<span class="badge badge-success">${str}</span>`;
         }
         if (['QUARANTINE', 'PURCHASE_REQUISITION_RAISED', 'PROCESSING'].includes(str)) {
@@ -597,6 +980,9 @@ class ChemicalFactoryApp {
         }
         if (['REJECTED', 'FAILED', 'CANCELLED'].includes(str)) {
             return `<span class="badge badge-danger">${str}</span>`;
+        }
+        if (['CONSUMED'].includes(str)) {
+            return `<span class="badge badge-info">${str}</span>`;
         }
         return `<span class="badge badge-info">${str}</span>`;
     }
@@ -615,6 +1001,7 @@ class ChemicalFactoryApp {
     openSalesModal() {
         const custSelect = document.getElementById('soCustomerId');
         const prodSelect = document.getElementById('soProductId');
+        const priceInput = document.getElementById('soUnitPrice');
 
         if (custSelect) {
             custSelect.innerHTML = this.customers.length > 0 
@@ -623,16 +1010,42 @@ class ChemicalFactoryApp {
         }
         if (prodSelect) {
             prodSelect.innerHTML = this.products.length > 0
-                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name}</option>`).join('')
+                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name} (₹${parseFloat(p.benchmarkSellingPrice || p.standardCost || 0).toFixed(2)}/${p.unitOfMeasure})</option>`).join('')
                 : '<option disabled>No products registered. Add a chemical product first.</option>';
         }
 
+        if (this.products.length > 0 && priceInput) {
+            const firstProd = this.products[0];
+            priceInput.value = parseFloat(firstProd.benchmarkSellingPrice || firstProd.standardCost || 18.00).toFixed(2);
+        }
+
         this.openModal('modalSalesOrder');
+        if (this.updateSalesFinancials) {
+            this.updateSalesFinancials();
+        }
+    }
+
+    openSalesModalWithProduct(productId) {
+        this.openSalesModal();
+        const prodSelect = document.getElementById('soProductId');
+        const priceInput = document.getElementById('soUnitPrice');
+
+        if (prodSelect && productId) {
+            prodSelect.value = productId;
+            const product = this.products.find(p => p.id === productId);
+            if (product && priceInput) {
+                priceInput.value = parseFloat(product.benchmarkSellingPrice || product.standardCost || 18.00).toFixed(2);
+            }
+        }
+        if (this.updateSalesFinancials) {
+            this.updateSalesFinancials();
+        }
     }
 
     openPoModal() {
         const suppSelect = document.getElementById('poSupplierId');
         const prodSelect = document.getElementById('poProductId');
+        const priceInput = document.getElementById('poUnitPrice');
 
         if (suppSelect) {
             const approved = this.suppliers.filter(s => s.isApproved);
@@ -642,8 +1055,12 @@ class ChemicalFactoryApp {
         }
         if (prodSelect) {
             prodSelect.innerHTML = this.products.length > 0
-                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name}</option>`).join('')
+                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name} (₹${parseFloat(p.rawMaterialCost || p.standardCost || 0).toFixed(2)}/${p.unitOfMeasure})</option>`).join('')
                 : '<option disabled>No products registered.</option>';
+        }
+        if (this.products.length > 0 && priceInput) {
+            const firstProd = this.products[0];
+            priceInput.value = parseFloat(firstProd.rawMaterialCost || firstProd.standardCost || 8.00).toFixed(2);
         }
 
         this.openModal('modalPurchaseOrder');
@@ -653,10 +1070,16 @@ class ChemicalFactoryApp {
         this.openPoModal();
         const prodSelect = document.getElementById('poProductId');
         const qtyInput = document.getElementById('poQuantity');
+        const priceInput = document.getElementById('poUnitPrice');
 
         if (prodSelect) {
             const prod = this.products.find(p => p.code === productCode);
-            if (prod) prodSelect.value = prod.id;
+            if (prod) {
+                prodSelect.value = prod.id;
+                if (priceInput) {
+                    priceInput.value = parseFloat(prod.rawMaterialCost || prod.standardCost || 8.00).toFixed(2);
+                }
+            }
         }
         if (qtyInput && shortageQuantity) {
             qtyInput.value = shortageQuantity;
@@ -736,18 +1159,25 @@ class ChemicalFactoryApp {
     // --- Action Handlers ---
     async handleProductSubmit(e) {
         e.preventDefault();
+        const rawMat = parseFloat(document.getElementById('prodRawMatCost')?.value || 0);
+        const prodCost = parseFloat(document.getElementById('prodProdCost')?.value || 0);
+        const benchmark = parseFloat(document.getElementById('prodBenchmarkPrice')?.value || 0);
+
         const payload = {
             code: document.getElementById('prodCode').value.trim(),
             name: document.getElementById('prodName').value.trim(),
             unitOfMeasure: document.getElementById('prodUom').value,
-            safetyStockQuantity: parseFloat(document.getElementById('prodSafetyStock').value || 0),
-            standardCost: parseFloat(document.getElementById('prodStdCost').value || 0)
+            rawMaterialCost: rawMat,
+            productionCost: prodCost,
+            standardCost: rawMat + prodCost,
+            benchmarkSellingPrice: benchmark,
+            rawMaterialsDescription: document.getElementById('prodRawMaterialsDesc')?.value?.trim() || ''
         };
 
         try {
             const res = await this.api('/products', { method: 'POST', body: JSON.stringify(payload) });
             this.showToast(`Chemical ${res.code} created!`, 'success');
-            this.logActivity(`Registered new chemical product: ${res.code} (${res.name})`, 'success');
+            this.logActivity(`Registered new chemical product: ${res.code} (${res.name}) - Std Cost: ₹${res.standardCost}`, 'success');
             this.closeModal('modalProduct');
             document.getElementById('formProduct').reset();
             await this.loadAllData();
@@ -812,7 +1242,7 @@ class ChemicalFactoryApp {
         try {
             const res = await this.api('/sales-orders', { method: 'POST', body: JSON.stringify(payload) });
             this.showToast(`Sales Order ${res.orderNumber} confirmed!`, 'success');
-            this.logActivity(`Sales order created: ${res.orderNumber} for ${res.orderedQuantity} ${res.unit} of ${res.productCode}`, 'success');
+            this.logActivity(`Sales order created: ${res.orderNumber} for ${res.orderedQuantity} ${res.unit} of ${res.productCode} (Revenue: ₹${res.totalAmount})`, 'success');
             this.closeModal('modalSalesOrder');
             await this.loadAllData();
         } catch (err) {}
@@ -838,7 +1268,7 @@ class ChemicalFactoryApp {
         try {
             const res = await this.api('/purchase-orders', { method: 'POST', body: JSON.stringify(payload) });
             this.showToast(`Purchase Order ${res.poNumber} issued!`, 'success');
-            this.logActivity(`Issued Purchase Order ${res.poNumber} to supplier ${res.supplierCode}`, 'info');
+            this.logActivity(`Issued Purchase Order ${res.poNumber} to supplier ${res.supplierCode} (Total: ₹${res.totalAmount})`, 'info');
             this.closeModal('modalPurchaseOrder');
             await this.loadAllData();
         } catch (err) {}
@@ -884,6 +1314,19 @@ class ChemicalFactoryApp {
         } catch (err) {}
     }
 
+    async deliverSalesOrder(salesOrderId) {
+        try {
+            this.logActivity(`Dispatching and fulfilling Sales Order ID ${salesOrderId}...`, 'info');
+            const res = await this.api(`/sales-orders/${salesOrderId}/deliver`, { method: 'POST' });
+            this.showToast(`Sales Order ${res.orderNumber} dispatched! Inventory deducted.`, 'success');
+            this.logActivity(`Dispatched order ${res.orderNumber} to customer ${res.customerCode}. Fulfill quantity: ${res.orderedQuantity} ${res.unit}. Profit: ₹${res.grossProfit}.`, 'success');
+            await this.loadAllData();
+        } catch (err) {
+            this.showToast(err.message || 'Failed to dispatch sales order', 'error');
+            this.logActivity(`Dispatch failed for Sales Order ID ${salesOrderId}: ${err.message}`, 'error');
+        }
+    }
+
     async receiveLot(purchaseOrderId) {
         try {
             const res = await this.api('/inventory/receive', {
@@ -911,8 +1354,8 @@ class ChemicalFactoryApp {
 
         try {
             await this.api('/system/reset', { method: 'POST' });
-            this.showToast('All factory data cleared successfully!', 'success');
-            this.logActivity('System reset: All chemical catalog items, orders, lots, and lab records cleared.', 'warning');
+            this.showToast('Factory reset: Standard chemical catalog re-initialized!', 'success');
+            this.logActivity('System reset: Reset database and re-seeded fixed chemical manufacturing catalog.', 'warning');
             this.closeModal('modalResetConfirm');
             await this.loadAllData();
             this.switchTab('dashboard');
@@ -950,11 +1393,14 @@ class ChemicalFactoryApp {
                     code: `CHEM-HEXANE-${rand}`,
                     name: `Hexane High Purity Solvent #${rand}`,
                     unitOfMeasure: 'LITER',
-                    safetyStockQuantity: 100,
-                    standardCost: 15.00
+                    rawMaterialCost: 18.00,
+                    productionCost: 6.00,
+                    standardCost: 24.00,
+                    benchmarkSellingPrice: 36.00,
+                    rawMaterialsDescription: 'Crude Naphtha Fractionation (Vacuum Distillation)'
                 })
             });
-            this.logActivity(`[1/8] Product Registered: ${product.code}`, 'success');
+            this.logActivity(`[1/8] Product Registered: ${product.code} (Std Cost: ₹${product.standardCost}, Benchmark Price: ₹${product.benchmarkSellingPrice})`, 'success');
 
             // Step 2: Create Customer
             this.showToast('Step 2: Onboarding Customer...', 'info');
@@ -964,7 +1410,7 @@ class ChemicalFactoryApp {
                     customerCode: `CUST-BIO-${rand}`,
                     name: `Biotech Synthesis Corp #${rand}`,
                     email: `orders@biotech${rand}.com`,
-                    address: `742 Evergreen Chem Park, Suite ${rand}`
+                    address: `742 Electronic City, Bengaluru, Suite ${rand}`
                 })
             });
             this.logActivity(`[2/8] Customer Onboarded: ${customer.customerCode}`, 'success');
@@ -989,16 +1435,16 @@ class ChemicalFactoryApp {
                 body: JSON.stringify({
                     customerId: customer.id,
                     productId: product.id,
-                    orderedQuantity: 500,
-                    unitPrice: 32.50
+                    orderedQuantity: 100,
+                    unitPrice: 36.00
                 })
             });
-            this.logActivity(`[4/8] Sales Order Confirmed: ${salesOrder.orderNumber} ($${salesOrder.totalAmount})`, 'success');
+            this.logActivity(`[4/8] Sales Order Confirmed: ${salesOrder.orderNumber} (Revenue: ₹${salesOrder.totalAmount}, Est. Profit: ₹${salesOrder.grossProfit})`, 'success');
 
             // Step 5: Check MRP Shortage
             this.showToast('Step 5: Running MRP Shortage Analysis...', 'info');
             const mrp = await this.api(`/material-requirements/${salesOrder.id}`);
-            this.logActivity(`[5/8] MRP Shortage Flagged: 500L deficit calculated for PO replenishment.`, 'warning');
+            this.logActivity(`[5/8] MRP Shortage Flagged: 100L deficit calculated for PO replenishment.`, 'warning');
 
             // Step 6: Create Purchase Order
             this.showToast('Step 6: Sourcing Raw Materials via PO...', 'info');
@@ -1007,11 +1453,11 @@ class ChemicalFactoryApp {
                 body: JSON.stringify({
                     supplierId: supplier.id,
                     productId: product.id,
-                    orderedQuantity: 500,
-                    unitPrice: 15.00
+                    orderedQuantity: 100,
+                    unitPrice: 18.00
                 })
             });
-            this.logActivity(`[6/8] Purchase Order Issued: ${po.poNumber} to ${supplier.supplierCode}`, 'info');
+            this.logActivity(`[6/8] Purchase Order Issued: ${po.poNumber} to ${supplier.supplierCode} (Total: ₹${po.totalAmount})`, 'info');
 
             // Step 7: Receive PO into Quarantine
             this.showToast('Step 7: Receiving Shipment into Quarantine Bay...', 'warning');
@@ -1039,7 +1485,7 @@ class ChemicalFactoryApp {
             this.logActivity(`--- SIMULATION #${rand} COMPLETED SUCCESSFULLY ---`, 'success');
 
             await this.loadAllData();
-            this.switchTab('quality');
+            this.switchTab('sales');
         } catch (err) {
             this.showToast(`Simulation failed: ${err.message}`, 'error');
         } finally {

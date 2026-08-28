@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Chemical Factory — Operations & Manufacturing Console</title>
-    <link rel="stylesheet" href="css/style.css?v=11">
+    <link rel="stylesheet" href="css/style.css?v=25">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -33,7 +33,7 @@
                     <span>Dashboard & Flow</span>
                 </button>
                 <button class="nav-item" data-tab="products">
-                    <span>Chemical Products</span>
+                    <span>Production & Costing</span>
                 </button>
                 <button class="nav-item" data-tab="partners">
                     <span>Customers & Suppliers</span>
@@ -45,10 +45,13 @@
                     <span>MRP & Purchase Orders</span>
                 </button>
                 <button class="nav-item" data-tab="inventory">
-                    <span>Inventory & Quarantine</span>
+                    <span>Warehouse & Lots</span>
                 </button>
                 <button class="nav-item" data-tab="quality">
                     <span>Quality Lab & COA</span>
+                </button>
+                <button class="nav-item" data-tab="costing">
+                    <span>Profit & Loss (P&L)</span>
                 </button>
             </nav>
 
@@ -78,7 +81,7 @@
                     <p id="pageDescription">Monitor chemical manufacturing flow, shortage alerts, and quality compliance</p>
                 </div>
                 <div class="header-right">
-                    <button class="btn btn-outline" id="btnResetData" onclick="app.openResetModal()" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;" title="Clear all chemicals and reset database for a clean slate">
+                    <button class="btn btn-outline" id="btnResetData" onclick="app.openResetModal()" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;" title="Clear all transactional data and reset database">
                         Reset Factory Data
                     </button>
                     <button class="btn btn-primary" id="btnSimulateFlow">
@@ -105,8 +108,8 @@
                         <div class="step-card" data-jump="products">
                             <div class="step-number">1</div>
                             <div class="step-info">
-                                <h4>Chemical Catalog</h4>
-                                <p>Master SKU Setup</p>
+                                <h4>Chemical Production</h4>
+                                <p>Formulas & Costs</p>
                             </div>
                         </div>
                         <div class="step-arrow">→</div>
@@ -122,42 +125,58 @@
                             <div class="step-number">3</div>
                             <div class="step-info">
                                 <h4>MRP Shortage</h4>
-                                <p>Requisition Calculation</p>
+                                <p>Material Requirements</p>
                             </div>
                         </div>
                         <div class="step-arrow">→</div>
                         <div class="step-card" data-jump="procurement">
                             <div class="step-number">4</div>
                             <div class="step-info">
-                                <h4>Procurement</h4>
-                                <p>Approved PO Sourcing</p>
+                                <h4>Purchase Orders</h4>
+                                <p>Approved Vendors</p>
                             </div>
                         </div>
                         <div class="step-arrow">→</div>
                         <div class="step-card" data-jump="inventory">
                             <div class="step-number">5</div>
                             <div class="step-info">
-                                <h4>Quarantine Receiving</h4>
-                                <p>Chemical Lot Generated</p>
+                                <h4>Quarantine Dock</h4>
+                                <p>Safety Isolation</p>
                             </div>
                         </div>
                         <div class="step-arrow">→</div>
                         <div class="step-card" data-jump="quality">
                             <div class="step-number">6</div>
                             <div class="step-info">
-                                <h4>QC Inspection</h4>
-                                <p>COA Release to Factory</p>
+                                <h4>QC Assay & COA</h4>
+                                <p>Lab Certification</p>
+                            </div>
+                        </div>
+                        <div class="step-arrow">→</div>
+                        <div class="step-card" data-jump="inventory">
+                            <div class="step-number">7</div>
+                            <div class="step-info">
+                                <h4>Released Stock</h4>
+                                <p>Warehouse Bay-1</p>
+                            </div>
+                        </div>
+                        <div class="step-arrow">→</div>
+                        <div class="step-card" data-jump="sales">
+                            <div class="step-number">8</div>
+                            <div class="step-info">
+                                <h4>Order Dispatch</h4>
+                                <p>FIFO Consumption</p>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- KPI Metric Grid -->
+                <!-- KPI Metric Cards Grid -->
                 <div class="kpi-grid">
                     <div class="kpi-card" onclick="app.switchTab('products')">
                         <div class="kpi-data">
-                            <span class="kpi-label">Active Chemicals</span>
-                            <span class="kpi-value" id="kpiProducts">0</span>
+                            <span class="kpi-label">Production Formulas</span>
+                            <span class="kpi-value" id="kpiTotalProducts">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('partners')">
@@ -168,14 +187,20 @@
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('sales')">
                         <div class="kpi-data">
-                            <span class="kpi-label">Sales Orders</span>
-                            <span class="kpi-value" id="kpiSalesOrders">0</span>
+                            <span class="kpi-label">Sales Demands</span>
+                            <span class="kpi-value" id="kpiConfirmedOrders">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('procurement')">
                         <div class="kpi-data">
-                            <span class="kpi-label">Purchase Orders</span>
-                            <span class="kpi-value" id="kpiPurchaseOrders">0</span>
+                            <span class="kpi-label">MRP Shortages</span>
+                            <span class="kpi-value" id="kpiMrpShortages" style="color: #f87171;">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('procurement')">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Active POs</span>
+                            <span class="kpi-value" id="kpiOpenPo">0</span>
                         </div>
                     </div>
                     <div class="kpi-card" onclick="app.switchTab('inventory')">
@@ -184,16 +209,16 @@
                             <span class="kpi-value" id="kpiQuarantinedLots">0</span>
                         </div>
                     </div>
-                    <div class="kpi-card" onclick="app.switchTab('inventory')">
-                        <div class="kpi-data">
-                            <span class="kpi-label">Released Stock Lots</span>
-                            <span class="kpi-value" id="kpiReleasedLots">0</span>
-                        </div>
-                    </div>
                     <div class="kpi-card" onclick="app.switchTab('quality')">
                         <div class="kpi-data">
                             <span class="kpi-label">COA Certificates</span>
                             <span class="kpi-value" id="kpiCoaCount">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" onclick="app.switchTab('sales')">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Deal Profit (P&L)</span>
+                            <span class="kpi-value" id="kpiGrossProfit" style="color: #34d399;">₹0.00</span>
                         </div>
                     </div>
                 </div>
@@ -214,11 +239,11 @@
                                         <th>Quantity</th>
                                         <th>Status</th>
                                         <th>Location</th>
-                                        <th>Received At</th>
+                                        <th>Time</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="6" class="text-center text-muted">Loading chemical lots...</td></tr>
+                                    <tr><td colspan="6" class="text-center text-muted">No lots recorded yet.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -226,11 +251,11 @@
 
                     <div class="card flex-1">
                         <div class="card-header">
-                            <h3>Real-Time Activity Log</h3>
-                            <button class="btn btn-outline btn-sm" id="btnClearLogs">Clear</button>
+                            <h3>Real-Time Operations Log</h3>
+                            <button class="btn btn-outline btn-sm" onclick="app.clearAuditLog()">Clear</button>
                         </div>
-                        <div class="activity-log-container" id="activityLogs">
-                            <div class="log-entry log-info">
+                        <div class="audit-log-container" id="dashboardAuditLog">
+                            <div class="audit-log-entry info">
                                 <span class="log-time">Now</span>
                                 <span class="log-msg">System initialized. Connected to PostgreSQL chemical database.</span>
                             </div>
@@ -239,17 +264,17 @@
                 </div>
             </section>
 
-            <!-- TAB 2: CHEMICAL PRODUCTS -->
+            <!-- TAB 2: CHEMICAL PRODUCTS & PRODUCTION COSTS -->
             <section id="tab-products" class="tab-pane">
                 <div class="card">
                     <div class="card-header">
                         <div>
-                            <h3>Chemical Catalog & Raw Materials</h3>
-                            <p class="section-subtitle">Manage registered chemical reagents, raw materials, and finished formulas</p>
+                            <h3>Manufactured Chemicals & Production Costing</h3>
+                            <p class="section-subtitle">Factory production lines with formula recipes, reactor conversion costs, and benchmark selling prices</p>
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
-                                <input type="text" id="searchProducts" placeholder="Search SKU or name...">
+                                <input type="text" id="searchProducts" placeholder="Search SKU or chemical name...">
                             </div>
                             <button class="btn btn-outline btn-sm" onclick="app.openResetModal()" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
                                 Clear All Data
@@ -263,18 +288,21 @@
                         <table class="data-table" id="productsTable">
                             <thead>
                                 <tr>
-                                    <th>ID</th>
                                     <th>Chemical SKU</th>
-                                    <th>Product Name</th>
-                                    <th>Unit (UOM)</th>
-                                    <th>Safety Stock</th>
-                                    <th>Std Cost</th>
-                                    <th>Status</th>
-                                    <th>Created At</th>
+                                    <th>Chemical Name</th>
+                                    <th>UOM</th>
+                                    <th>Raw Material (₹)</th>
+                                    <th>Production Cost (₹)</th>
+                                    <th>Std Cost (₹)</th>
+                                    <th>Benchmark Price (₹)</th>
+                                    <th>Std Profit (₹ / %)</th>
+                                    <th>Raw Materials / Route</th>
+                                    <th>Stock (Avail / Quar)</th>
+                                    <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="8" class="text-center text-muted">No chemical products registered.</td></tr>
+                                <tr><td colspan="11" class="text-center text-muted">No chemical products registered.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -345,8 +373,8 @@
                 <div class="card">
                     <div class="card-header">
                         <div>
-                            <h3>Customer Sales Orders (Demand Intake)</h3>
-                            <p class="section-subtitle">Confirmed customer contracts triggering production and material requirement planning</p>
+                            <h3>Customer Sales Orders (Demand Intake & P&L)</h3>
+                            <p class="section-subtitle">Customer contracts with real-time FIFO raw material costing, reactor production costs, and net deal profits</p>
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
@@ -363,17 +391,20 @@
                                 <tr>
                                     <th>Order #</th>
                                     <th>Customer</th>
-                                    <th>Product</th>
+                                    <th>Chemical</th>
                                     <th>Ordered Qty</th>
-                                    <th>Unit Price</th>
-                                    <th>Total Amount</th>
+                                    <th>Sell Price (₹)</th>
+                                    <th>Unit Cost (₹)</th>
+                                    <th>Total Revenue (₹)</th>
+                                    <th>Total Cost (₹)</th>
+                                    <th>Deal Profit (₹ / %)</th>
                                     <th>Status</th>
                                     <th>Order Time</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="9" class="text-center text-muted">No sales orders found.</td></tr>
+                                <tr><td colspan="12" class="text-center text-muted">No sales orders found.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -436,11 +467,11 @@
                                     <th>Approved Supplier</th>
                                     <th>Product</th>
                                     <th>Ordered Qty</th>
-                                    <th>Unit Price</th>
-                                    <th>Total Amount</th>
+                                    <th>Unit Price (₹)</th>
+                                    <th>Total Amount (₹)</th>
                                     <th>Status</th>
-                                    <th>Issued Time</th>
-                                    <th>Dock Receiving</th>
+                                    <th>Order Date</th>
+                                    <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -476,6 +507,7 @@
                                 <tr>
                                     <th>Lot Number</th>
                                     <th>Chemical SKU</th>
+                                    <th>Unit Cost (₹)</th>
                                     <th>Location</th>
                                     <th>Quantity</th>
                                     <th>Status</th>
@@ -484,7 +516,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="7" class="text-center text-muted">No chemical lots found.</td></tr>
+                                <tr><td colspan="8" class="text-center text-muted">No chemical lots found.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -496,15 +528,15 @@
                 <div class="card">
                     <div class="card-header">
                         <div>
-                            <h3>Quality Control (QC) & Analytical Inspections</h3>
-                            <p class="section-subtitle">Laboratory assay testing, purity verification, and Certificate of Analysis (COA) minting</p>
+                            <h3>Quality Control Lab & Certificate of Analysis (COA)</h3>
+                            <p class="section-subtitle">Purity assay testing, chemical pH validation, and regulatory batch release</p>
                         </div>
                         <div class="header-actions">
                             <div class="search-box">
-                                <input type="text" id="searchQc" placeholder="Search Inspection or COA #...">
+                                <input type="text" id="searchQc" placeholder="Search QC # or Lot #...">
                             </div>
                             <button class="btn btn-primary" id="btnOpenQcModal">
-                                Record Lab Inspection
+                                + Run Lab QC Assay
                             </button>
                         </div>
                     </div>
@@ -513,16 +545,155 @@
                             <thead>
                                 <tr>
                                     <th>Inspection #</th>
-                                    <th>Lot Tested</th>
-                                    <th>Purity %</th>
-                                    <th>Status</th>
-                                    <th>Certificate of Analysis (COA)</th>
-                                    <th>Tested At</th>
+                                    <th>Material Lot</th>
+                                    <th>Assay Purity</th>
+                                    <th>pH Level</th>
+                                    <th>Chemist</th>
+                                    <th>QC Status</th>
+                                    <th>COA Document #</th>
+                                    <th>Inspected At</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr><td colspan="7" class="text-center text-muted">No QC inspections recorded.</td></tr>
+                                <tr><td colspan="9" class="text-center text-muted">No QC inspections performed yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 8: PROFIT & LOSS CALCULATIONS -->
+            <section id="tab-costing" class="tab-pane">
+                <!-- Interactive Multi-Tier Deal Simulator -->
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Multi-Tier Deal Profit & Loss Calculator</h3>
+                            <p class="section-subtitle">Simulate customer deals with dynamic FIFO ready stock costs + raw material shortage replenishments</p>
+                        </div>
+                        <span class="badge badge-info">Real-Time Tiered Costing</span>
+                    </div>
+                    
+                    <div class="form-row mt-4" style="background: var(--bg-card-secondary); padding: 16px; border-radius: 8px; border: 1px solid var(--border-color); gap: 16px; flex-wrap: wrap;">
+                        <div class="form-group flex-1" style="min-width: 200px;">
+                            <label>Select Manufactured Chemical</label>
+                            <select id="calcProductId"></select>
+                        </div>
+                        <div class="form-group flex-1" style="min-width: 140px;">
+                            <label>Customer Order Qty</label>
+                            <input type="number" id="calcOrderedQty" value="500" min="1" step="any">
+                        </div>
+                        <div class="form-group flex-1" style="min-width: 140px;">
+                            <label>Agreed Selling Price (₹)</label>
+                            <input type="number" id="calcSellPrice" value="10.00" min="0.01" step="0.01">
+                        </div>
+                        <div class="form-group flex-1" style="min-width: 160px;">
+                            <label>Shortage Raw Material Cost (₹)</label>
+                            <input type="number" id="calcShortageRawCost" value="5.00" min="0.01" step="0.01">
+                        </div>
+                        <div class="form-group flex-1" style="min-width: 160px;">
+                            <label>Reactor Production Cost (₹)</label>
+                            <input type="number" id="calcProdCost" value="4.00" min="0" step="0.01">
+                        </div>
+                        <div class="form-group" style="align-self: flex-end;">
+                            <button class="btn btn-primary" id="btnRunCostingCalc" onclick="app.runLiveCostingCalculation()">
+                                Recalculate Profit
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Summary Cards -->
+                    <div class="kpi-grid mt-4" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));">
+                        <div class="kpi-card">
+                            <span class="kpi-label">Deal Revenue</span>
+                            <strong class="kpi-value" id="calcResultRevenue">₹5,000.00</strong>
+                            <span class="kpi-subtext">Customer Billing</span>
+                        </div>
+                        <div class="kpi-card">
+                            <span class="kpi-label">Total Raw Material</span>
+                            <strong class="kpi-value" id="calcResultRawCost">₹2,400.00</strong>
+                            <span class="kpi-subtext">Blended Purchase Cost</span>
+                        </div>
+                        <div class="kpi-card">
+                            <span class="kpi-label">Reactor Processing</span>
+                            <strong class="kpi-value" id="calcResultProdCost">₹2,000.00</strong>
+                            <span class="kpi-subtext">Conversion Cost</span>
+                        </div>
+                        <div class="kpi-card">
+                            <span class="kpi-label">Total Combined COGS</span>
+                            <strong class="kpi-value" id="calcResultTotalCogs">₹4,400.00</strong>
+                            <span class="kpi-subtext" id="calcResultBlendedUnit">₹8.80 / unit cost</span>
+                        </div>
+                        <div class="kpi-card" style="border: 1px solid rgba(52, 211, 153, 0.4);">
+                            <span class="kpi-label">Net Gross Profit</span>
+                            <strong class="kpi-value text-success" id="calcResultNetProfit" style="color: #34d399;">+₹600.00</strong>
+                            <span class="kpi-subtext" id="calcResultMarginPct" style="color: #34d399;">+12.0% Margin</span>
+                        </div>
+                    </div>
+
+                    <!-- Mathematical Narrative Box -->
+                    <div class="order-summary-box mt-4" style="background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border-color); padding: 14px; border-radius: 8px;">
+                        <span style="font-size: 0.85rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;">Cost Breakdown Explanation:</span>
+                        <p id="calcResultNarrative" style="margin-top: 6px; font-size: 0.95rem; line-height: 1.5; color: var(--text-primary); font-family: 'JetBrains Mono', monospace;">
+                            Tier 1 (100.00 L ready stock @ ₹8.00/L cost -> ₹2.00/L profit = ₹200.00) + Tier 2 (400.00 L shortage @ ₹9.00/L cost -> ₹1.00/L profit = ₹400.00) = Total Net Profit: ₹600.00 (12.0% margin)
+                        </p>
+                    </div>
+
+                    <!-- Multi-Tier Visual Table -->
+                    <div class="table-responsive mt-4">
+                        <h4 style="margin-bottom: 8px; font-size: 0.95rem;">Costing Tiers & Lot Allocation</h4>
+                        <table class="data-table" id="calcTiersTable">
+                            <thead>
+                                <tr>
+                                    <th>Pricing Tier</th>
+                                    <th>Source / Allocation</th>
+                                    <th>Quantity</th>
+                                    <th>Raw Material Cost (₹)</th>
+                                    <th>Reactor Cost (₹)</th>
+                                    <th>Total Unit Cost (₹)</th>
+                                    <th>Selling Price (₹)</th>
+                                    <th>Unit Profit (₹)</th>
+                                    <th>Tier Revenue (₹)</th>
+                                    <th>Tier COGS (₹)</th>
+                                    <th>Tier Net Profit (₹ / %)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="11" class="text-center text-muted">Calculating tiers...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Sales Orders P&L Ledger -->
+                <div class="card mt-4">
+                    <div class="card-header">
+                        <div>
+                            <h3>Sales Orders Profit & Loss Ledger</h3>
+                            <p class="section-subtitle">Realized and projected profit margins on customer orders with lot-by-lot FIFO cost audit</p>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="costingOrdersTable">
+                            <thead>
+                                <tr>
+                                    <th>Order #</th>
+                                    <th>Customer</th>
+                                    <th>Product</th>
+                                    <th>Quantity</th>
+                                    <th>Selling Price (₹)</th>
+                                    <th>Unit Cost (₹)</th>
+                                    <th>Total Revenue (₹)</th>
+                                    <th>Total COGS (₹)</th>
+                                    <th>Deal Profit (₹)</th>
+                                    <th>Margin %</th>
+                                    <th>Status</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="12" class="text-center text-muted">No sales orders analyzed.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -535,20 +706,16 @@
     <div id="modalProduct" class="modal-overlay">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>Register New Chemical Product / Raw Material</h3>
+                <h3>Register Manufactured Chemical Product / Recipe</h3>
                 <button class="btn-close" onclick="app.closeModal('modalProduct')">&times;</button>
             </div>
             <form id="formProduct">
                 <div class="modal-body">
-                    <div class="form-group">
-                        <label>Chemical SKU Code <span class="required">*</span></label>
-                        <input type="text" id="prodCode" placeholder="e.g. CHEM-ETHANOL-99" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Chemical Name <span class="required">*</span></label>
-                        <input type="text" id="prodName" placeholder="e.g. Ethanol Absolute 99.8%" required>
-                    </div>
                     <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Chemical SKU Code <span class="required">*</span></label>
+                            <input type="text" id="prodCode" placeholder="e.g. CHEM-HCL-37" required>
+                        </div>
                         <div class="form-group flex-1">
                             <label>Unit of Measure (UOM)</label>
                             <select id="prodUom">
@@ -556,19 +723,35 @@
                                 <option value="KG">KG</option>
                             </select>
                         </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Chemical Product Name <span class="required">*</span></label>
+                        <input type="text" id="prodName" placeholder="e.g. Hydrochloric Acid 37% (Industrial Grade)" required>
+                    </div>
+                    <div class="form-row">
                         <div class="form-group flex-1">
-                            <label>Safety Stock Threshold</label>
-                            <input type="number" id="prodSafetyStock" value="100" min="0" step="any">
+                            <label>Raw Material Base Cost (₹) <span class="required">*</span></label>
+                            <input type="number" id="prodRawMatCost" value="8.00" min="0" step="0.01" required>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Reactor Production Cost (₹) <span class="required">*</span></label>
+                            <input type="number" id="prodProdCost" value="4.00" min="0" step="0.01" required>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Benchmark Selling Price (₹) <span class="required">*</span></label>
+                            <input type="number" id="prodBenchmarkPrice" value="18.00" min="0" step="0.01" required>
                         </div>
                     </div>
                     <div class="form-group">
-                        <label>Standard Unit Cost ($)</label>
-                        <input type="number" id="prodStdCost" value="12.50" min="0" step="0.01">
+                        <label>Raw Materials & Synthesis Route Description</label>
+                        <input type="text" id="prodRawMaterialsDesc" placeholder="e.g. Chlorine Gas + Hydrogen Gas (Direct Synthesis)">
                     </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalProduct')">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save Product</button>
+                    <button type="submit" class="btn btn-primary">Save Chemical Product</button>
                 </div>
             </form>
         </div>
@@ -597,7 +780,7 @@
                     </div>
                     <div class="form-group">
                         <label>Delivery Address</label>
-                        <input type="text" id="custAddress" placeholder="Building 4, Industrial Biotech Zone, NY">
+                        <input type="text" id="custAddress" placeholder="Building 4, Industrial Biotech Zone, Bengaluru">
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -665,16 +848,34 @@
                     <div class="form-row">
                         <div class="form-group flex-1">
                             <label>Ordered Quantity <span class="required">*</span></label>
-                            <input type="number" id="soQuantity" value="500" min="1" step="any" required>
+                            <input type="number" id="soQuantity" value="100" min="1" step="any" required>
                         </div>
                         <div class="form-group flex-1">
-                            <label>Agreed Unit Price ($) <span class="required">*</span></label>
-                            <input type="number" id="soUnitPrice" value="25.00" min="0.01" step="0.01" required>
+                            <label>Agreed Selling Price (₹) <span class="required">*</span></label>
+                            <input type="number" id="soUnitPrice" value="18.00" min="0.01" step="0.01" required>
                         </div>
                     </div>
                     <div class="order-summary-box">
-                        <span>Estimated Total:</span>
-                        <strong id="soCalculatedTotal">$12,500.00</strong>
+                        <div class="summary-line">
+                            <span>Deal Revenue:</span>
+                            <strong id="soCalculatedRevenue">₹1,800.00</strong>
+                        </div>
+                        <div class="summary-line text-muted">
+                            <span>Raw Material Cost:</span>
+                            <span id="soCalculatedMatCost">₹800.00 (₹8.00/unit)</span>
+                        </div>
+                        <div class="summary-line text-muted">
+                            <span>Reactor Production Cost:</span>
+                            <span id="soCalculatedProdCost">₹400.00 (₹4.00/unit)</span>
+                        </div>
+                        <div class="summary-line text-muted">
+                            <span>Total Cost of Goods (COGS):</span>
+                            <span id="soCalculatedCost">₹1,200.00 (₹12.00/unit)</span>
+                        </div>
+                        <div class="summary-line summary-profit">
+                            <span>Projected Gross Profit:</span>
+                            <strong id="soCalculatedProfit" style="color: #34d399;">+₹600.00 (+33.3% margin)</strong>
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -705,11 +906,11 @@
                     <div class="form-row">
                         <div class="form-group flex-1">
                             <label>Order Quantity <span class="required">*</span></label>
-                            <input type="number" id="poQuantity" value="500" min="1" step="any" required>
+                            <input type="number" id="poQuantity" value="100" min="1" step="any" required>
                         </div>
                         <div class="form-group flex-1">
-                            <label>Unit Purchase Price ($) <span class="required">*</span></label>
-                            <input type="number" id="poUnitPrice" value="12.00" min="0.01" step="0.01" required>
+                            <label>Unit Purchase Price (₹) <span class="required">*</span></label>
+                            <input type="number" id="poUnitPrice" value="8.00" min="0.01" step="0.01" required>
                         </div>
                     </div>
                 </div>
@@ -830,6 +1031,64 @@
         </div>
     </div>
 
+    <!-- MODAL: SALES ORDER COSTING BREAKDOWN -->
+    <div id="modalOrderCostingBreakdown" class="modal-overlay">
+        <div class="modal-box" style="max-width: 850px;">
+            <div class="modal-header">
+                <h3 id="modalCostingTitle">Sales Order Profit & Loss Breakdown</h3>
+                <button class="btn-close" onclick="app.closeModal('modalOrderCostingBreakdown')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-bottom: 16px;">
+                    <div class="kpi-card">
+                        <span class="kpi-label">Order Revenue</span>
+                        <strong class="kpi-value" id="modalCostingRevenue">—</strong>
+                    </div>
+                    <div class="kpi-card">
+                        <span class="kpi-label">Total COGS</span>
+                        <strong class="kpi-value" id="modalCostingCogs">—</strong>
+                    </div>
+                    <div class="kpi-card">
+                        <span class="kpi-label">Blended Unit Cost</span>
+                        <strong class="kpi-value" id="modalCostingUnitCost">—</strong>
+                    </div>
+                    <div class="kpi-card" style="border: 1px solid rgba(52, 211, 153, 0.4);">
+                        <span class="kpi-label">Net Gross Profit</span>
+                        <strong class="kpi-value text-success" id="modalCostingProfit">—</strong>
+                    </div>
+                </div>
+
+                <div class="order-summary-box mb-4" style="background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px;">
+                    <span style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">FIFO Allocation Narrative:</span>
+                    <p id="modalCostingNarrative" style="margin-top: 4px; font-size: 0.9rem; font-family: 'JetBrains Mono', monospace; color: var(--text-primary);">—</p>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="data-table" id="modalCostingTiersTable">
+                        <thead>
+                            <tr>
+                                <th>Pricing Tier</th>
+                                <th>Source</th>
+                                <th>Quantity</th>
+                                <th>Unit Cost (₹)</th>
+                                <th>Sell Price (₹)</th>
+                                <th>Unit Profit (₹)</th>
+                                <th>Tier COGS (₹)</th>
+                                <th>Tier Profit (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td colspan="8" class="text-center text-muted">Loading tier details...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" onclick="app.closeModal('modalOrderCostingBreakdown')">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: CONFIRM DATA RESET -->
     <div id="modalResetConfirm" class="modal-overlay">
         <div class="modal-box" style="max-width: 500px;">
@@ -854,6 +1113,6 @@
         </div>
     </div>
 
-    <script src="js/app.js?v=12"></script>
+    <script src="js/app.js?v=25"></script>
 </body>
 </html>

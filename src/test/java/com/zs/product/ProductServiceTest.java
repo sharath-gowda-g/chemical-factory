@@ -31,6 +31,8 @@ class ProductServiceTest {
 
     @Mock
     private ProductRepository productRepository;
+    @Mock
+    private com.zs.inventory.repository.MaterialLotRepository materialLotRepository;
 
     @InjectMocks
     private ProductService productService;
@@ -127,5 +129,15 @@ class ProductServiceTest {
 
         assertThat(responses).hasSize(1);
         assertThat(responses.get(0).getCode()).isEqualTo("CHEM-HCL-37");
+    }
+
+    @Test
+    @DisplayName("Should seed default products when repository is empty")
+    void seedDefaultProductsIfEmpty_whenEmpty_savesAllDefaults() {
+        when(productRepository.count()).thenReturn(0L);
+
+        productService.seedDefaultProductsIfEmpty();
+
+        verify(productRepository).saveAll(any());
     }
 }

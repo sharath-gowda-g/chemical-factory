@@ -15,6 +15,7 @@ public class SystemResetService {
 
     @PersistenceContext
     private final EntityManager entityManager;
+    private final com.zs.product.service.ProductService productService;
 
     /**
      * Resets all factory transaction and master data, truncating tables and resetting identity sequences.
@@ -24,5 +25,6 @@ public class SystemResetService {
         entityManager.createNativeQuery(
                 "TRUNCATE TABLE quality_inspections, material_lots, purchase_orders, material_requirements, sales_orders, products, customers, suppliers RESTART IDENTITY CASCADE"
         ).executeUpdate();
+        productService.seedDefaultProductsIfEmpty();
     }
 }

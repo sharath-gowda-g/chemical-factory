@@ -44,6 +44,9 @@ public class MaterialLot extends BaseEntity {
     @Column(name = "quantity", nullable = false, precision = 15, scale = 4)
     private BigDecimal quantity;
 
+    @Column(name = "unit_cost", precision = 15, scale = 4)
+    private BigDecimal unitCost;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "unit", nullable = false, length = 30)
     private UnitOfMeasure unit;

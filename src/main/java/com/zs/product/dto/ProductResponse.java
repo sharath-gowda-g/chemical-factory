@@ -22,7 +22,14 @@ public class ProductResponse {
     private String name;
     private UnitOfMeasure unitOfMeasure;
     private BigDecimal safetyStockQuantity;
+    private BigDecimal rawMaterialCost;
+    private BigDecimal productionCost;
     private BigDecimal standardCost;
+    private BigDecimal benchmarkSellingPrice;
+    private String rawMaterialsDescription;
+    private BigDecimal availableStock;
+    private BigDecimal quarantineStock;
+    private BigDecimal totalStock;
     private Boolean isActive;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

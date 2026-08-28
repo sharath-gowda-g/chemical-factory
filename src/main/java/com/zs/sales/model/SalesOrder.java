@@ -55,6 +55,18 @@ public class SalesOrder extends BaseEntity {
     @Column(name = "total_amount", precision = 15, scale = 2, nullable = false)
     private BigDecimal totalAmount;
 
+    @Column(name = "unit_cost", precision = 15, scale = 4)
+    private BigDecimal unitCost;
+
+    @Column(name = "total_cost", precision = 15, scale = 2)
+    private BigDecimal totalCost;
+
+    @Column(name = "gross_profit", precision = 15, scale = 2)
+    private BigDecimal grossProfit;
+
+    @Column(name = "profit_margin_percentage", precision = 7, scale = 2)
+    private BigDecimal profitMarginPercentage;
+
     @Column(name = "order_date", nullable = false)
     private LocalDate orderDate;
 
@@ -68,7 +80,7 @@ public class SalesOrder extends BaseEntity {
 
     @Builder.Default
     @Column(name = "currency", length = 10)
-    private String currency = "USD";
+    private String currency = "INR";
 
     @Column(name = "shipping_address", length = 500)
     private String shippingAddress;
