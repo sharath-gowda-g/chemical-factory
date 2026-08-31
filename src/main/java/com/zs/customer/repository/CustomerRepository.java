@@ -27,8 +27,8 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
      * @return Optional containing the Customer if found.
      */
     Optional<Customer> findByCustomerCode(String customerCode);
-    //Prevents NullPointerException
-//    Without Optional, if a database query finds no record, it returns null. Any
-//    subsequent call like customer.getName() would crash the application with a
-//    NullPointerException.
+
+    Optional<Customer> findByGstNumber(String gstNumber);
+
+    boolean existsByGstNumber(String gstNumber);
 }

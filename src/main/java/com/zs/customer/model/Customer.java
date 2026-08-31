@@ -26,6 +26,9 @@ public class Customer extends BaseEntity {
     @Column(name = "name", nullable = false, length = 150)
     private String name;
 
+    @Column(name = "gst_number", length = 50)
+    private String gstNumber;
+
     @Column(name = "email", length = 100)
     private String email;
 

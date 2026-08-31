@@ -35,10 +35,28 @@ class ChemicalFactoryApp {
     }
 
     async init() {
+        if (!this.checkAuth()) {
+            return;
+        }
         this.bindEvents();
+        this.updateUserHeader();
         await this.loadAllData();
         this.setupAutoRefresh();
         this.updateConnectionStatus(true);
+    }
+
+    checkAuth() {
+        const token = this.getAuthToken();
+        const user = this.getCurrentUser();
+        if (!token || !user) {
+            window.location.href = '/login.html';
+            return false;
+        }
+        if (user.role === 'ROLE_CUSTOMER') {
+            window.location.href = '/customer-portal.html';
+            return false;
+        }
+        return true;
     }
 
     // --- Event Bindings ---
@@ -290,13 +308,66 @@ class ChemicalFactoryApp {
         }
     }
 
+    // --- Authentication Helpers ---
+    getAuthToken() {
+        return localStorage.getItem('chemical_factory_jwt_token');
+    }
+
+    getCurrentUser() {
+        try {
+            return JSON.parse(localStorage.getItem('chemical_factory_jwt_user') || 'null');
+        } catch (e) { return null; }
+    }
+
+    setAuth(data) {
+        if (data && data.accessToken) {
+            localStorage.setItem('chemical_factory_jwt_token', data.accessToken);
+            localStorage.setItem('chemical_factory_jwt_user', JSON.stringify(data));
+            this.updateUserHeader();
+        }
+    }
+
+    logout() {
+        localStorage.removeItem('chemical_factory_jwt_token');
+        localStorage.removeItem('chemical_factory_jwt_user');
+        window.location.href = '/login.html';
+    }
+
+    updateUserHeader() {
+        const user = this.getCurrentUser();
+        const headerEl = document.getElementById('userProfileHeader');
+        const emailEl = document.getElementById('headerUserEmail');
+        const roleEl = document.getElementById('headerUserRole');
+
+        if (headerEl && user) {
+            headerEl.style.display = 'inline-flex';
+            if (emailEl) emailEl.innerText = user.email || 'User';
+            if (roleEl) {
+                roleEl.innerText = user.role || 'ROLE_MANUFACTURER';
+                roleEl.className = user.role === 'ROLE_CUSTOMER' ? 'badge badge-warning' : 'badge badge-info';
+            }
+        }
+    }
+
     // --- API Fetch Helper ---
     async api(endpoint, options = {}) {
         try {
+            const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+            const token = this.getAuthToken();
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
             const res = await fetch(`${API_BASE}${endpoint}`, {
-                headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+                headers,
                 ...options
             });
+
+            if (res.status === 401 || res.status === 403) {
+                this.logout();
+                throw new Error('Authentication required. Please sign in.');
+            }
+
             const json = await res.json();
             if (!res.ok) {
                 const msg = json.message || json.errors?.join(', ') || 'API request failed';
@@ -453,7 +524,7 @@ class ChemicalFactoryApp {
                     <td>₹${stdCost.toFixed(2)}</td>
                     <td>₹${benchmarkPrice.toFixed(2)}</td>
                     <td><strong class="text-warning">₹${inventoryValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
-                    <td><span class="badge badge-success">✓ RELEASED / READY</span></td>
+                    <td><span class="badge badge-success">RELEASED / READY</span></td>
                     <td>
                         <button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${p.id})">
                             Create Deal
@@ -525,12 +596,13 @@ class ChemicalFactoryApp {
         const custTbody = document.querySelector('#customersTable tbody');
         if (custTbody) {
             if (this.customers.length === 0) {
-                custTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No customers registered.</td></tr>';
+                custTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No customers registered.</td></tr>';
             } else {
                 custTbody.innerHTML = this.customers.map(c => `
                     <tr>
                         <td class="mono"><strong>${c.customerCode}</strong></td>
-                        <td>${c.name}</td>
+                        <td><strong>${c.name}</strong></td>
+                        <td>${c.gstNumber ? `<span class="badge" style="background: rgba(14, 165, 233, 0.12); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.25); font-family: monospace;">${c.gstNumber}</span>` : '<span class="text-muted">—</span>'}</td>
                         <td>${c.email || '—'}</td>
                         <td>${c.address || '—'}</td>
                     </tr>
@@ -601,7 +673,7 @@ class ChemicalFactoryApp {
 
             let actionHtml;
             if (so.status === 'DELIVERED') {
-                actionHtml = `<span class="badge badge-success" style="display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; font-size: 0.8rem; background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 4px;">✓ Deal Closed</span>`;
+                actionHtml = `<span class="badge badge-success" style="display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; font-size: 0.8rem; background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 4px;">Deal Closed</span>`;
             } else if (so.status === 'CONFIRMED') {
                 actionHtml = `
                     <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
@@ -617,10 +689,15 @@ class ChemicalFactoryApp {
                 actionHtml = `<span class="text-muted">—</span>`;
             }
 
+            const cust = this.customers.find(c => c.customerCode === so.customerCode || c.id === so.customerId);
+            const customerDisplay = cust 
+                ? `<div><strong>${cust.name}</strong><br><small class="mono text-muted" style="font-size: 0.72rem;">${so.customerCode}${cust.gstNumber ? ` • <span style="color: #38bdf8;">${cust.gstNumber}</span>` : ''}</small></div>`
+                : `<span class="mono"><strong>${so.customerCode}</strong></span>`;
+
             return `
                 <tr>
                     <td class="mono"><strong>${so.orderNumber}</strong></td>
-                    <td>${so.customerCode}</td>
+                    <td>${customerDisplay}</td>
                     <td><span class="badge badge-info">${so.productCode}</span></td>
                     <td><strong>${so.orderedQuantity} ${so.unit || ''}</strong></td>
                     <td>₹${unitPrice.toFixed(2)}</td>
@@ -641,7 +718,7 @@ class ChemicalFactoryApp {
         if (order && (order.status === 'DELIVERED' || order.status === 'CANCELLED')) {
             return {
                 statusBadge: '<span class="badge badge-success">DEAL CLOSED</span>',
-                actionHtml: '<span class="badge badge-success">✓ Dispatched & Fulfilled</span>'
+                actionHtml: '<span class="badge badge-success">Dispatched & Fulfilled</span>'
             };
         }
 
@@ -654,7 +731,7 @@ class ChemicalFactoryApp {
         if (availableStock >= required && required > 0) {
             return {
                 statusBadge: '<span class="badge badge-success">STOCK READY</span>',
-                actionHtml: `<button class="btn btn-outline btn-sm" onclick="app.switchTab('sales')" title="Sufficient stock ready. Go to Sales tab to dispatch.">✓ Ready to Dispatch</button>`
+                actionHtml: `<button class="btn btn-outline btn-sm" onclick="app.switchTab('sales')" title="Sufficient stock ready. Go to Sales tab to dispatch.">Ready to Dispatch</button>`
             };
         }
 
@@ -704,7 +781,7 @@ class ChemicalFactoryApp {
                 statusBadge: '<span class="badge badge-info">IN QUARANTINE</span>',
                 actionHtml: `
                     <button class="btn btn-outline btn-sm" onclick="app.switchTab('quality')" title="Shipment in Quarantine Bay. Complete QC assay test to release to warehouse.">
-                        🧪 Test in Lab (${quarantinedLots[0].lotNumber})
+                        Test in Lab (${quarantinedLots[0].lotNumber})
                     </button>
                 `
             };
@@ -822,20 +899,20 @@ class ChemicalFactoryApp {
                 if (sentToLab) {
                     actionHtml = `
                         <span class="badge badge-warning" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 0.75rem;" title="Sample sent to Quality Control Lab. Awaiting chemist assay test.">
-                            🧪 In Lab Testing
+                            In Lab Testing
                         </span>
                     `;
                 } else {
                     actionHtml = `
                         <button class="btn btn-primary btn-sm" onclick="app.sendLotToQcLab(${lot.id})" title="Send lot sample to Quality Control Lab for analytical testing">
-                            📤 Send to Test
+                            Send to Test
                         </button>
                     `;
                 }
             } else if (lot.status === 'RELEASED') {
                 actionHtml = `
                     <button class="btn btn-outline btn-sm" onclick="app.viewCoaByLotNumber('${lot.lotNumber}')" title="View official Certificate of Analysis (COA)">
-                        📄 View COA
+                        View COA
                     </button>
                 `;
             } else if (lot.status === 'REJECTED') {
@@ -907,7 +984,7 @@ class ChemicalFactoryApp {
                 <td>${this.formatDateTime(lot.createdAt)}</td>
                 <td>
                     <button class="btn btn-primary btn-sm" onclick="app.openQcModalWithLot(${lot.id})" title="Perform chemical assay and test purity/pH">
-                        🧪 Run QC Test
+                        Run QC Test
                     </button>
                 </td>
             </tr>
@@ -927,7 +1004,7 @@ class ChemicalFactoryApp {
                 <td>
                     ${qc.certificateOfAnalysisNumber ? `
                         <button class="btn btn-outline btn-sm" onclick="app.viewCoaById(${qc.id})">
-                            📄 View COA
+                            View COA
                         </button>
                     ` : '<span class="text-muted">—</span>'}
                 </td>
@@ -1001,7 +1078,7 @@ class ChemicalFactoryApp {
             const statusBadgeEl = document.getElementById('modalCostingOrderStatusBadge');
             if (statusBadgeEl) {
                 statusBadgeEl.className = `badge ${isDelivered ? 'badge-success' : 'badge-info'}`;
-                statusBadgeEl.innerText = isDelivered ? '✓ DELIVERED (REALIZED)' : 'ACTIVE / CONFIRMED';
+                statusBadgeEl.innerText = isDelivered ? 'DELIVERED (REALIZED)' : 'ACTIVE / CONFIRMED';
             }
 
             const profitEl = document.getElementById('modalCostingProfit');
@@ -1364,6 +1441,7 @@ class ChemicalFactoryApp {
         const payload = {
             customerCode: document.getElementById('custCode').value.trim(),
             name: document.getElementById('custName').value.trim(),
+            gstNumber: document.getElementById('custGst') ? document.getElementById('custGst').value.trim().toUpperCase() : null,
             email: document.getElementById('custEmail').value.trim(),
             address: document.getElementById('custAddress').value.trim()
         };

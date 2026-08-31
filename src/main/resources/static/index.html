@@ -81,6 +81,11 @@
                     <p id="pageDescription">Monitor chemical manufacturing flow, shortage alerts, and quality compliance</p>
                 </div>
                 <div class="header-right">
+                    <div id="userProfileHeader" style="display: none; align-items: center; gap: 8px; margin-right: 8px;">
+                        <span id="headerUserEmail" style="font-size: 0.82rem; color: var(--text-muted); font-weight: 500;">admin@chemicalfactory.com</span>
+                        <span id="headerUserRole" class="badge badge-info" style="font-size: 0.72rem;">ROLE_MANUFACTURER</span>
+                        <button class="btn btn-outline btn-sm" onclick="app.logout()" title="Logout of current session" style="padding: 4px 8px; font-size: 0.78rem;">Logout</button>
+                    </div>
                     <button class="btn btn-outline" id="btnResetData" onclick="app.openResetModal()" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;" title="Clear all transactional data and reset database">
                         Reset Factory Data
                     </button>
@@ -320,13 +325,14 @@
                                 <thead>
                                     <tr>
                                         <th>Code</th>
-                                        <th>Name</th>
+                                        <th>Company Name</th>
+                                        <th>GSTIN</th>
                                         <th>Email</th>
-                                        <th>Address</th>
+                                        <th>Delivery Address</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="4" class="text-center text-muted">No customers found.</td></tr>
+                                    <tr><td colspan="5" class="text-center text-muted">No customers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -666,6 +672,10 @@
                         <input type="text" id="custName" placeholder="e.g. Apex Pharmaceuticals Ltd" required>
                     </div>
                     <div class="form-group">
+                        <label>GST Number (GSTIN)</label>
+                        <input type="text" id="custGst" placeholder="e.g. 29ABCDE1234F1Z5" maxlength="20" style="text-transform: uppercase; font-family: 'JetBrains Mono', monospace;">
+                    </div>
+                    <div class="form-group">
                         <label>Email Address</label>
                         <input type="email" id="custEmail" placeholder="orders@apexpharma.com">
                     </div>
@@ -851,7 +861,7 @@
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalQcInspection')">Cancel</button>
-                    <button type="submit" class="btn btn-primary">🧪 Perform Assay & Issue COA</button>
+                    <button type="submit" class="btn btn-primary">Perform Assay & Issue COA</button>
                 </div>
             </form>
         </div>
@@ -1010,6 +1020,6 @@
         </div>
     </div>
 
-    <script src="js/app.js?v=25"></script>
+    <script src="js/app.js?v=27"></script>
 </body>
 </html>

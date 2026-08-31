@@ -21,6 +21,8 @@ public class CustomerRequest {
     @NotBlank(message = "Customer name is required")
     private String name;
 
+    private String gstNumber;
+
     @Email(message = "Invalid email format")
     private String email;
 

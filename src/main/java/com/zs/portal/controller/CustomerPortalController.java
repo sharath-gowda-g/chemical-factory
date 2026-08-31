@@ -1,0 +1,55 @@
+package com.zs.portal.controller;
+
+import com.zs.common.response.ApiResponse;
+import com.zs.portal.dto.CustomerOrderPortalRequest;
+import com.zs.portal.service.CustomerPortalService;
+import com.zs.product.model.Product;
+import com.zs.sales.dto.SalesOrderResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+/**
+ * REST controller serving the customer self-service procurement portal.
+ */
+@RestController
+@RequestMapping("/api/v1/customer-portal")
+@RequiredArgsConstructor
+@Tag(name = "Customer Self-Service Portal", description = "Endpoints for client registration, chemical demand intake, and order submissions")
+public class CustomerPortalController {
+
+    private final CustomerPortalService customerPortalService;
+
+    /**
+     * Submits a new chemical demand order from the B2B customer portal.
+     *
+     * @param request CustomerOrderPortalRequest containing Company Name, GSTIN, Email, Product, and Quantity.
+     * @return Created SalesOrderResponse.
+     */
+    @PostMapping("/orders")
+    @Operation(summary = "Submit a customer chemical order request")
+    public ResponseEntity<ApiResponse<SalesOrderResponse>> submitPortalOrder(
+            @Valid @RequestBody CustomerOrderPortalRequest request) {
+        SalesOrderResponse response = customerPortalService.placePortalOrder(request);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.created(response, "Chemical order request placed successfully"));
+    }
+
+    /**
+     * Retrieves active chemical catalog available for client procurement.
+     *
+     * @return List of chemical products.
+     */
+    @GetMapping("/catalog")
+    @Operation(summary = "Get available chemical catalog for customer ordering")
+    public ResponseEntity<ApiResponse<List<Product>>> getCustomerCatalog() {
+        List<Product> catalog = customerPortalService.getAvailableCatalog();
+        return ResponseEntity.ok(ApiResponse.ok(catalog));
+    }
+}
