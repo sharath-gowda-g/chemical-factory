@@ -38,13 +38,11 @@ class SupplierControllerTest {
                 .id(1L)
                 .supplierCode("SUPP-GLOBAL")
                 .name("Global Reagents Inc")
-                .isApproved(true)
                 .build();
 
         supplierRequest = SupplierRequest.builder()
                 .supplierCode("SUPP-GLOBAL")
                 .name("Global Reagents Inc")
-                .isApproved(true)
                 .build();
     }
 

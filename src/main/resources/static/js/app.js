@@ -405,8 +405,11 @@ class ChemicalFactoryApp {
         let totalProfit = 0;
         let totalRev = 0;
         this.salesOrders.forEach(so => {
-            totalProfit += parseFloat(so.grossProfit || 0);
-            totalRev += parseFloat(so.totalAmount || 0);
+            // Profit and loss is strictly updated & realized AFTER dispatching the product
+            if (so.status === 'DELIVERED') {
+                totalProfit += parseFloat(so.grossProfit || 0);
+                totalRev += parseFloat(so.totalAmount || 0);
+            }
         });
         const profitEl = document.getElementById('kpiGrossProfit');
         if (profitEl) {
@@ -522,7 +525,7 @@ class ChemicalFactoryApp {
         const custTbody = document.querySelector('#customersTable tbody');
         if (custTbody) {
             if (this.customers.length === 0) {
-                custTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No customers registered.</td></tr>';
+                custTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No customers registered.</td></tr>';
             } else {
                 custTbody.innerHTML = this.customers.map(c => `
                     <tr>
@@ -530,7 +533,6 @@ class ChemicalFactoryApp {
                         <td>${c.name}</td>
                         <td>${c.email || '—'}</td>
                         <td>${c.address || '—'}</td>
-                        <td>${this.formatDateTime(c.createdAt)}</td>
                     </tr>
                 `).join('');
             }
@@ -540,19 +542,14 @@ class ChemicalFactoryApp {
         const suppTbody = document.querySelector('#suppliersTable tbody');
         if (suppTbody) {
             if (this.suppliers.length === 0) {
-                suppTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No suppliers registered.</td></tr>';
+                suppTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No suppliers registered.</td></tr>';
             } else {
                 suppTbody.innerHTML = this.suppliers.map(s => `
                     <tr>
                         <td class="mono"><strong>${s.supplierCode}</strong></td>
                         <td>${s.name}</td>
-                        <td>${this.getStatusBadge(s.isApproved ? 'APPROVED' : 'PENDING')}</td>
-                        <td>${this.formatDateTime(s.createdAt)}</td>
-                        <td>
-                            <button class="btn btn-outline btn-sm" onclick="app.openPoModalWithSupplier(${s.id})">
-                                + Issue PO
-                            </button>
-                        </td>
+                        <td>${s.email || '—'}</td>
+                        <td>${s.address || '—'}</td>
                     </tr>
                 `).join('');
             }
@@ -587,12 +584,19 @@ class ChemicalFactoryApp {
             const marginPct = so.profitMarginPercentage != null ? parseFloat(so.profitMarginPercentage) : (totalAmount > 0 ? ((grossProfit / totalAmount) * 100) : 0);
 
             let profitBadge;
-            if (grossProfit > 0) {
-                profitBadge = `<span class="badge-profit">+₹${grossProfit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (+${marginPct.toFixed(1)}%)</span>`;
-            } else if (grossProfit < 0) {
-                profitBadge = `<span class="badge-loss">-₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${marginPct.toFixed(1)}%)</span>`;
+            if (so.status === 'DELIVERED') {
+                const grossProfit = so.grossProfit != null ? parseFloat(so.grossProfit) : (totalAmount - totalCost);
+                const marginPct = so.profitMarginPercentage != null ? parseFloat(so.profitMarginPercentage) : (totalAmount > 0 ? ((grossProfit / totalAmount) * 100) : 0);
+
+                if (grossProfit > 0) {
+                    profitBadge = `<span class="badge-profit">+₹${grossProfit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (+${marginPct.toFixed(1)}%)</span>`;
+                } else if (grossProfit < 0) {
+                    profitBadge = `<span class="badge-loss">-₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${marginPct.toFixed(1)}%)</span>`;
+                } else {
+                    profitBadge = `<span class="badge-even">₹0.00 (0.0%)</span>`;
+                }
             } else {
-                profitBadge = `<span class="badge-even">₹0.00 (0.0%)</span>`;
+                profitBadge = `<span class="badge" style="background: rgba(148, 163, 184, 0.1); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.2);">Pending Dispatch</span>`;
             }
 
             let actionHtml;
@@ -645,13 +649,12 @@ class ChemicalFactoryApp {
         const required = parseFloat(m.requiredQuantity || 0);
         const product = this.products.find(p => p.code === m.productCode);
         const availableStock = product ? parseFloat(product.availableStock || 0) : 0;
-        const quarantineStock = product ? parseFloat(product.quarantineStock || 0) : 0;
 
-        // 1. If released warehouse stock already covers the entire required sales demand
+        // 1. If released warehouse stock already covers the required sales demand
         if (availableStock >= required && required > 0) {
             return {
                 statusBadge: '<span class="badge badge-success">STOCK READY</span>',
-                actionHtml: `<span class="badge badge-success" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; font-size: 0.75rem;">✓ Stock Ready (${availableStock.toLocaleString('en-IN')} ${m.unit || ''})</span>`
+                actionHtml: `<button class="btn btn-outline btn-sm" onclick="app.switchTab('sales')" title="Sufficient stock ready. Go to Sales tab to dispatch.">✓ Ready to Dispatch</button>`
             };
         }
 
@@ -663,20 +666,26 @@ class ChemicalFactoryApp {
             };
         }
 
-        // 3. Check for active / in-flight Purchase Orders placed for this chemical
-        const inFlightPos = this.purchaseOrders.filter(po => 
-            po.productCode === m.productCode && (po.status === 'APPROVED' || po.status === 'PENDING' || po.status === 'CREATED')
-        );
+        // 3. Check for in-flight Purchase Orders placed specifically for this requirement or sales order
+        const inFlightPos = this.purchaseOrders.filter(po => {
+            if (po.status === 'RECEIVED' || po.status === 'CANCELLED') return false;
+            if (po.notes && (
+                (m.requirementNumber && po.notes.includes(m.requirementNumber)) ||
+                (m.salesOrderNumber && po.notes.includes(m.salesOrderNumber))
+            )) {
+                return true;
+            }
+            return false;
+        });
 
         if (inFlightPos.length > 0) {
             const firstPo = inFlightPos[0];
-            const poNumbers = inFlightPos.map(p => p.poNumber).join(', ');
             return {
                 statusBadge: '<span class="badge badge-warning">PO ISSUED</span>',
                 actionHtml: `
                     <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                        <span class="badge badge-warning" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 0.75rem;" title="PO ${poNumbers} placed with supplier">
-                            PO Placed (${poNumbers})
+                        <span class="badge badge-warning" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 0.75rem;">
+                            PO Placed (${firstPo.poNumber})
                         </span>
                         <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${firstPo.id})" title="Receive shipment at factory dock into Quarantine Bay">
                             Receive Stock
@@ -687,12 +696,15 @@ class ChemicalFactoryApp {
         }
 
         // 4. Check if chemical was received and is currently in Quarantine Bay awaiting lab QC release
-        if (quarantineStock > 0) {
+        const quarantinedLots = this.materialLots.filter(l => 
+            l.status === 'QUARANTINE' && l.productCode === m.productCode
+        );
+        if (quarantinedLots.length > 0) {
             return {
                 statusBadge: '<span class="badge badge-info">IN QUARANTINE</span>',
                 actionHtml: `
-                    <button class="btn btn-outline btn-sm" onclick="app.switchTab('quality')" title="Shipment in Quarantine Bay (${quarantineStock.toLocaleString('en-IN')} ${m.unit || ''}). Complete QC assay test to release to warehouse.">
-                        Awaiting QC (${quarantineStock.toLocaleString('en-IN')} ${m.unit || ''})
+                    <button class="btn btn-outline btn-sm" onclick="app.switchTab('quality')" title="Shipment in Quarantine Bay. Complete QC assay test to release to warehouse.">
+                        🧪 Test in Lab (${quarantinedLots[0].lotNumber})
                     </button>
                 `
             };
@@ -702,7 +714,7 @@ class ChemicalFactoryApp {
         return {
             statusBadge: `<span class="badge badge-warning">SHORTAGE FLAGGED</span>`,
             actionHtml: `
-                <button class="btn btn-primary btn-sm" onclick="app.openPoModalWithShortage('${m.productCode}', ${m.shortageQuantity})">
+                <button class="btn btn-primary btn-sm" onclick="app.openPoModalWithShortage('${m.productCode}', ${m.shortageQuantity}, '${m.requirementNumber || ''}', '${m.salesOrderNumber || ''}')">
                     + Issue PO
                 </button>
             `
@@ -936,6 +948,7 @@ class ChemicalFactoryApp {
         }
 
         tbody.innerHTML = this.salesOrders.map(so => {
+            const isDelivered = so.status === 'DELIVERED';
             const unitPrice = parseFloat(so.unitPrice || 0);
             const unitCost = parseFloat(so.unitCost || 0);
             const totalRevenue = parseFloat(so.totalAmount || 0);
@@ -950,15 +963,17 @@ class ChemicalFactoryApp {
                     <td><span class="badge badge-info">${so.productCode}</span></td>
                     <td><strong>${so.orderedQuantity} ${so.unit || ''}</strong></td>
                     <td>₹${unitPrice.toFixed(2)}</td>
-                    <td class="text-muted">₹${unitCost.toFixed(2)}</td>
+                    <td class="text-muted">${isDelivered ? `₹${unitCost.toFixed(2)}` : '<span class="text-muted">—</span>'}</td>
                     <td><strong>₹${totalRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
-                    <td class="text-muted">₹${totalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td class="text-muted">${isDelivered ? `₹${totalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '<span class="text-muted">—</span>'}</td>
                     <td>
-                        <span class="${grossProfit >= 0 ? 'badge-profit' : 'badge-loss'}">
-                            ${grossProfit >= 0 ? '+' : '-'}₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
+                        ${isDelivered ? `
+                            <span class="${grossProfit >= 0 ? 'badge-profit' : 'badge-loss'}">
+                                ${grossProfit >= 0 ? '+' : '-'}₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                        ` : '<span class="badge" style="background: rgba(148, 163, 184, 0.1); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.2);">Pending Dispatch</span>'}
                     </td>
-                    <td><strong>${marginPct.toFixed(1)}%</strong></td>
+                    <td>${isDelivered ? `<strong>${marginPct.toFixed(1)}%</strong>` : '<span class="text-muted">—</span>'}</td>
                     <td>${this.getStatusBadge(so.status)}</td>
                     <td>
                         <button class="btn btn-outline btn-sm" onclick="app.openOrderCostingModal(${so.id})">
@@ -975,10 +990,19 @@ class ChemicalFactoryApp {
             const data = await this.api(`/costing/sales-orders/${salesOrderId}`);
             if (!data) return;
 
+            const existingOrder = this.salesOrders.find(so => so.id === salesOrderId || so.orderNumber === data.orderNumber);
+            const isDelivered = existingOrder && existingOrder.status === 'DELIVERED';
+
             document.getElementById('modalCostingTitle').innerText = `Deal Costing Breakdown — ${data.orderNumber} (${data.customerCode || ''})`;
             document.getElementById('modalCostingRevenue').innerText = `₹${parseFloat(data.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
             document.getElementById('modalCostingCogs').innerText = `₹${parseFloat(data.totalCogs || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
             document.getElementById('modalCostingUnitCost').innerText = `₹${parseFloat(data.blendedUnitCost || 0).toFixed(2)} / ${data.unit || 'unit'}`;
+
+            const statusBadgeEl = document.getElementById('modalCostingOrderStatusBadge');
+            if (statusBadgeEl) {
+                statusBadgeEl.className = `badge ${isDelivered ? 'badge-success' : 'badge-info'}`;
+                statusBadgeEl.innerText = isDelivered ? '✓ DELIVERED (REALIZED)' : 'ACTIVE / CONFIRMED';
+            }
 
             const profitEl = document.getElementById('modalCostingProfit');
             const grossProfit = parseFloat(data.totalGrossProfit || 0);
@@ -993,9 +1017,41 @@ class ChemicalFactoryApp {
                 }
             }
 
-            const narrativeEl = document.getElementById('modalCostingNarrative');
-            if (narrativeEl) {
-                narrativeEl.innerText = `Order: ${data.orderNumber} | Product: ${data.productCode} (${data.productName}) | Qty: ${data.orderedQuantity} ${data.unit || ''} @ ₹${parseFloat(data.unitSellPrice || 0).toFixed(2)}`;
+            const storyBox = document.getElementById('modalCostingStoryBox');
+            if (storyBox && data.tiers && data.tiers.length > 0) {
+                const totalQty = parseFloat(data.orderedQuantity || 0);
+                const sellPrice = parseFloat(data.unitSellPrice || 0);
+                const totalRev = parseFloat(data.totalRevenue || 0);
+                const unit = data.unit || 'unit';
+
+                const tierLines = data.tiers.map((t, idx) => {
+                    const tierQty = parseFloat(t.quantity || 0);
+                    const unitCost = parseFloat(t.totalUnitCost || 0);
+                    const unitProfit = sellPrice - unitCost;
+                    const tierProfit = parseFloat(t.totalProfit || 0);
+                    const tierName = t.tierName || `Tier ${idx + 1}`;
+
+                    if (tierProfit >= 0) {
+                        return `<div style="margin-bottom: 4px;">• <strong>${tierQty} ${unit}</strong> from <strong>${tierName}</strong> (Unit Cost: ₹${unitCost.toFixed(2)}) yielding <strong style="color: #34d399;">+₹${tierProfit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} profit</strong> (+₹${unitProfit.toFixed(2)}/${unit})</div>`;
+                    } else {
+                        return `<div style="margin-bottom: 4px;">• <strong>${tierQty} ${unit}</strong> from <strong>${tierName}</strong> (Unit Cost: ₹${unitCost.toFixed(2)}) resulting in <strong style="color: #f87171;">-₹${Math.abs(tierProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} variance / loss</strong> (-₹${Math.abs(unitProfit).toFixed(2)}/${unit})</div>`;
+                    }
+                }).join('');
+
+                const netProfitColor = grossProfit >= 0 ? '#34d399' : '#f87171';
+                const netProfitSign = grossProfit >= 0 ? '+' : '-';
+
+                storyBox.innerHTML = `
+                    <div style="margin-bottom: 8px;">
+                        Order <strong>${data.orderNumber}</strong> demand of <strong>${totalQty} ${unit}</strong> @ <strong>₹${sellPrice.toFixed(2)}/${unit}</strong> (Total Revenue: <strong>₹${totalRev.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>) ${isDelivered ? 'was dispatched and fulfilled across' : 'will be fulfilled across'} <strong>${data.tiers.length} cost tier${data.tiers.length > 1 ? 's' : ''}</strong>:
+                    </div>
+                    <div style="background: rgba(0,0,0,0.3); padding: 10px 14px; border-radius: 6px; border-left: 3px solid ${netProfitColor}; margin-bottom: 8px; font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; line-height: 1.6;">
+                        ${tierLines}
+                    </div>
+                    <div style="font-size: 0.9rem;">
+                        ${isDelivered ? 'Net Realized Gross Profit (Dispatched):' : 'Projected Gross Profit (Pending Dispatch):'} <strong style="color: ${netProfitColor};">${netProfitSign}₹${Math.abs(grossProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${marginPct >= 0 ? '+' : ''}${marginPct.toFixed(1)}% margin)</strong>
+                    </div>
+                `;
             }
 
             const tbody = document.querySelector('#modalCostingTiersTable tbody');
@@ -1112,12 +1168,12 @@ class ChemicalFactoryApp {
         const suppSelect = document.getElementById('poSupplierId');
         const prodSelect = document.getElementById('poProductId');
         const priceInput = document.getElementById('poUnitPrice');
+        const notesInput = document.getElementById('poNotes');
 
         if (suppSelect) {
-            const approved = this.suppliers.filter(s => s.isApproved);
-            suppSelect.innerHTML = approved.length > 0
-                ? approved.map(s => `<option value="${s.id}">${s.supplierCode} — ${s.name}</option>`).join('')
-                : '<option disabled>No approved suppliers. Add or approve a supplier first.</option>';
+            suppSelect.innerHTML = this.suppliers.length > 0
+                ? this.suppliers.map(s => `<option value="${s.id}">${s.supplierCode} — ${s.name}</option>`).join('')
+                : '<option disabled>No suppliers registered. Add a supplier first.</option>';
         }
         if (prodSelect) {
             prodSelect.innerHTML = this.products.length > 0
@@ -1128,15 +1184,19 @@ class ChemicalFactoryApp {
             const firstProd = this.products[0];
             priceInput.value = parseFloat(firstProd.rawMaterialCost || firstProd.standardCost || 8.00).toFixed(2);
         }
+        if (notesInput) {
+            notesInput.value = '';
+        }
 
         this.openModal('modalPurchaseOrder');
     }
 
-    openPoModalWithShortage(productCode, shortageQuantity) {
+    openPoModalWithShortage(productCode, shortageQuantity, requirementNumber, salesOrderNumber) {
         this.openPoModal();
         const prodSelect = document.getElementById('poProductId');
         const qtyInput = document.getElementById('poQuantity');
         const priceInput = document.getElementById('poUnitPrice');
+        const notesInput = document.getElementById('poNotes');
 
         if (prodSelect) {
             const prod = this.products.find(p => p.code === productCode);
@@ -1149,6 +1209,9 @@ class ChemicalFactoryApp {
         }
         if (qtyInput && shortageQuantity) {
             qtyInput.value = shortageQuantity;
+        }
+        if (notesInput) {
+            notesInput.value = `Fulfills requirement ${requirementNumber || ''} (${salesOrderNumber || ''})`;
         }
     }
 
@@ -1321,13 +1384,13 @@ class ChemicalFactoryApp {
             supplierCode: document.getElementById('suppCode').value.trim(),
             name: document.getElementById('suppName').value.trim(),
             email: document.getElementById('suppEmail').value.trim(),
-            isApproved: document.getElementById('suppApproved').value === 'true'
+            address: document.getElementById('suppAddress') ? document.getElementById('suppAddress').value.trim() : null
         };
 
         try {
             const res = await this.api('/suppliers', { method: 'POST', body: JSON.stringify(payload) });
             this.showToast(`Supplier ${res.supplierCode} registered!`, 'success');
-            this.logActivity(`Registered chemical supplier: ${res.supplierCode} (Approved: ${res.isApproved})`, 'info');
+            this.logActivity(`Registered raw material supplier: ${res.supplierCode} (${res.name})`, 'info');
             this.closeModal('modalSupplier');
             document.getElementById('formSupplier').reset();
             await this.loadAllData();
@@ -1370,17 +1433,19 @@ class ChemicalFactoryApp {
             return;
         }
 
+        const notesInput = document.getElementById('poNotes');
         const payload = {
             supplierId: supplierId,
             productId: productId,
             orderedQuantity: parseFloat(document.getElementById('poQuantity').value),
-            unitPrice: parseFloat(document.getElementById('poUnitPrice').value)
+            unitPrice: parseFloat(document.getElementById('poUnitPrice').value),
+            notes: (notesInput && notesInput.value.trim()) ? notesInput.value.trim() : null
         };
 
         try {
             const res = await this.api('/purchase-orders', { method: 'POST', body: JSON.stringify(payload) });
-            this.showToast(`Purchase Order ${res.poNumber} issued!`, 'success');
-            this.logActivity(`Issued Purchase Order ${res.poNumber} to supplier ${res.supplierCode} (Total: ₹${res.totalAmount})`, 'info');
+            this.showToast(`Purchase Order ${res.poNumber} issued successfully!`, 'success');
+            this.logActivity(`Issued Purchase Order ${res.poNumber} to supplier ${res.supplierCode} (Qty: ${res.orderedQuantity} ${res.unit}, Total: ₹${res.totalAmount})`, 'info');
             this.closeModal('modalPurchaseOrder');
             await this.loadAllData();
         } catch (err) {}
@@ -1431,31 +1496,33 @@ class ChemicalFactoryApp {
         }
 
         try {
-            this.logActivity(`Checking inventory requirements for Sales Order ID ${salesOrderId}...`, 'info');
+            this.logActivity(`Running MRP inventory check for Sales Order ID ${salesOrderId}...`, 'info');
             const res = await this.api(`/material-requirements/${salesOrderId}`);
             
+            await this.loadAllData();
+
             // Backend returns List<MaterialRequirementResponse>
             const requirements = Array.isArray(res) ? res : (res ? [res] : []);
             const firstReq = requirements[0] || {};
             
             const totalShortage = requirements.reduce((sum, r) => sum + parseFloat(r.shortageQuantity || 0), 0);
             const stock = parseFloat(firstReq.currentStockQuantity || 0);
-            const req = parseFloat(firstReq.requiredQuantity || 0);
-            const unit = firstReq.unit || '';
-            const orderNum = firstReq.salesOrderNumber || `Order #${salesOrderId}`;
-            const prodCode = firstReq.productCode || '';
-
-            await this.loadAllData();
+            const req = parseFloat(firstReq.requiredQuantity || (order ? order.orderedQuantity : 0));
+            const unit = firstReq.unit || (order ? order.unit : '');
+            const orderNum = firstReq.salesOrderNumber || (order ? order.orderNumber : `Order #${salesOrderId}`);
+            const prodCode = firstReq.productCode || (order ? order.productCode : '');
 
             if (totalShortage <= 0) {
-                this.showToast(`No requirement: Sufficient stock available (${stock} ${unit}) to fulfill Order ${orderNum}!`, 'success');
-                this.logActivity(`MRP Analysis: Order ${orderNum} has NO shortage. Warehouse has ${stock} ${unit} available (Demand: ${req} ${unit}). Ready to dispatch.`, 'success');
+                this.showToast(`Stock Ready: Sufficient stock available (${stock} ${unit}) to fulfill Order ${orderNum}!`, 'success');
+                this.logActivity(`MRP: Order ${orderNum} has NO shortage. Warehouse stock (${stock} ${unit}) covers demand (${req} ${unit}). Ready to dispatch.`, 'success');
             } else {
-                this.showToast(`MRP Shortage Flagged: Deficit of ${totalShortage} ${unit} for ${prodCode}!`, 'warning');
-                this.logActivity(`MRP Shortage Alert: ${orderNum} requires ${totalShortage} ${unit} of ${prodCode}. Requisition created in Procurement.`, 'warning');
+                this.showToast(`MRP Shortage: Deficit of ${totalShortage} ${unit} for ${orderNum}. Redirecting to Procurement to place PO...`, 'warning');
+                this.logActivity(`MRP Shortage: Order ${orderNum} requires ${totalShortage} ${unit} of ${prodCode}. Please place Purchase Order.`, 'warning');
                 this.switchTab('procurement');
             }
-        } catch (err) {}
+        } catch (err) {
+            this.showToast(err.message || 'Failed to check MRP', 'error');
+        }
     }
 
     async deliverSalesOrder(salesOrderId) {

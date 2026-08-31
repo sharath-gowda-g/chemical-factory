@@ -68,7 +68,7 @@ public class PurchaseOrder extends BaseEntity {
 
     @Builder.Default
     @Column(name = "currency", length = 10)
-    private String currency = "USD";
+    private String currency = "INR";
 
     @Column(name = "notes", length = 500)
     private String notes;

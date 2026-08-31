@@ -100,15 +100,13 @@ public class ChemicalFactoryFlowIntegrationTest {
         assertThat(customer).isNotNull();
         assertThat(customer.getId()).isNotNull();
 
-        // Step 3: Register Approved Supplier
+        // Step 3: Register Supplier
         var supplier = supplierService.createSupplier(com.zs.supplier.dto.SupplierRequest.builder()
                 .supplierCode("SUPP-" + runId)
                 .name("Global Acids Refinery")
-                .isApproved(true)
                 .build());
 
         assertThat(supplier).isNotNull();
-        assertThat(supplier.getIsApproved()).isTrue();
 
         // Step 4: Create Sales Order (Demand of 500L)
         SalesOrderResponse salesOrder = salesOrderService.createSalesOrder(SalesOrderRequest.builder()

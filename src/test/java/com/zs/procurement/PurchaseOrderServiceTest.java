@@ -55,7 +55,6 @@ class PurchaseOrderServiceTest {
         supplier = Supplier.builder()
                 .supplierCode("SUPP-GLOBAL")
                 .name("Global Reagents Inc")
-                .isApproved(true)
                 .build();
         supplier.setId(1L);
 

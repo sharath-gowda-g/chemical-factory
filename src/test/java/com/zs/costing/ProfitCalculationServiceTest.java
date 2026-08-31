@@ -83,7 +83,7 @@ class ProfitCalculationServiceTest {
                 .thenReturn(List.of(readyLot));
 
         ProfitCalculationResponse response = profitCalculationService.computeProfit(
-                product, new BigDecimal("500.00"), new BigDecimal("10.00"), "INR"
+                product, new BigDecimal("500.00"), new BigDecimal("10.00")
         );
 
         assertThat(response).isNotNull();
@@ -149,7 +149,7 @@ class ProfitCalculationServiceTest {
                 .thenReturn(List.of(readyLot));
 
         ProfitCalculationResponse response = profitCalculationService.computeProfit(
-                product, new BigDecimal("500.00"), new BigDecimal("12.00"), "INR"
+                product, new BigDecimal("500.00"), new BigDecimal("12.00")
         );
 
         // Revenue: 500 * Rs 12 = Rs 6,000.00

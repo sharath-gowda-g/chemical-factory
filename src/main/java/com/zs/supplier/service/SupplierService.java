@@ -41,7 +41,6 @@ public class SupplierService {
                 .email(request.getEmail())
                 .phone(request.getPhone())
                 .address(request.getAddress())
-                .isApproved(request.getIsApproved() != null ? request.getIsApproved() : true)
                 .isActive(true)
                 .build();
 
@@ -103,7 +102,6 @@ public class SupplierService {
                 .email(s.getEmail())
                 .phone(s.getPhone())
                 .address(s.getAddress())
-                .isApproved(s.getIsApproved())
                 .isActive(s.getIsActive())
                 .createdAt(s.getCreatedAt())
                 .updatedAt(s.getUpdatedAt())

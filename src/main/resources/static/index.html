@@ -323,11 +323,10 @@
                                         <th>Name</th>
                                         <th>Email</th>
                                         <th>Address</th>
-                                        <th>Registered At</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="5" class="text-center text-muted">No customers found.</td></tr>
+                                    <tr><td colspan="4" class="text-center text-muted">No customers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -337,8 +336,8 @@
                     <div class="card flex-1">
                         <div class="card-header">
                             <div>
-                                <h3>Approved Chemical Suppliers</h3>
-                                <p class="section-subtitle">Vetted chemical vendors for raw material sourcing</p>
+                                <h3>Raw Material Suppliers</h3>
+                                <p class="section-subtitle">Registered vendors for raw material sourcing</p>
                             </div>
                             <button class="btn btn-primary btn-sm" id="btnOpenSupplierModal">+ Add Supplier</button>
                         </div>
@@ -349,12 +348,11 @@
                                         <th>Code</th>
                                         <th>Supplier Name</th>
                                         <th>Email</th>
-                                        <th>Compliance</th>
-                                        <th>Registered At</th>
+                                        <th>Address</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="5" class="text-center text-muted">No suppliers found.</td></tr>
+                                    <tr><td colspan="4" class="text-center text-muted">No suppliers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -706,11 +704,8 @@
                         <input type="email" id="suppEmail" placeholder="sales@puresolvents.com">
                     </div>
                     <div class="form-group">
-                        <label>Compliance Status</label>
-                        <select id="suppApproved">
-                            <option value="true">Approved Vendor (Certified)</option>
-                            <option value="false">Unapproved (Pending Audit)</option>
-                        </select>
+                        <label>Supplier Address / Location</label>
+                        <input type="text" id="suppAddress" placeholder="e.g. 50 Chem Port Blvd, Industrial Area">
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -789,7 +784,7 @@
             <form id="formPurchaseOrder">
                 <div class="modal-body">
                     <div class="form-group">
-                        <label>Approved Chemical Supplier <span class="required">*</span></label>
+                        <label>Raw Material Supplier <span class="required">*</span></label>
                         <select id="poSupplierId" required></select>
                     </div>
                     <div class="form-group">
@@ -806,6 +801,7 @@
                             <input type="number" id="poUnitPrice" value="8.00" min="0.01" step="0.01" required>
                         </div>
                     </div>
+                    <input type="hidden" id="poNotes" value="">
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalPurchaseOrder')">Cancel</button>
@@ -929,34 +925,39 @@
 
     <!-- MODAL: SALES ORDER COSTING BREAKDOWN -->
     <div id="modalOrderCostingBreakdown" class="modal-overlay">
-        <div class="modal-box" style="max-width: 850px;">
+        <div class="modal-box" style="max-width: 920px;">
             <div class="modal-header">
                 <h3 id="modalCostingTitle">Sales Order Profit & Loss Breakdown</h3>
                 <button class="btn-close" onclick="app.closeModal('modalOrderCostingBreakdown')">&times;</button>
             </div>
             <div class="modal-body">
-                <div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-bottom: 16px;">
-                    <div class="kpi-card">
-                        <span class="kpi-label">Order Revenue</span>
-                        <strong class="kpi-value" id="modalCostingRevenue">—</strong>
+                <div class="modal-metrics-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 16px;">
+                    <div class="modal-metric-card" style="background: var(--bg-card); border: 1px solid var(--border-color); padding: 10px 14px; border-radius: var(--radius-md);">
+                        <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; display: block; margin-bottom: 4px;">Order Revenue</span>
+                        <strong id="modalCostingRevenue" style="font-size: 0.95rem; font-weight: 700; color: var(--text-primary); font-family: 'JetBrains Mono', monospace; display: block; line-height: 1.3;">—</strong>
                     </div>
-                    <div class="kpi-card">
-                        <span class="kpi-label">Total COGS</span>
-                        <strong class="kpi-value" id="modalCostingCogs">—</strong>
+                    <div class="modal-metric-card" style="background: var(--bg-card); border: 1px solid var(--border-color); padding: 10px 14px; border-radius: var(--radius-md);">
+                        <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; display: block; margin-bottom: 4px;">Total COGS</span>
+                        <strong id="modalCostingCogs" style="font-size: 0.95rem; font-weight: 700; color: var(--text-primary); font-family: 'JetBrains Mono', monospace; display: block; line-height: 1.3;">—</strong>
                     </div>
-                    <div class="kpi-card">
-                        <span class="kpi-label">Blended Unit Cost</span>
-                        <strong class="kpi-value" id="modalCostingUnitCost">—</strong>
+                    <div class="modal-metric-card" style="background: var(--bg-card); border: 1px solid var(--border-color); padding: 10px 14px; border-radius: var(--radius-md);">
+                        <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; display: block; margin-bottom: 4px;">Blended Unit Cost</span>
+                        <strong id="modalCostingUnitCost" style="font-size: 0.95rem; font-weight: 700; color: var(--text-primary); font-family: 'JetBrains Mono', monospace; display: block; line-height: 1.3;">—</strong>
                     </div>
-                    <div class="kpi-card" style="border: 1px solid rgba(52, 211, 153, 0.4);">
-                        <span class="kpi-label">Net Gross Profit</span>
-                        <strong class="kpi-value text-success" id="modalCostingProfit">—</strong>
+                    <div class="modal-metric-card" style="background: var(--bg-card); border: 1px solid rgba(52, 211, 153, 0.4); padding: 10px 14px; border-radius: var(--radius-md);">
+                        <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; display: block; margin-bottom: 4px;">Net Gross Profit</span>
+                        <strong id="modalCostingProfit" style="font-size: 0.95rem; font-weight: 700; color: #34d399; font-family: 'JetBrains Mono', monospace; display: block; line-height: 1.3;">—</strong>
                     </div>
                 </div>
 
-                <div class="order-summary-box mb-4" style="background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px;">
-                    <span style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">FIFO Allocation Narrative:</span>
-                    <p id="modalCostingNarrative" style="margin-top: 4px; font-size: 0.9rem; font-family: 'JetBrains Mono', monospace; color: var(--text-primary);">—</p>
+                <div class="order-summary-box mb-4" style="background: var(--bg-card); border: 1px solid var(--border-color); padding: 14px 18px; border-radius: var(--radius-md);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <span style="font-size: 0.76rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700;">FIFO Lot Fulfillment Breakdown</span>
+                        <span id="modalCostingOrderStatusBadge" class="badge badge-info">—</span>
+                    </div>
+                    <div id="modalCostingStoryBox" style="font-size: 0.9rem; line-height: 1.6; color: var(--text-primary);">
+                        <!-- Story inserted by JS -->
+                    </div>
                 </div>
 
                 <div class="table-responsive">

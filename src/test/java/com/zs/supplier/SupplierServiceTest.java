@@ -44,7 +44,6 @@ class SupplierServiceTest {
                 .email("sales@globalreagents.com")
                 .phone("+1-555-0800")
                 .address("50 Chem Port Blvd, TX")
-                .isApproved(true)
                 .isActive(true)
                 .build();
         supplier.setId(1L);
@@ -55,7 +54,6 @@ class SupplierServiceTest {
                 .email("sales@globalreagents.com")
                 .phone("+1-555-0800")
                 .address("50 Chem Port Blvd, TX")
-                .isApproved(true)
                 .build();
     }
 
@@ -70,7 +68,6 @@ class SupplierServiceTest {
         assertThat(response).isNotNull();
         assertThat(response.getId()).isEqualTo(1L);
         assertThat(response.getSupplierCode()).isEqualTo("SUPP-GLOBAL");
-        assertThat(response.getIsApproved()).isTrue();
         verify(supplierRepository).save(any(Supplier.class));
     }
 

@@ -66,11 +66,10 @@ public class SalesOrderService {
 
         LocalDate orderDate = request.getOrderDate() != null ? request.getOrderDate() : LocalDate.now();
         LocalDate expectedDeliveryDate = request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7);
-        String currency = request.getCurrency() != null ? request.getCurrency().trim().toUpperCase() : "INR";
 
         BigDecimal totalAmount = request.getOrderedQuantity().multiply(request.getUnitPrice());
         ProfitCalculationResponse profitResult = profitCalculationService.computeProfit(
-                product, request.getOrderedQuantity(), request.getUnitPrice(), currency
+                product, request.getOrderedQuantity(), request.getUnitPrice()
         );
 
         BigDecimal unitCost = profitResult.getBlendedUnitCost();
@@ -93,7 +92,7 @@ public class SalesOrderService {
                 .orderDate(orderDate)
                 .expectedDeliveryDate(expectedDeliveryDate)
                 .status(SalesOrderStatus.CONFIRMED)
-                .currency(currency)
+                .currency("INR")
                 .shippingAddress(customer.getAddress())
                 .notes(request.getNotes())
                 .build();
@@ -249,7 +248,7 @@ public class SalesOrderService {
 
         if (order.getStatus() != SalesOrderStatus.DELIVERED) {
             ProfitCalculationResponse profitResult = profitCalculationService.computeProfit(
-                    order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice(), order.getCurrency()
+                    order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice()
             );
             unitCost = profitResult.getBlendedUnitCost();
             totalCost = profitResult.getTotalCogs();

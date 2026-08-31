@@ -28,6 +28,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ProfitCalculationService {
 
+    private static final String DEFAULT_CURRENCY = "INR";
+
     private final ProductRepository productRepository;
     private final MaterialLotRepository materialLotRepository;
     private final SalesOrderRepository salesOrderRepository;
@@ -59,8 +61,102 @@ public class ProfitCalculationService {
     }
 
     private ProfitCalculationResponse mapToOrderProfitResponse(SalesOrder order) {
-        ProfitCalculationResponse response = computeProfit(order.getProduct(),
-                order.getOrderedQuantity(), order.getUnitPrice(), order.getCurrency());
+        Product product = order.getProduct();
+        BigDecimal prodCostPerUnit = product.getProductionCost() != null ? product.getProductionCost() : BigDecimal.ZERO;
+        BigDecimal fallbackRawMatCost = (product.getRawMaterialCost() != null && product.getRawMaterialCost().compareTo(BigDecimal.ZERO) > 0)
+                ? product.getRawMaterialCost()
+                : (product.getStandardCost() != null ? product.getStandardCost().subtract(prodCostPerUnit).max(BigDecimal.ZERO) : BigDecimal.ZERO);
+
+        if (order.getStatus() == com.zs.common.enums.SalesOrderStatus.DELIVERED) {
+            List<MaterialLot> matchingLots = materialLotRepository.findByProductId(product.getId()).stream()
+                    .filter(l -> l.getLocation() != null && l.getLocation().contains(order.getOrderNumber()))
+                    .collect(Collectors.toList());
+
+            List<ProfitTier> tiers = new ArrayList<>();
+            BigDecimal remainingToAllocate = order.getOrderedQuantity();
+            BigDecimal totalRawMatCost = BigDecimal.ZERO;
+
+            for (MaterialLot lot : matchingLots) {
+                if (remainingToAllocate.compareTo(BigDecimal.ZERO) <= 0) break;
+                BigDecimal lotCapacity = (lot.getPurchaseOrder() != null && lot.getPurchaseOrder().getOrderedQuantity() != null)
+                        ? lot.getPurchaseOrder().getOrderedQuantity()
+                        : (lot.getQuantity() != null && lot.getQuantity().compareTo(BigDecimal.ZERO) > 0 ? lot.getQuantity() : remainingToAllocate);
+                BigDecimal allocated = lotCapacity.min(remainingToAllocate);
+                if (allocated.compareTo(BigDecimal.ZERO) <= 0) continue;
+
+                BigDecimal rawCost = resolveLotRawMaterialCost(lot, fallbackRawMatCost);
+                BigDecimal unitCost = rawCost.add(prodCostPerUnit);
+                BigDecimal tierRev = allocated.multiply(order.getUnitPrice());
+                BigDecimal tierCost = allocated.multiply(unitCost);
+                BigDecimal tierProfit = tierRev.subtract(tierCost);
+
+                tiers.add(ProfitTier.builder()
+                        .tierName("Fulfilled Lot (" + lot.getLotNumber() + ")")
+                        .sourceDescription("Dispatched Stock: Raw ₹" + rawCost + " + Production ₹" + prodCostPerUnit)
+                        .quantity(allocated)
+                        .rawMaterialUnitCost(rawCost)
+                        .productionUnitCost(prodCostPerUnit)
+                        .totalUnitCost(unitCost)
+                        .totalCost(tierCost)
+                        .totalProfit(tierProfit)
+                        .build());
+
+                totalRawMatCost = totalRawMatCost.add(allocated.multiply(rawCost));
+                remainingToAllocate = remainingToAllocate.subtract(allocated);
+            }
+
+            if (remainingToAllocate.compareTo(BigDecimal.ZERO) > 0) {
+                BigDecimal rawCost = fallbackRawMatCost;
+                BigDecimal unitCost = rawCost.add(prodCostPerUnit);
+                BigDecimal tierRev = remainingToAllocate.multiply(order.getUnitPrice());
+                BigDecimal tierCost = remainingToAllocate.multiply(unitCost);
+                BigDecimal tierProfit = tierRev.subtract(tierCost);
+
+                tiers.add(ProfitTier.builder()
+                        .tierName("Warehouse Ready Stock")
+                        .sourceDescription("Dispatched Warehouse Lot for " + order.getOrderNumber())
+                        .quantity(remainingToAllocate)
+                        .rawMaterialUnitCost(rawCost)
+                        .productionUnitCost(prodCostPerUnit)
+                        .totalUnitCost(unitCost)
+                        .totalCost(tierCost)
+                        .totalProfit(tierProfit)
+                        .build());
+
+                totalRawMatCost = totalRawMatCost.add(remainingToAllocate.multiply(rawCost));
+            }
+
+            BigDecimal totalCogs = order.getTotalCost() != null ? order.getTotalCost() : totalRawMatCost.add(order.getOrderedQuantity().multiply(prodCostPerUnit));
+            BigDecimal grossProfit = order.getGrossProfit() != null ? order.getGrossProfit() : order.getTotalAmount().subtract(totalCogs);
+            BigDecimal marginPct = order.getProfitMarginPercentage() != null ? order.getProfitMarginPercentage() :
+                    (order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0 ? grossProfit.divide(order.getTotalAmount(), 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100)) : BigDecimal.ZERO);
+
+            return ProfitCalculationResponse.builder()
+                    .salesOrderId(order.getId())
+                    .orderNumber(order.getOrderNumber())
+                    .customerCode(order.getCustomer().getCustomerCode())
+                    .productId(product.getId())
+                    .productCode(product.getCode())
+                    .productName(product.getName())
+                    .unit(product.getUnitOfMeasure())
+                    .orderedQuantity(order.getOrderedQuantity())
+                    .unitSellPrice(order.getUnitPrice())
+                    .availableStockQuantity(order.getOrderedQuantity())
+                    .shortageQuantity(BigDecimal.ZERO)
+                    .totalRevenue(order.getTotalAmount())
+                    .totalRawMaterialCost(totalRawMatCost)
+                    .totalProductionCost(order.getOrderedQuantity().multiply(prodCostPerUnit))
+                    .totalCogs(totalCogs)
+                    .blendedUnitCost(order.getUnitCost() != null ? order.getUnitCost() : totalCogs.divide(order.getOrderedQuantity(), 4, RoundingMode.HALF_UP))
+                    .totalGrossProfit(grossProfit)
+                    .profitMarginPercentage(marginPct)
+                    .currency(order.getCurrency() != null ? order.getCurrency() : DEFAULT_CURRENCY)
+                    .tiers(tiers)
+                    .build();
+        }
+
+        ProfitCalculationResponse response = computeProfit(product,
+                order.getOrderedQuantity(), order.getUnitPrice());
 
         response.setSalesOrderId(order.getId());
         response.setOrderNumber(order.getOrderNumber());
@@ -72,7 +168,7 @@ public class ProfitCalculationService {
      * Core computation algorithm implementing multi-tier FIFO lot allocation and shortage costing.
      */
     public ProfitCalculationResponse computeProfit(Product product, BigDecimal orderedQuantity,
-                                                  BigDecimal unitSellPrice, String currency) {
+                                                  BigDecimal unitSellPrice) {
 
         BigDecimal prodCostPerUnit = product.getProductionCost() != null
                 ? product.getProductionCost()
@@ -118,7 +214,7 @@ public class ProfitCalculationService {
 
             tiers.add(ProfitTier.builder()
                     .tierName("Shortage Replenishment")
-                    .sourceDescription("Procurement PO @ " + currency + " " + shortageRawMatUnitCost + " + Conversion @ " + currency + " " + prodCostPerUnit)
+                    .sourceDescription("Procurement PO @ ₹" + shortageRawMatUnitCost + " + Conversion @ ₹" + prodCostPerUnit)
                     .quantity(shortageQuantity)
                     .rawMaterialUnitCost(shortageRawMatUnitCost)
                     .productionUnitCost(prodCostPerUnit)
@@ -159,7 +255,7 @@ public class ProfitCalculationService {
                 .blendedUnitCost(blendedUnitCost)
                 .totalGrossProfit(totalGrossProfit)
                 .profitMarginPercentage(profitMarginPercentage)
-                .currency(currency)
+                .currency(DEFAULT_CURRENCY)
                 .tiers(tiers)
                 .build();
     }

@@ -40,8 +40,5 @@ public class SalesOrderRequest {
     private LocalDate orderDate;
     private LocalDate expectedDeliveryDate;
 
-    @Builder.Default
-    private String currency = "USD";
-
     private String notes;
 }

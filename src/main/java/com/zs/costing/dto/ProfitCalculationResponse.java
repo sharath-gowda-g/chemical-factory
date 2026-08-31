@@ -24,26 +24,27 @@ public class ProfitCalculationResponse {
     private String customerCode;
 
     // Product & Deal Info
-    private Long productId;
-    private String productCode;
-    private String productName;
-    private UnitOfMeasure unit;
-    private BigDecimal orderedQuantity;
-    private BigDecimal unitSellPrice;
-    private String currency;
+    private Long productId;//Product database ID
+    private String productCode;//Product SKU or unique identifier
+    private String productName;//Product descriptive name
+    private UnitOfMeasure unit;//Unit of measure for the product (e.g., KG, LITER, PIECE)
+    private BigDecimal orderedQuantity;//Quantity of product ordered by the customer
+    private BigDecimal unitSellPrice;//Selling price per unit for the product
+    @Builder.Default
+    private String currency = "INR";
 
     // Stock vs Shortage Breakdown
-    private BigDecimal availableStockQuantity;
-    private BigDecimal shortageQuantity;
+    private BigDecimal availableStockQuantity;//Quantity of product available in stock for fulfilling the order.
+    private BigDecimal shortageQuantity;//Quantity of product that is short and needs to be replenished or backordered.
 
     // Financial KPIs
-    private BigDecimal totalRevenue;
-    private BigDecimal totalRawMaterialCost;
-    private BigDecimal totalProductionCost;
-    private BigDecimal totalCogs;
-    private BigDecimal blendedUnitCost;
-    private BigDecimal totalGrossProfit;
-    private BigDecimal profitMarginPercentage;
+    private BigDecimal totalRevenue;//Total sales revenue for the order.
+    private BigDecimal totalRawMaterialCost;//Total cost of raw materials used.
+    private BigDecimal totalProductionCost;//Total production costs incurred.
+    private BigDecimal totalCogs;//Cost of Goods Sold (Raw Material + Production).
+    private BigDecimal blendedUnitCost;//True weighted landed cost per unit (Total COGS/Quantity).
+    private BigDecimal totalGrossProfit;//Revenue - COGS.
+    private BigDecimal profitMarginPercentage;//(Net Gross Profit / Revenue) * 100
 
     // Multi-tier FIFO Breakdown
     private List<ProfitTier> tiers;
@@ -56,13 +57,13 @@ public class ProfitCalculationResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ProfitTier {
-        private String tierName;
-        private String sourceDescription;
-        private BigDecimal quantity;
-        private BigDecimal rawMaterialUnitCost;
-        private BigDecimal productionUnitCost;
-        private BigDecimal totalUnitCost;
-        private BigDecimal totalCost;
-        private BigDecimal totalProfit;
+        private String tierName;//E.g., "Stock Lot #123", "Supplier Batch #456", "Backorder Replenishment"
+        private String sourceDescription;//E.g., "Stock Lot #123", "Supplier Batch #456", "Backorder Replenishment"
+        private BigDecimal quantity;//Quantity of product fulfilled from this tier
+        private BigDecimal rawMaterialUnitCost;//Cost of raw material per unit for this tier
+        private BigDecimal productionUnitCost;//Cost of production per unit for this tier
+        private BigDecimal totalUnitCost;//Sum of raw material and production unit costs
+        private BigDecimal totalCost;//Total cost for this tier (quantity * totalUnitCost)
+        private BigDecimal totalProfit;//Gross profit contributed by this tier
     }
 }

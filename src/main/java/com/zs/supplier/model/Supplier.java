@@ -34,9 +34,6 @@ public class Supplier extends BaseEntity {
 
     @Column(name = "address", length = 500)
     private String address;
-    @Builder.Default
-    @Column(name = "is_approved", nullable = false)
-    private Boolean isApproved = true;
 
     @Builder.Default
     @Column(name = "is_active", nullable = false)
