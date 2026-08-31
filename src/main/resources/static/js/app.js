@@ -85,9 +85,6 @@ class ChemicalFactoryApp {
         // Reset Factory Data
         document.getElementById('btnResetData')?.addEventListener('click', () => this.resetSystemData());
 
-        // Automated Flow Simulation
-        document.getElementById('btnSimulateFlow')?.addEventListener('click', () => this.runSimulation());
-
         // Inventory Lot Filter Buttons
         document.querySelectorAll('.lot-filter').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -280,7 +277,7 @@ class ChemicalFactoryApp {
             procurement: ['Material Requirement Planning (MRP) & Purchase Orders', 'Auto-calculate shortages and issue approved supplier replenishment POs'],
             inventory: ['Factory Inventory & Quarantine Bay', 'Segregation zone for incoming raw chemicals and released active stock'],
             quality: ['Quality Control (QC) & COA Lab', 'Perform analytical assay tests, verify purity/pH, and issue release certificates'],
-            costing: ['Profit & Loss Calculations (P&L)', 'Multi-tier ready stock vs shortage replenishment costing and deal margin analysis']
+            costing: ['Profit & Loss Ledger (P&L)', 'Sales order profitability, gross margins, and multi-lot FIFO cost audits']
         };
 
         if (titles[tabId]) {
@@ -289,7 +286,6 @@ class ChemicalFactoryApp {
         }
 
         if (tabId === 'costing') {
-            this.initCostingSimulator();
             this.renderCostingOrders();
         }
     }
@@ -350,7 +346,7 @@ class ChemicalFactoryApp {
     // --- Render Functions ---
     renderAll() {
         this.renderKPIs();
-        this.renderDashboardLots();
+        this.renderDashboardAvailableStock();
         this.renderProducts();
         this.renderPartners();
         this.renderSalesOrders();
@@ -358,7 +354,6 @@ class ChemicalFactoryApp {
         this.renderInventory();
         this.renderQuality();
         this.renderCostingOrders();
-        this.initCostingSimulator();
     }
 
     renderKPIs() {
@@ -375,7 +370,25 @@ class ChemicalFactoryApp {
         if (poEl) poEl.innerText = this.purchaseOrders.filter(p => p.status !== 'RECEIVED' && p.status !== 'CANCELLED').length;
 
         const mrpEl = document.getElementById('kpiMrpShortages');
-        if (mrpEl) mrpEl.innerText = this.materialRequirements.filter(m => parseFloat(m.shortageQuantity || 0) > 0).length;
+        if (mrpEl) {
+            const openShortages = this.materialRequirements.filter(m => {
+                const shortage = parseFloat(m.shortageQuantity || 0);
+                if (shortage <= 0) return false;
+                
+                // Do not count closed or cancelled orders
+                const order = this.salesOrders.find(so => so.id === m.salesOrderId || so.orderNumber === m.salesOrderNumber);
+                if (order && (order.status === 'DELIVERED' || order.status === 'CANCELLED')) return false;
+
+                const hasInFlightPo = this.purchaseOrders.some(po => 
+                    po.productCode === m.productCode && (po.status === 'APPROVED' || po.status === 'PENDING' || po.status === 'CREATED')
+                );
+                const product = this.products.find(p => p.code === m.productCode);
+                const hasStock = product && (parseFloat(product.availableStock || 0) >= parseFloat(m.requiredQuantity || 0) || parseFloat(product.quarantineStock || 0) > 0);
+                return !hasInFlightPo && !hasStock;
+            });
+            mrpEl.innerText = openShortages.length;
+            mrpEl.style.color = openShortages.length > 0 ? '#f87171' : '#34d399';
+        }
 
         const quarantined = this.materialLots.filter(l => l.status === 'QUARANTINE').length;
         const released = this.materialLots.filter(l => l.status === 'RELEASED').length;
@@ -411,25 +424,41 @@ class ChemicalFactoryApp {
         }
     }
 
-    renderDashboardLots() {
-        const tbody = document.querySelector('#dashboardLotsTable tbody');
+    renderDashboardAvailableStock() {
+        const tbody = document.querySelector('#dashboardAvailableStockTable tbody');
         if (!tbody) return;
 
-        if (this.materialLots.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No chemical lots in factory inventory yet.</td></tr>';
+        // Filter products that have physical available stock (> 0)
+        const availableProducts = this.products.filter(p => parseFloat(p.availableStock || 0) > 0);
+
+        if (availableProducts.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding: 24px;">No active available stock in warehouse. Receive shipments or synthesize chemicals to replenish inventory.</td></tr>';
             return;
         }
 
-        tbody.innerHTML = this.materialLots.slice(0, 5).map(lot => `
-            <tr>
-                <td class="mono font-bold">${lot.lotNumber}</td>
-                <td><span class="badge badge-info">${lot.productCode || 'N/A'}</span></td>
-                <td>${lot.quantity} ${lot.unit || ''}</td>
-                <td>${this.getStatusBadge(lot.status)}</td>
-                <td><span class="mono">${lot.location || 'N/A'}</span></td>
-                <td>${this.formatDateTime(lot.createdAt)}</td>
-            </tr>
-        `).join('');
+        tbody.innerHTML = availableProducts.map(p => {
+            const avail = parseFloat(p.availableStock || 0);
+            const stdCost = parseFloat(p.standardCost || (parseFloat(p.rawMaterialCost || 0) + parseFloat(p.productionCost || 0)));
+            const benchmarkPrice = parseFloat(p.benchmarkSellingPrice || 0);
+            const inventoryValue = avail * stdCost;
+
+            return `
+                <tr>
+                    <td class="mono"><strong>${p.code}</strong></td>
+                    <td><strong>${p.name}</strong></td>
+                    <td><strong class="text-success" style="font-size: 0.95rem;">${avail.toLocaleString('en-IN')} ${p.unitOfMeasure}</strong></td>
+                    <td>₹${stdCost.toFixed(2)}</td>
+                    <td>₹${benchmarkPrice.toFixed(2)}</td>
+                    <td><strong class="text-warning">₹${inventoryValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
+                    <td><span class="badge badge-success">✓ RELEASED / READY</span></td>
+                    <td>
+                        <button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${p.id})">
+                            Create Deal
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
     }
 
     renderProducts() {
@@ -517,9 +546,13 @@ class ChemicalFactoryApp {
                     <tr>
                         <td class="mono"><strong>${s.supplierCode}</strong></td>
                         <td>${s.name}</td>
-                        <td>${s.email || '—'}</td>
-                        <td>${s.isApproved ? '<span class="badge badge-success">APPROVED</span>' : '<span class="badge badge-warning">AUDIT REQUIRED</span>'}</td>
+                        <td>${this.getStatusBadge(s.isApproved ? 'APPROVED' : 'PENDING')}</td>
                         <td>${this.formatDateTime(s.createdAt)}</td>
+                        <td>
+                            <button class="btn btn-outline btn-sm" onclick="app.openPoModalWithSupplier(${s.id})">
+                                + Issue PO
+                            </button>
+                        </td>
                     </tr>
                 `).join('');
             }
@@ -562,7 +595,24 @@ class ChemicalFactoryApp {
                 profitBadge = `<span class="badge-even">₹0.00 (0.0%)</span>`;
             }
 
-            const isConfirmed = so.status === 'CONFIRMED';
+            let actionHtml;
+            if (so.status === 'DELIVERED') {
+                actionHtml = `<span class="badge badge-success" style="display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; font-size: 0.8rem; background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 4px;">✓ Deal Closed</span>`;
+            } else if (so.status === 'CONFIRMED') {
+                actionHtml = `
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                        <button class="btn btn-outline btn-sm" onclick="app.checkMrp(${so.id})">
+                            Check MRP
+                        </button>
+                        <button class="btn btn-primary btn-sm" onclick="app.deliverSalesOrder(${so.id})">
+                            Dispatch Order
+                        </button>
+                    </div>
+                `;
+            } else {
+                actionHtml = `<span class="text-muted">—</span>`;
+            }
+
             return `
                 <tr>
                     <td class="mono"><strong>${so.orderNumber}</strong></td>
@@ -576,31 +626,106 @@ class ChemicalFactoryApp {
                     <td>${profitBadge}</td>
                     <td>${this.getStatusBadge(so.status)}</td>
                     <td>${this.formatDateTime(so.createdAt)}</td>
-                    <td>
-                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                            <button class="btn btn-outline btn-sm" onclick="app.checkMrp(${so.id})">
-                                Check MRP
-                            </button>
-                            ${isConfirmed ? `
-                                <button class="btn btn-primary btn-sm" onclick="app.deliverSalesOrder(${so.id})">
-                                    Dispatch Order
-                                </button>
-                            ` : ''}
-                        </div>
-                    </td>
+                    <td>${actionHtml}</td>
                 </tr>
             `;
         }).join('');
+    }
+
+    getRequirementActionAndStatus(m) {
+        const order = this.salesOrders.find(so => so.id === m.salesOrderId || so.orderNumber === m.salesOrderNumber);
+        if (order && (order.status === 'DELIVERED' || order.status === 'CANCELLED')) {
+            return {
+                statusBadge: '<span class="badge badge-success">DEAL CLOSED</span>',
+                actionHtml: '<span class="badge badge-success">✓ Dispatched & Fulfilled</span>'
+            };
+        }
+
+        const shortage = parseFloat(m.shortageQuantity || 0);
+        const required = parseFloat(m.requiredQuantity || 0);
+        const product = this.products.find(p => p.code === m.productCode);
+        const availableStock = product ? parseFloat(product.availableStock || 0) : 0;
+        const quarantineStock = product ? parseFloat(product.quarantineStock || 0) : 0;
+
+        // 1. If released warehouse stock already covers the entire required sales demand
+        if (availableStock >= required && required > 0) {
+            return {
+                statusBadge: '<span class="badge badge-success">STOCK READY</span>',
+                actionHtml: `<span class="badge badge-success" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; font-size: 0.75rem;">✓ Stock Ready (${availableStock.toLocaleString('en-IN')} ${m.unit || ''})</span>`
+            };
+        }
+
+        // 2. If initial calculation resulted in zero shortage
+        if (shortage <= 0) {
+            return {
+                statusBadge: '<span class="badge badge-success">SUFFICIENT STOCK</span>',
+                actionHtml: '<span class="text-muted">No Deficit</span>'
+            };
+        }
+
+        // 3. Check for active / in-flight Purchase Orders placed for this chemical
+        const inFlightPos = this.purchaseOrders.filter(po => 
+            po.productCode === m.productCode && (po.status === 'APPROVED' || po.status === 'PENDING' || po.status === 'CREATED')
+        );
+
+        if (inFlightPos.length > 0) {
+            const firstPo = inFlightPos[0];
+            const poNumbers = inFlightPos.map(p => p.poNumber).join(', ');
+            return {
+                statusBadge: '<span class="badge badge-warning">PO ISSUED</span>',
+                actionHtml: `
+                    <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                        <span class="badge badge-warning" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 0.75rem;" title="PO ${poNumbers} placed with supplier">
+                            PO Placed (${poNumbers})
+                        </span>
+                        <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${firstPo.id})" title="Receive shipment at factory dock into Quarantine Bay">
+                            Receive Stock
+                        </button>
+                    </div>
+                `
+            };
+        }
+
+        // 4. Check if chemical was received and is currently in Quarantine Bay awaiting lab QC release
+        if (quarantineStock > 0) {
+            return {
+                statusBadge: '<span class="badge badge-info">IN QUARANTINE</span>',
+                actionHtml: `
+                    <button class="btn btn-outline btn-sm" onclick="app.switchTab('quality')" title="Shipment in Quarantine Bay (${quarantineStock.toLocaleString('en-IN')} ${m.unit || ''}). Complete QC assay test to release to warehouse.">
+                        Awaiting QC (${quarantineStock.toLocaleString('en-IN')} ${m.unit || ''})
+                    </button>
+                `
+            };
+        }
+
+        // 5. Shortage flagged without any PO yet -> show + Issue PO button
+        return {
+            statusBadge: `<span class="badge badge-warning">SHORTAGE FLAGGED</span>`,
+            actionHtml: `
+                <button class="btn btn-primary btn-sm" onclick="app.openPoModalWithShortage('${m.productCode}', ${m.shortageQuantity})">
+                    + Issue PO
+                </button>
+            `
+        };
     }
 
     renderProcurement() {
         // MRP Shortages
         const mrpTbody = document.querySelector('#mrpTable tbody');
         if (mrpTbody) {
-            if (this.materialRequirements.length === 0) {
-                mrpTbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No shortages calculated yet. Click "Check MRP" on any Sales Order.</td></tr>';
+            const activeShortages = this.materialRequirements.filter(m => {
+                const shortage = parseFloat(m.shortageQuantity || 0);
+                if (shortage <= 0) return false;
+                const order = this.salesOrders.find(so => so.id === m.salesOrderId || so.orderNumber === m.salesOrderNumber);
+                if (order && (order.status === 'DELIVERED' || order.status === 'CANCELLED')) return false;
+                return true;
+            });
+            if (activeShortages.length === 0) {
+                mrpTbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No raw material shortages. All sales orders have sufficient stock or deals are closed.</td></tr>';
             } else {
-                mrpTbody.innerHTML = this.materialRequirements.map(m => `
+                mrpTbody.innerHTML = activeShortages.map(m => {
+                    const reqState = this.getRequirementActionAndStatus(m);
+                    return `
                     <tr>
                         <td class="mono font-bold">${m.requirementNumber}</td>
                         <td class="mono">${m.salesOrderNumber}</td>
@@ -608,15 +733,12 @@ class ChemicalFactoryApp {
                         <td>${m.requiredQuantity} ${m.unit || ''}</td>
                         <td>${m.currentStockQuantity} ${m.unit || ''}</td>
                         <td><strong class="text-warning">${m.shortageQuantity} ${m.unit || ''}</strong></td>
-                        <td>${this.getStatusBadge(m.status)}</td>
+                        <td>${reqState.statusBadge}</td>
                         <td>${this.formatDateTime(m.createdAt)}</td>
-                        <td>
-                            <button class="btn btn-primary btn-sm" onclick="app.openPoModalWithShortage('${m.productCode}', ${m.shortageQuantity})">
-                                + Issue PO
-                            </button>
-                        </td>
+                        <td>${reqState.actionHtml}</td>
                     </tr>
-                `).join('');
+                `;
+                }).join('');
             }
         }
 
@@ -680,7 +802,37 @@ class ChemicalFactoryApp {
             return;
         }
 
-        tbody.innerHTML = filtered.map(lot => `
+        tbody.innerHTML = filtered.map(lot => {
+            let actionHtml = '<span class="text-muted">—</span>';
+            const sentToLab = this.isLotSentToLab(lot.id);
+
+            if (lot.status === 'QUARANTINE') {
+                if (sentToLab) {
+                    actionHtml = `
+                        <span class="badge badge-warning" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 0.75rem;" title="Sample sent to Quality Control Lab. Awaiting chemist assay test.">
+                            🧪 In Lab Testing
+                        </span>
+                    `;
+                } else {
+                    actionHtml = `
+                        <button class="btn btn-primary btn-sm" onclick="app.sendLotToQcLab(${lot.id})" title="Send lot sample to Quality Control Lab for analytical testing">
+                            📤 Send to Test
+                        </button>
+                    `;
+                }
+            } else if (lot.status === 'RELEASED') {
+                actionHtml = `
+                    <button class="btn btn-outline btn-sm" onclick="app.viewCoaByLotNumber('${lot.lotNumber}')" title="View official Certificate of Analysis (COA)">
+                        📄 View COA
+                    </button>
+                `;
+            } else if (lot.status === 'REJECTED') {
+                actionHtml = `<span class="badge badge-danger">Rejected</span>`;
+            } else if (lot.status === 'CONSUMED') {
+                actionHtml = `<span class="badge badge-info">Consumed</span>`;
+            }
+
+            return `
             <tr>
                 <td class="mono"><strong>${lot.lotNumber}</strong></td>
                 <td><span class="badge badge-info">${lot.productCode}</span></td>
@@ -689,185 +841,91 @@ class ChemicalFactoryApp {
                 <td><strong>${lot.quantity} ${lot.unit || ''}</strong></td>
                 <td>${this.getStatusBadge(lot.status)}</td>
                 <td>${this.formatDateTime(lot.createdAt)}</td>
-                <td>
-                    ${lot.status === 'QUARANTINE' ? `
-                        <button class="btn btn-primary btn-sm" onclick="app.openQcModalWithLot(${lot.id})">
-                            Send to QC Lab
-                        </button>
-                    ` : '<span class="text-muted">—</span>'}
-                </td>
+                <td>${actionHtml}</td>
             </tr>
-        `).join('');
+        `;
+        }).join('');
     }
 
     renderQuality() {
         const tbody = document.querySelector('#qcTable tbody');
         if (!tbody) return;
 
-        let filtered = this.qcInspections;
+        const sentSet = this.getLotsSentToLab();
+        
+        // Quarantined lots that have been sent to the lab for testing
+        const pendingLots = this.materialLots.filter(l => 
+            l.status === 'QUARANTINE' && (sentSet.has(l.id) || sentSet.has(Number(l.id)))
+        );
+
+        let filteredQc = this.qcInspections;
         if (this.searchTerm.qc) {
-            filtered = filtered.filter(qc => 
-                qc.inspectionNumber.toLowerCase().includes(this.searchTerm.qc) || 
-                qc.lotNumber.toLowerCase().includes(this.searchTerm.qc) ||
-                (qc.certificateOfAnalysisNumber && qc.certificateOfAnalysisNumber.toLowerCase().includes(this.searchTerm.qc))
+            const term = this.searchTerm.qc.toLowerCase();
+            filteredQc = filteredQc.filter(qc => 
+                qc.inspectionNumber.toLowerCase().includes(term) || 
+                qc.lotNumber.toLowerCase().includes(term) ||
+                (qc.certificateOfAnalysisNumber && qc.certificateOfAnalysisNumber.toLowerCase().includes(term))
             );
         }
 
-        if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No QC inspections recorded.</td></tr>';
+        let filteredPending = pendingLots;
+        if (this.searchTerm.qc) {
+            const term = this.searchTerm.qc.toLowerCase();
+            filteredPending = filteredPending.filter(l =>
+                l.lotNumber.toLowerCase().includes(term) ||
+                (l.productCode && l.productCode.toLowerCase().includes(term))
+            );
+        }
+
+        if (filteredQc.length === 0 && filteredPending.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No QC inspections or pending lab samples. Click "Send to Test" on a Quarantined Lot in Warehouse, or "+ Run Lab QC Assay".</td></tr>';
             return;
         }
 
-        tbody.innerHTML = filtered.map(qc => `
+        // Render Pending "TO BE TESTED" rows
+        const pendingHtml = filteredPending.map(lot => `
+            <tr style="background: rgba(251, 191, 36, 0.06); border-left: 3px solid #fbbf24;">
+                <td class="mono"><span class="badge badge-warning">QC-PENDING</span></td>
+                <td class="mono font-bold">${lot.lotNumber} <span class="badge badge-info" style="font-size: 0.7rem;">${lot.productCode}</span></td>
+                <td class="text-muted">—</td>
+                <td class="text-muted">—</td>
+                <td class="text-muted"><small>Awaiting Chemist</small></td>
+                <td><span class="badge badge-warning">TO BE TESTED</span></td>
+                <td class="text-muted"><small>Pending Assay</small></td>
+                <td>${this.formatDateTime(lot.createdAt)}</td>
+                <td>
+                    <button class="btn btn-primary btn-sm" onclick="app.openQcModalWithLot(${lot.id})" title="Perform chemical assay and test purity/pH">
+                        🧪 Run QC Test
+                    </button>
+                </td>
+            </tr>
+        `).join('');
+
+        // Render Completed QC Inspections
+        const completedHtml = filteredQc.map(qc => `
             <tr>
                 <td class="mono"><strong>${qc.inspectionNumber}</strong></td>
                 <td class="mono">${qc.lotNumber}</td>
-                <td><strong>${qc.purityPercentage || '—'}%</strong></td>
+                <td><strong>${qc.purityPercentage != null ? `${qc.purityPercentage}%` : '—'}</strong></td>
+                <td>${qc.phValue != null ? `${qc.phValue}` : '—'}</td>
+                <td>${qc.inspector || 'Dr. E. Vance'}</td>
                 <td>${this.getStatusBadge(qc.status)}</td>
                 <td><span class="mono font-bold text-success">${qc.certificateOfAnalysisNumber || '—'}</span></td>
                 <td>${this.formatDateTime(qc.createdAt)}</td>
                 <td>
                     ${qc.certificateOfAnalysisNumber ? `
                         <button class="btn btn-outline btn-sm" onclick="app.viewCoaById(${qc.id})">
-                            View COA
+                            📄 View COA
                         </button>
                     ` : '<span class="text-muted">—</span>'}
                 </td>
             </tr>
         `).join('');
+
+        tbody.innerHTML = pendingHtml + completedHtml;
     }
 
     // --- Costing & Profit/Loss Methods ---
-    initCostingSimulator() {
-        const prodSelect = document.getElementById('calcProductId');
-        if (!prodSelect) return;
-
-        if (this.products.length > 0 && prodSelect.options.length === 0) {
-            prodSelect.innerHTML = this.products.map(p => 
-                `<option value="${p.id}">${p.code} — ${p.name} (Ready: ${p.availableStock || 0} ${p.unitOfMeasure})</option>`
-            ).join('');
-
-            prodSelect.addEventListener('change', () => {
-                const prodId = parseInt(prodSelect.value);
-                const product = this.products.find(p => p.id === prodId);
-                if (product) {
-                    const priceInput = document.getElementById('calcSellPrice');
-                    const rawCostInput = document.getElementById('calcShortageRawCost');
-                    const prodCostInput = document.getElementById('calcProdCost');
-
-                    if (priceInput && product.benchmarkSellingPrice) {
-                        priceInput.value = parseFloat(product.benchmarkSellingPrice).toFixed(2);
-                    }
-                    if (rawCostInput && product.rawMaterialCost) {
-                        rawCostInput.value = parseFloat(product.rawMaterialCost).toFixed(2);
-                    }
-                    if (prodCostInput && product.productionCost) {
-                        prodCostInput.value = parseFloat(product.productionCost).toFixed(2);
-                    }
-                    this.runLiveCostingCalculation();
-                }
-            });
-
-            // Initial simulation run on DOM load
-            this.runLiveCostingCalculation();
-        }
-    }
-
-    async runLiveCostingCalculation() {
-        const prodSelect = document.getElementById('calcProductId');
-        const qtyInput = document.getElementById('calcOrderedQty');
-        const priceInput = document.getElementById('calcSellPrice');
-        const shortageRawInput = document.getElementById('calcShortageRawCost');
-        const prodCostInput = document.getElementById('calcProdCost');
-
-        const productId = parseInt(prodSelect?.value || (this.products[0] ? this.products[0].id : 0));
-        const orderedQuantity = parseFloat(qtyInput?.value || 500);
-        const unitSellPrice = parseFloat(priceInput?.value || 10);
-        const shortageRawMaterialCost = parseFloat(shortageRawInput?.value || 5);
-        const productionCostOverride = parseFloat(prodCostInput?.value || 4);
-
-        if (!productId || isNaN(productId)) return;
-
-        try {
-            const res = await this.api('/costing/simulate', {
-                method: 'POST',
-                body: JSON.stringify({
-                    productId,
-                    orderedQuantity,
-                    unitSellPrice,
-                    shortageRawMaterialCost,
-                    productionCostOverride,
-                    currency: 'INR'
-                })
-            });
-
-            if (!res) return;
-
-            document.getElementById('calcResultRevenue').innerText = `₹${parseFloat(res.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-            document.getElementById('calcResultRawCost').innerText = `₹${parseFloat(res.totalRawMaterialCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-            document.getElementById('calcResultProdCost').innerText = `₹${parseFloat(res.totalProductionCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-            document.getElementById('calcResultTotalCogs').innerText = `₹${parseFloat(res.totalCogs || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-            document.getElementById('calcResultBlendedUnit').innerText = `₹${parseFloat(res.blendedUnitCost || 0).toFixed(2)} / unit cost`;
-
-            const profitEl = document.getElementById('calcResultNetProfit');
-            const marginEl = document.getElementById('calcResultMarginPct');
-            const profit = parseFloat(res.totalGrossProfit || 0);
-            const margin = parseFloat(res.profitMarginPercentage || 0);
-
-            if (profitEl && marginEl) {
-                if (profit >= 0) {
-                    profitEl.style.color = '#34d399';
-                    profitEl.innerText = `+₹${profit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-                    marginEl.style.color = '#34d399';
-                    marginEl.innerText = `+${margin.toFixed(1)}% Margin`;
-                } else {
-                    profitEl.style.color = '#f87171';
-                    profitEl.innerText = `-₹${Math.abs(profit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-                    marginEl.style.color = '#f87171';
-                    marginEl.innerText = `${margin.toFixed(1)}% Loss`;
-                }
-            }
-
-            const narrativeEl = document.getElementById('calcResultNarrative');
-            if (narrativeEl) {
-                narrativeEl.innerText = res.summaryBreakdown || '—';
-            }
-
-            const tiersTbody = document.querySelector('#calcTiersTable tbody');
-            if (tiersTbody && res.tiers) {
-                tiersTbody.innerHTML = res.tiers.map(t => {
-                    const unitProfit = parseFloat(t.unitProfit || 0);
-                    const totalProfit = parseFloat(t.totalProfit || 0);
-                    const marginPct = parseFloat(t.marginPercentage || 0);
-
-                    return `
-                        <tr>
-                            <td><strong>${t.tierName}</strong></td>
-                            <td><span class="badge badge-info">${t.sourceDescription}</span></td>
-                            <td><strong>${parseFloat(t.quantity).toLocaleString('en-IN')} ${t.unit || ''}</strong></td>
-                            <td>₹${parseFloat(t.rawMaterialUnitCost || 0).toFixed(2)}</td>
-                            <td>₹${parseFloat(t.productionUnitCost || 0).toFixed(2)}</td>
-                            <td><strong class="text-warning">₹${parseFloat(t.totalUnitCost || 0).toFixed(2)}</strong></td>
-                            <td><strong>₹${parseFloat(t.unitSellPrice || 0).toFixed(2)}</strong></td>
-                            <td>
-                                <strong style="color: ${unitProfit >= 0 ? '#34d399' : '#f87171'}">
-                                    ${unitProfit >= 0 ? '+' : '-'}₹${Math.abs(unitProfit).toFixed(2)}
-                                </strong>
-                            </td>
-                            <td>₹${parseFloat(t.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                            <td class="text-muted">₹${parseFloat(t.totalCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                            <td>
-                                <span class="${totalProfit >= 0 ? 'badge-profit' : 'badge-loss'}">
-                                    ${totalProfit >= 0 ? '+' : '-'}₹${Math.abs(totalProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${marginPct.toFixed(1)}%)
-                                </span>
-                            </td>
-                        </tr>
-                    `;
-                }).join('');
-            }
-        } catch (err) {}
-    }
-
     renderCostingOrders() {
         const tbody = document.querySelector('#costingOrdersTable tbody');
         if (!tbody) return;
@@ -917,13 +975,13 @@ class ChemicalFactoryApp {
             const data = await this.api(`/costing/sales-orders/${salesOrderId}`);
             if (!data) return;
 
-            document.getElementById('modalCostingTitle').innerText = `Deal Costing Breakdown — ${data.orderNumber} (${data.customerCode})`;
-            document.getElementById('modalCostingRevenue').innerText = `₹${parseFloat(data.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-            document.getElementById('modalCostingCogs').innerText = `₹${parseFloat(data.totalCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-            document.getElementById('modalCostingUnitCost').innerText = `₹${parseFloat(data.unitCost || 0).toFixed(2)} / ${data.unit || 'unit'}`;
+            document.getElementById('modalCostingTitle').innerText = `Deal Costing Breakdown — ${data.orderNumber} (${data.customerCode || ''})`;
+            document.getElementById('modalCostingRevenue').innerText = `₹${parseFloat(data.totalRevenue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('modalCostingCogs').innerText = `₹${parseFloat(data.totalCogs || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            document.getElementById('modalCostingUnitCost').innerText = `₹${parseFloat(data.blendedUnitCost || 0).toFixed(2)} / ${data.unit || 'unit'}`;
 
             const profitEl = document.getElementById('modalCostingProfit');
-            const grossProfit = parseFloat(data.grossProfit || 0);
+            const grossProfit = parseFloat(data.totalGrossProfit || 0);
             const marginPct = parseFloat(data.profitMarginPercentage || 0);
             if (profitEl) {
                 if (grossProfit >= 0) {
@@ -936,32 +994,40 @@ class ChemicalFactoryApp {
             }
 
             const narrativeEl = document.getElementById('modalCostingNarrative');
-            if (narrativeEl && data.costBreakdown) {
-                narrativeEl.innerText = data.costBreakdown.summaryBreakdown || '—';
+            if (narrativeEl) {
+                narrativeEl.innerText = `Order: ${data.orderNumber} | Product: ${data.productCode} (${data.productName}) | Qty: ${data.orderedQuantity} ${data.unit || ''} @ ₹${parseFloat(data.unitSellPrice || 0).toFixed(2)}`;
             }
 
             const tbody = document.querySelector('#modalCostingTiersTable tbody');
-            if (tbody && data.costBreakdown && data.costBreakdown.tiers) {
-                tbody.innerHTML = data.costBreakdown.tiers.map(t => `
-                    <tr>
-                        <td><strong>${t.tierName}</strong></td>
-                        <td><span class="badge badge-info">${t.sourceDescription}</span></td>
-                        <td><strong>${t.quantity} ${t.unit || ''}</strong></td>
-                        <td>₹${parseFloat(t.totalUnitCost || 0).toFixed(2)}</td>
-                        <td>₹${parseFloat(t.unitSellPrice || 0).toFixed(2)}</td>
-                        <td>
-                            <strong style="color: ${parseFloat(t.unitProfit || 0) >= 0 ? '#34d399' : '#f87171'}">
-                                ${parseFloat(t.unitProfit || 0) >= 0 ? '+' : '-'}₹${Math.abs(parseFloat(t.unitProfit || 0)).toFixed(2)}
-                            </strong>
-                        </td>
-                        <td>₹${parseFloat(t.totalCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                        <td>
-                            <span class="${parseFloat(t.totalProfit || 0) >= 0 ? 'badge-profit' : 'badge-loss'}">
-                                ${parseFloat(t.totalProfit || 0) >= 0 ? '+' : '-'}₹${Math.abs(parseFloat(t.totalProfit || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${parseFloat(t.marginPercentage || 0).toFixed(1)}%)
-                            </span>
-                        </td>
-                    </tr>
-                `).join('');
+            if (tbody && data.tiers) {
+                tbody.innerHTML = data.tiers.map(t => {
+                    const unitSellPrice = parseFloat(data.unitSellPrice || 0);
+                    const unitProfit = unitSellPrice - parseFloat(t.totalUnitCost || 0);
+                    const tierRevenue = parseFloat(t.quantity || 0) * unitSellPrice;
+                    const tierProfit = parseFloat(t.totalProfit || 0);
+                    const margin = tierRevenue > 0 ? (tierProfit / tierRevenue) * 100 : 0;
+
+                    return `
+                        <tr>
+                            <td><strong>${t.tierName}</strong></td>
+                            <td><span class="badge badge-info">${t.sourceDescription}</span></td>
+                            <td><strong>${t.quantity} ${data.unit || ''}</strong></td>
+                            <td>₹${parseFloat(t.totalUnitCost || 0).toFixed(2)}</td>
+                            <td>₹${unitSellPrice.toFixed(2)}</td>
+                            <td>
+                                <strong style="color: ${unitProfit >= 0 ? '#34d399' : '#f87171'}">
+                                    ${unitProfit >= 0 ? '+' : '-'}₹${Math.abs(unitProfit).toFixed(2)}
+                                </strong>
+                            </td>
+                            <td>₹${parseFloat(t.totalCost || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            <td>
+                                <span class="${tierProfit >= 0 ? 'badge-profit' : 'badge-loss'}">
+                                    ${tierProfit >= 0 ? '+' : '-'}₹${Math.abs(tierProfit).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${margin.toFixed(1)}%)
+                                </span>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
             }
 
             this.openModal('modalOrderCostingBreakdown');
@@ -1099,10 +1165,56 @@ class ChemicalFactoryApp {
         this.openModal('modalQcInspection');
     }
 
+    getLotsSentToLab() {
+        try {
+            const raw = localStorage.getItem('chemical_factory_lots_sent_to_lab');
+            return raw ? new Set(JSON.parse(raw)) : new Set();
+        } catch (e) {
+            return new Set();
+        }
+    }
+
+    saveLotsSentToLab(set) {
+        try {
+            localStorage.setItem('chemical_factory_lots_sent_to_lab', JSON.stringify([...set]));
+        } catch (e) {}
+    }
+
+    isLotSentToLab(lotId) {
+        const set = this.getLotsSentToLab();
+        return set.has(lotId) || set.has(Number(lotId));
+    }
+
+    sendLotToQcLab(lotId) {
+        const lot = this.materialLots.find(l => l.id === lotId);
+        const lotName = lot ? lot.lotNumber : `Lot #${lotId}`;
+        
+        // Add to lab queue
+        const sentSet = this.getLotsSentToLab();
+        sentSet.add(lotId);
+        this.saveLotsSentToLab(sentSet);
+
+        // DO NOT REDIRECT - stay on the Warehouse page
+        this.showToast(`Sample of ${lotName} sent to Quality Lab for testing!`, 'info');
+        this.logActivity(`Sample of ${lotName} dispatched from Quarantine Bay to Quality Control Lab. Added to lab queue as "TO BE TESTED".`, 'info');
+        
+        this.renderInventory();
+        this.renderQuality();
+    }
+
     openQcModalWithLot(lotId) {
         this.openQcModal();
         const lotSelect = document.getElementById('qcLotId');
         if (lotSelect) lotSelect.value = lotId;
+    }
+
+    viewCoaByLotNumber(lotNumber) {
+        const qc = this.qcInspections.find(q => q.lotNumber === lotNumber);
+        if (qc) {
+            this.populateCoaModal(qc);
+        } else {
+            this.showToast(`No Certificate of Analysis found for lot ${lotNumber}`, 'info');
+        }
     }
 
     viewCoaById(qcId) {
@@ -1292,9 +1404,16 @@ class ChemicalFactoryApp {
 
         try {
             const res = await this.api('/qc-inspections', { method: 'POST', body: JSON.stringify(payload) });
+            
+            // Remove lot from pending lab queue
+            const sentSet = this.getLotsSentToLab();
+            sentSet.delete(lotId);
+            sentSet.delete(Number(lotId));
+            this.saveLotsSentToLab(sentSet);
+
             if (res.status === 'PASSED') {
-                this.showToast(`QC PASSED! COA Generated: ${res.certificateOfAnalysisNumber}`, 'success');
-                this.logActivity(`QC Lab PASSED lot ${res.lotNumber}. Minted COA: ${res.certificateOfAnalysisNumber}. Lot RELEASED to warehouse.`, 'success');
+                this.showToast(`QC PASSED! Minted Certificate of Analysis: ${res.certificateOfAnalysisNumber}`, 'success');
+                this.logActivity(`QC Lab PASSED lot ${res.lotNumber} (${res.purityPercentage}% purity, pH ${res.phValue}). Minted COA: ${res.certificateOfAnalysisNumber}. Lot RELEASED to active warehouse stock.`, 'success');
             } else {
                 this.showToast(`QC FAILED. Lot marked REJECTED.`, 'error');
                 this.logActivity(`QC Lab REJECTED lot ${res.lotNumber}. Status set to REJECTED.`, 'danger');
@@ -1305,12 +1424,37 @@ class ChemicalFactoryApp {
     }
 
     async checkMrp(salesOrderId) {
+        const order = this.salesOrders.find(s => s.id === salesOrderId);
+        if (order && order.status === 'DELIVERED') {
+            this.showToast(`Order ${order.orderNumber} is already dispatched and fulfilled! Deal closed.`, 'info');
+            return;
+        }
+
         try {
-            this.logActivity(`Calculating MRP shortages for Sales Order ID ${salesOrderId}...`, 'info');
-            const data = await this.api(`/material-requirements/${salesOrderId}`);
-            this.showToast(`MRP shortage calculation completed!`, 'info');
+            this.logActivity(`Checking inventory requirements for Sales Order ID ${salesOrderId}...`, 'info');
+            const res = await this.api(`/material-requirements/${salesOrderId}`);
+            
+            // Backend returns List<MaterialRequirementResponse>
+            const requirements = Array.isArray(res) ? res : (res ? [res] : []);
+            const firstReq = requirements[0] || {};
+            
+            const totalShortage = requirements.reduce((sum, r) => sum + parseFloat(r.shortageQuantity || 0), 0);
+            const stock = parseFloat(firstReq.currentStockQuantity || 0);
+            const req = parseFloat(firstReq.requiredQuantity || 0);
+            const unit = firstReq.unit || '';
+            const orderNum = firstReq.salesOrderNumber || `Order #${salesOrderId}`;
+            const prodCode = firstReq.productCode || '';
+
             await this.loadAllData();
-            this.switchTab('procurement');
+
+            if (totalShortage <= 0) {
+                this.showToast(`No requirement: Sufficient stock available (${stock} ${unit}) to fulfill Order ${orderNum}!`, 'success');
+                this.logActivity(`MRP Analysis: Order ${orderNum} has NO shortage. Warehouse has ${stock} ${unit} available (Demand: ${req} ${unit}). Ready to dispatch.`, 'success');
+            } else {
+                this.showToast(`MRP Shortage Flagged: Deficit of ${totalShortage} ${unit} for ${prodCode}!`, 'warning');
+                this.logActivity(`MRP Shortage Alert: ${orderNum} requires ${totalShortage} ${unit} of ${prodCode}. Requisition created in Procurement.`, 'warning');
+                this.switchTab('procurement');
+            }
         } catch (err) {}
     }
 
@@ -1371,129 +1515,6 @@ class ChemicalFactoryApp {
 
     async resetSystemData() {
         this.openResetModal();
-    }
-
-    // --- Full 8-Step Automated Simulation ---
-    async runSimulation() {
-        const btn = document.getElementById('btnSimulateFlow');
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = 'Simulating Flow...';
-        }
-
-        const rand = Math.floor(1000 + Math.random() * 9000);
-        this.logActivity(`--- STARTING 8-STEP FACTORY SIMULATION (RUN #${rand}) ---`, 'info');
-
-        try {
-            // Step 1: Create Product
-            this.showToast('Step 1: Registering Chemical Product...', 'info');
-            const product = await this.api('/products', {
-                method: 'POST',
-                body: JSON.stringify({
-                    code: `CHEM-HEXANE-${rand}`,
-                    name: `Hexane High Purity Solvent #${rand}`,
-                    unitOfMeasure: 'LITER',
-                    rawMaterialCost: 18.00,
-                    productionCost: 6.00,
-                    standardCost: 24.00,
-                    benchmarkSellingPrice: 36.00,
-                    rawMaterialsDescription: 'Crude Naphtha Fractionation (Vacuum Distillation)'
-                })
-            });
-            this.logActivity(`[1/8] Product Registered: ${product.code} (Std Cost: ₹${product.standardCost}, Benchmark Price: ₹${product.benchmarkSellingPrice})`, 'success');
-
-            // Step 2: Create Customer
-            this.showToast('Step 2: Onboarding Customer...', 'info');
-            const customer = await this.api('/customers', {
-                method: 'POST',
-                body: JSON.stringify({
-                    customerCode: `CUST-BIO-${rand}`,
-                    name: `Biotech Synthesis Corp #${rand}`,
-                    email: `orders@biotech${rand}.com`,
-                    address: `742 Electronic City, Bengaluru, Suite ${rand}`
-                })
-            });
-            this.logActivity(`[2/8] Customer Onboarded: ${customer.customerCode}`, 'success');
-
-            // Step 3: Create Supplier
-            this.showToast('Step 3: Registering Approved Supplier...', 'info');
-            const supplier = await this.api('/suppliers', {
-                method: 'POST',
-                body: JSON.stringify({
-                    supplierCode: `SUPP-GLOBAL-${rand}`,
-                    name: `Global Solvents Refinery #${rand}`,
-                    email: `dispatch@globalsolvents${rand}.com`,
-                    isApproved: true
-                })
-            });
-            this.logActivity(`[3/8] Supplier Approved: ${supplier.supplierCode}`, 'success');
-
-            // Step 4: Create Sales Order
-            this.showToast('Step 4: Customer Placing Sales Order...', 'info');
-            const salesOrder = await this.api('/sales-orders', {
-                method: 'POST',
-                body: JSON.stringify({
-                    customerId: customer.id,
-                    productId: product.id,
-                    orderedQuantity: 100,
-                    unitPrice: 36.00
-                })
-            });
-            this.logActivity(`[4/8] Sales Order Confirmed: ${salesOrder.orderNumber} (Revenue: ₹${salesOrder.totalAmount}, Est. Profit: ₹${salesOrder.grossProfit})`, 'success');
-
-            // Step 5: Check MRP Shortage
-            this.showToast('Step 5: Running MRP Shortage Analysis...', 'info');
-            const mrp = await this.api(`/material-requirements/${salesOrder.id}`);
-            this.logActivity(`[5/8] MRP Shortage Flagged: 100L deficit calculated for PO replenishment.`, 'warning');
-
-            // Step 6: Create Purchase Order
-            this.showToast('Step 6: Sourcing Raw Materials via PO...', 'info');
-            const po = await this.api('/purchase-orders', {
-                method: 'POST',
-                body: JSON.stringify({
-                    supplierId: supplier.id,
-                    productId: product.id,
-                    orderedQuantity: 100,
-                    unitPrice: 18.00
-                })
-            });
-            this.logActivity(`[6/8] Purchase Order Issued: ${po.poNumber} to ${supplier.supplierCode} (Total: ₹${po.totalAmount})`, 'info');
-
-            // Step 7: Receive PO into Quarantine
-            this.showToast('Step 7: Receiving Shipment into Quarantine Bay...', 'warning');
-            const lot = await this.api('/inventory/receive', {
-                method: 'POST',
-                body: JSON.stringify({ purchaseOrderId: po.id })
-            });
-            this.logActivity(`[7/8] Dock Received: Internal lot ${lot.lotNumber} locked in QUARANTINE.`, 'warning');
-
-            // Step 8: QC Lab Assay & COA Release
-            this.showToast('Step 8: QC Lab Chemical Assay & COA Release...', 'info');
-            const qc = await this.api('/qc-inspections', {
-                method: 'POST',
-                body: JSON.stringify({
-                    materialLotId: lot.id,
-                    purityPercentage: 99.7,
-                    phValue: 7.1,
-                    inspector: 'Dr. E. Vance (Chief Chemist)',
-                    status: 'PASSED'
-                })
-            });
-            this.logActivity(`[8/8] QC PASSED! Minted ${qc.certificateOfAnalysisNumber}. Lot RELEASED to active stock!`, 'success');
-
-            this.showToast('Complete 8-step chemical manufacturing flow verified!', 'success');
-            this.logActivity(`--- SIMULATION #${rand} COMPLETED SUCCESSFULLY ---`, 'success');
-
-            await this.loadAllData();
-            this.switchTab('sales');
-        } catch (err) {
-            this.showToast(`Simulation failed: ${err.message}`, 'error');
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.innerHTML = 'Run Full 8-Step Simulation';
-            }
-        }
     }
 
     // --- Helpers ---

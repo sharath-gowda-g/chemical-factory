@@ -44,6 +44,8 @@ class SalesOrderServiceTest {
     @Mock
     private com.zs.inventory.repository.MaterialLotRepository materialLotRepository;
     @Mock
+    private com.zs.procurement.repository.MaterialRequirementRepository materialRequirementRepository;
+    @Mock
     private com.zs.costing.service.ProfitCalculationService profitCalculationService;
 
     @InjectMocks
@@ -104,7 +106,7 @@ class SalesOrderServiceTest {
         when(salesOrderRepository.existsByOrderNumber("SO-1001")).thenReturn(false);
         when(customerRepository.findById(1L)).thenReturn(Optional.of(customer));
         when(productRepository.findById(2L)).thenReturn(Optional.of(product));
-        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any(), any(), any()))
+        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any()))
                 .thenReturn(com.zs.costing.dto.ProfitCalculationResponse.builder()
                         .blendedUnitCost(new BigDecimal("12.50"))
                         .totalCogs(new BigDecimal("6250.00"))
@@ -166,7 +168,7 @@ class SalesOrderServiceTest {
     @DisplayName("Should find sales order by ID")
     void getSalesOrderById_success() {
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
-        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any(), any(), any()))
+        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any()))
                 .thenReturn(com.zs.costing.dto.ProfitCalculationResponse.builder()
                         .blendedUnitCost(new BigDecimal("12.50"))
                         .totalCogs(new BigDecimal("6250.00"))
@@ -185,7 +187,7 @@ class SalesOrderServiceTest {
     @DisplayName("Should find sales order by order number")
     void getSalesOrderByOrderNumber_success() {
         when(salesOrderRepository.findByOrderNumber("SO-1001")).thenReturn(Optional.of(salesOrder));
-        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any(), any(), any()))
+        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any()))
                 .thenReturn(com.zs.costing.dto.ProfitCalculationResponse.builder()
                         .blendedUnitCost(new BigDecimal("12.50"))
                         .totalCogs(new BigDecimal("6250.00"))

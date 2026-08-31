@@ -79,7 +79,14 @@ class MaterialRequirementServiceTest {
     @Test
     @DisplayName("Should detect shortage and auto-raise purchase requisition when stock is insufficient")
     void calculateAndGetRequirements_withShortage() {
+        com.zs.inventory.model.MaterialLot lot = com.zs.inventory.model.MaterialLot.builder()
+                .quantity(new BigDecimal("200.00"))
+                .status(com.zs.common.enums.LotStatus.RELEASED)
+                .build();
+
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
+        when(materialLotRepository.findByProductIdAndStatus(1L, com.zs.common.enums.LotStatus.RELEASED))
+                .thenReturn(List.of(lot));
         when(materialRequirementRepository.findBySalesOrderIdAndProductId(10L, 1L)).thenReturn(Optional.empty());
         when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenReturn(requirement);
 
@@ -99,7 +106,11 @@ class MaterialRequirementServiceTest {
     @Test
     @DisplayName("Should allocate stock when available stock is sufficient (zero shortage)")
     void calculateAndGetRequirements_sufficientStock_noShortage() {
-        product.setSafetyStockQuantity(new BigDecimal("1500.00")); // 1500L available > 1000L ordered
+        com.zs.inventory.model.MaterialLot lot = com.zs.inventory.model.MaterialLot.builder()
+                .quantity(new BigDecimal("1500.00"))
+                .status(com.zs.common.enums.LotStatus.RELEASED)
+                .build();
+
         MaterialRequirement noShortageReq = MaterialRequirement.builder()
                 .requirementNumber("MR-SO-1001")
                 .product(product)
@@ -112,6 +123,8 @@ class MaterialRequirementServiceTest {
                 .build();
 
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
+        when(materialLotRepository.findByProductIdAndStatus(1L, com.zs.common.enums.LotStatus.RELEASED))
+                .thenReturn(List.of(lot));
         when(materialRequirementRepository.findBySalesOrderIdAndProductId(10L, 1L)).thenReturn(Optional.empty());
         when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenReturn(noShortageReq);
 

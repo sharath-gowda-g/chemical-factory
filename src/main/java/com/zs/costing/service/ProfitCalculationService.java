@@ -1,12 +1,9 @@
 package com.zs.costing.service;
 
 import com.zs.common.enums.LotStatus;
-import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.ResourceNotFoundException;
-import com.zs.costing.dto.OrderProfitAnalysisResponse;
-import com.zs.costing.dto.ProfitCalculationRequest;
 import com.zs.costing.dto.ProfitCalculationResponse;
-import com.zs.costing.dto.ProfitTierItem;
+import com.zs.costing.dto.ProfitCalculationResponse.ProfitTier;
 import com.zs.inventory.model.MaterialLot;
 import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.product.model.Product;
@@ -36,109 +33,56 @@ public class ProfitCalculationService {
     private final SalesOrderRepository salesOrderRepository;
 
     /**
-     * Simulates and calculates multi-tier profit and loss for a potential deal.
-     *
-     * @param request The profit calculation simulation request.
-     * @return Detailed ProfitCalculationResponse with individual tier breakdowns and summary metrics.
-     */
-    @Transactional(readOnly = true)
-    public ProfitCalculationResponse calculateProfit(ProfitCalculationRequest request) {
-        Product product = productRepository.findById(request.getProductId())
-                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", request.getProductId()));
-
-        return computeProfit(product, request.getOrderedQuantity(), request.getUnitSellPrice(),
-                request.getShortageRawMaterialCost(), request.getProductionCostOverride(),
-                request.getCurrency() != null ? request.getCurrency() : "INR");
-    }
-
-    /**
      * Analyzes profit & loss for an existing Sales Order in the system.
      *
      * @param salesOrderId The sales order database ID.
-     * @return OrderProfitAnalysisResponse.
+     * @return ProfitCalculationResponse with sales order metadata and tier breakdown.
      */
     @Transactional(readOnly = true)
-    public OrderProfitAnalysisResponse getProfitAnalysisBySalesOrder(Long salesOrderId) {
+    public ProfitCalculationResponse getProfitAnalysisBySalesOrder(Long salesOrderId) {
         SalesOrder order = salesOrderRepository.findById(salesOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", salesOrderId));
 
-        ProfitCalculationResponse breakdown = computeProfit(order.getProduct(),
-                order.getOrderedQuantity(), order.getUnitPrice(), null, null, order.getCurrency());
-
-        return OrderProfitAnalysisResponse.builder()
-                .salesOrderId(order.getId())
-                .orderNumber(order.getOrderNumber())
-                .customerCode(order.getCustomer().getCustomerCode())
-                .productCode(order.getProduct().getCode())
-                .productName(order.getProduct().getName())
-                .unit(order.getUnit())
-                .orderedQuantity(order.getOrderedQuantity())
-                .unitPrice(order.getUnitPrice())
-                .totalAmount(order.getTotalAmount())
-                .unitCost(order.getUnitCost())
-                .totalCost(order.getTotalCost())
-                .grossProfit(order.getGrossProfit())
-                .profitMarginPercentage(order.getProfitMarginPercentage())
-                .status(order.getStatus())
-                .createdAt(order.getCreatedAt())
-                .costBreakdown(breakdown)
-                .build();
+        return mapToOrderProfitResponse(order);
     }
 
     /**
      * Returns profit and loss analyses for all sales orders.
      *
-     * @return List of OrderProfitAnalysisResponse.
+     * @return List of ProfitCalculationResponse.
      */
     @Transactional(readOnly = true)
-    public List<OrderProfitAnalysisResponse> getAllOrderProfitAnalyses() {
+    public List<ProfitCalculationResponse> getAllOrderProfitAnalyses() {
         return salesOrderRepository.findAll().stream()
-                .map(this::mapToAnalysisResponse)
+                .map(this::mapToOrderProfitResponse)
                 .collect(Collectors.toList());
     }
 
-    private OrderProfitAnalysisResponse mapToAnalysisResponse(SalesOrder order) {
-        ProfitCalculationResponse breakdown = computeProfit(order.getProduct(),
-                order.getOrderedQuantity(), order.getUnitPrice(), null, null, order.getCurrency());
+    private ProfitCalculationResponse mapToOrderProfitResponse(SalesOrder order) {
+        ProfitCalculationResponse response = computeProfit(order.getProduct(),
+                order.getOrderedQuantity(), order.getUnitPrice(), order.getCurrency());
 
-        return OrderProfitAnalysisResponse.builder()
-                .salesOrderId(order.getId())
-                .orderNumber(order.getOrderNumber())
-                .customerCode(order.getCustomer().getCustomerCode())
-                .productCode(order.getProduct().getCode())
-                .productName(order.getProduct().getName())
-                .unit(order.getUnit())
-                .orderedQuantity(order.getOrderedQuantity())
-                .unitPrice(order.getUnitPrice())
-                .totalAmount(order.getTotalAmount())
-                .unitCost(order.getUnitCost())
-                .totalCost(order.getTotalCost())
-                .grossProfit(order.getGrossProfit())
-                .profitMarginPercentage(order.getProfitMarginPercentage())
-                .status(order.getStatus())
-                .createdAt(order.getCreatedAt())
-                .costBreakdown(breakdown)
-                .build();
+        response.setSalesOrderId(order.getId());
+        response.setOrderNumber(order.getOrderNumber());
+        response.setCustomerCode(order.getCustomer().getCustomerCode());
+        return response;
     }
 
     /**
      * Core computation algorithm implementing multi-tier FIFO lot allocation and shortage costing.
      */
     public ProfitCalculationResponse computeProfit(Product product, BigDecimal orderedQuantity,
-                                                  BigDecimal unitSellPrice, BigDecimal shortageRawMaterialCost,
-                                                  BigDecimal productionCostOverride, String currency) {
+                                                  BigDecimal unitSellPrice, String currency) {
 
-        BigDecimal prodCostPerUnit = productionCostOverride != null
-                ? productionCostOverride
-                : (product.getProductionCost() != null ? product.getProductionCost() : BigDecimal.ZERO);
+        BigDecimal prodCostPerUnit = product.getProductionCost() != null
+                ? product.getProductionCost()
+                : BigDecimal.ZERO;
 
         BigDecimal fallbackRawMatCost = (product.getRawMaterialCost() != null && product.getRawMaterialCost().compareTo(BigDecimal.ZERO) > 0)
                 ? product.getRawMaterialCost()
                 : (product.getStandardCost() != null ? product.getStandardCost().subtract(prodCostPerUnit).max(BigDecimal.ZERO) : BigDecimal.ZERO);
 
-        BigDecimal shortageRawMatUnitCost = shortageRawMaterialCost != null
-                ? shortageRawMaterialCost
-                : fallbackRawMatCost;
+        BigDecimal shortageRawMatUnitCost = fallbackRawMatCost;
 
         List<MaterialLot> releasedLots = materialLotRepository
                 .findByProductIdAndStatusOrderByCreatedAtAsc(product.getId(), LotStatus.RELEASED);
@@ -149,92 +93,19 @@ public class ProfitCalculationService {
 
         BigDecimal remainingToFulfill = orderedQuantity;
         BigDecimal totalRawMaterialCost = BigDecimal.ZERO;
-        List<ProfitTierItem> tiers = new ArrayList<>();
-        int tierIndex = 1;
+        List<ProfitTier> tiers = new ArrayList<>();
 
         // 1. Process Released Lots (FIFO)
-        for (MaterialLot lot : releasedLots) {
-            if (remainingToFulfill.compareTo(BigDecimal.ZERO) <= 0) break;
-            BigDecimal lotAvailable = lot.getQuantity() != null ? lot.getQuantity() : BigDecimal.ZERO;
-            if (lotAvailable.compareTo(BigDecimal.ZERO) <= 0) continue;
-
-            BigDecimal consumed = lotAvailable.min(remainingToFulfill);
-            BigDecimal lotRawMatCost = resolveLotRawMaterialCost(lot, fallbackRawMatCost);
-            BigDecimal lotTotalUnitCost = lotRawMatCost.add(prodCostPerUnit);
-
-            BigDecimal tierRevenue = consumed.multiply(unitSellPrice);
-            BigDecimal tierRawMatCost = consumed.multiply(lotRawMatCost);
-            BigDecimal tierProdCost = consumed.multiply(prodCostPerUnit);
-            BigDecimal tierTotalCost = tierRawMatCost.add(tierProdCost);
-            BigDecimal tierProfit = tierRevenue.subtract(tierTotalCost);
-            BigDecimal unitProfit = unitSellPrice.subtract(lotTotalUnitCost);
-            BigDecimal tierMargin = tierRevenue.compareTo(BigDecimal.ZERO) > 0
-                    ? tierProfit.divide(tierRevenue, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100))
-                    : BigDecimal.ZERO;
-
-            tiers.add(ProfitTierItem.builder()
-                    .tierName("Tier " + (tierIndex++) + " — Ready Stock (" + lot.getLotNumber() + ")")
-                    .sourceDescription("Existing Released Warehouse Stock")
-                    .quantity(consumed)
-                    .unit(product.getUnitOfMeasure())
-                    .rawMaterialUnitCost(lotRawMatCost)
-                    .productionUnitCost(prodCostPerUnit)
-                    .totalUnitCost(lotTotalUnitCost)
-                    .unitSellPrice(unitSellPrice)
-                    .unitProfit(unitProfit)
-                    .totalRevenue(tierRevenue)
-                    .totalCost(tierTotalCost)
-                    .totalProfit(tierProfit)
-                    .marginPercentage(tierMargin)
-                    .build());
-
-            totalRawMaterialCost = totalRawMaterialCost.add(tierRawMatCost);
-            remainingToFulfill = remainingToFulfill.subtract(consumed);
-        }
+        remainingToFulfill = processLots(releasedLots, remainingToFulfill, unitSellPrice, prodCostPerUnit,
+                fallbackRawMatCost, "Ready Stock", "Existing Released Warehouse Stock", tiers);
 
         // 2. Process Quarantine Lots (FIFO)
         if (remainingToFulfill.compareTo(BigDecimal.ZERO) > 0) {
             List<MaterialLot> quarantineLots = materialLotRepository
                     .findByProductIdAndStatusOrderByCreatedAtAsc(product.getId(), LotStatus.QUARANTINE);
 
-            for (MaterialLot lot : quarantineLots) {
-                if (remainingToFulfill.compareTo(BigDecimal.ZERO) <= 0) break;
-                BigDecimal lotAvailable = lot.getQuantity() != null ? lot.getQuantity() : BigDecimal.ZERO;
-                if (lotAvailable.compareTo(BigDecimal.ZERO) <= 0) continue;
-
-                BigDecimal consumed = lotAvailable.min(remainingToFulfill);
-                BigDecimal lotRawMatCost = resolveLotRawMaterialCost(lot, fallbackRawMatCost);
-                BigDecimal lotTotalUnitCost = lotRawMatCost.add(prodCostPerUnit);
-
-                BigDecimal tierRevenue = consumed.multiply(unitSellPrice);
-                BigDecimal tierRawMatCost = consumed.multiply(lotRawMatCost);
-                BigDecimal tierProdCost = consumed.multiply(prodCostPerUnit);
-                BigDecimal tierTotalCost = tierRawMatCost.add(tierProdCost);
-                BigDecimal tierProfit = tierRevenue.subtract(tierTotalCost);
-                BigDecimal unitProfit = unitSellPrice.subtract(lotTotalUnitCost);
-                BigDecimal tierMargin = tierRevenue.compareTo(BigDecimal.ZERO) > 0
-                        ? tierProfit.divide(tierRevenue, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100))
-                        : BigDecimal.ZERO;
-
-                tiers.add(ProfitTierItem.builder()
-                        .tierName("Tier " + (tierIndex++) + " — Quarantine Stock (" + lot.getLotNumber() + ")")
-                        .sourceDescription("Quarantine Bay (Awaiting Lab QC Release)")
-                        .quantity(consumed)
-                        .unit(product.getUnitOfMeasure())
-                        .rawMaterialUnitCost(lotRawMatCost)
-                        .productionUnitCost(prodCostPerUnit)
-                        .totalUnitCost(lotTotalUnitCost)
-                        .unitSellPrice(unitSellPrice)
-                        .unitProfit(unitProfit)
-                        .totalRevenue(tierRevenue)
-                        .totalCost(tierTotalCost)
-                        .totalProfit(tierProfit)
-                        .marginPercentage(tierMargin)
-                        .build());
-
-                totalRawMaterialCost = totalRawMaterialCost.add(tierRawMatCost);
-                remainingToFulfill = remainingToFulfill.subtract(consumed);
-            }
+            remainingToFulfill = processLots(quarantineLots, remainingToFulfill, unitSellPrice, prodCostPerUnit,
+                    fallbackRawMatCost, "Quarantine Stock", "Quarantine Bay (Awaiting Lab QC Release)", tiers);
         }
 
         // 3. Process Shortage Replenishment Tier
@@ -242,32 +113,23 @@ public class ProfitCalculationService {
         if (shortageQuantity.compareTo(BigDecimal.ZERO) > 0) {
             BigDecimal shortageTotalUnitCost = shortageRawMatUnitCost.add(prodCostPerUnit);
             BigDecimal tierRevenue = shortageQuantity.multiply(unitSellPrice);
-            BigDecimal tierRawMatCost = shortageQuantity.multiply(shortageRawMatUnitCost);
-            BigDecimal tierProdCost = shortageQuantity.multiply(prodCostPerUnit);
-            BigDecimal tierTotalCost = tierRawMatCost.add(tierProdCost);
+            BigDecimal tierTotalCost = shortageQuantity.multiply(shortageTotalUnitCost);
             BigDecimal tierProfit = tierRevenue.subtract(tierTotalCost);
-            BigDecimal unitProfit = unitSellPrice.subtract(shortageTotalUnitCost);
-            BigDecimal tierMargin = tierRevenue.compareTo(BigDecimal.ZERO) > 0
-                    ? tierProfit.divide(tierRevenue, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100))
-                    : BigDecimal.ZERO;
 
-            tiers.add(ProfitTierItem.builder()
-                    .tierName("Tier " + (tierIndex) + " — Shortage Replenishment")
-                    .sourceDescription("Procurement PO @ " + currency + " " + shortageRawMatUnitCost + " + Reactor Conversion @ " + currency + " " + prodCostPerUnit)
+            tiers.add(ProfitTier.builder()
+                    .tierName("Shortage Replenishment")
+                    .sourceDescription("Procurement PO @ " + currency + " " + shortageRawMatUnitCost + " + Conversion @ " + currency + " " + prodCostPerUnit)
                     .quantity(shortageQuantity)
-                    .unit(product.getUnitOfMeasure())
                     .rawMaterialUnitCost(shortageRawMatUnitCost)
                     .productionUnitCost(prodCostPerUnit)
                     .totalUnitCost(shortageTotalUnitCost)
-                    .unitSellPrice(unitSellPrice)
-                    .unitProfit(unitProfit)
-                    .totalRevenue(tierRevenue)
                     .totalCost(tierTotalCost)
                     .totalProfit(tierProfit)
-                    .marginPercentage(tierMargin)
                     .build());
+        }
 
-            totalRawMaterialCost = totalRawMaterialCost.add(tierRawMatCost);
+        for (ProfitTier t : tiers) {
+            totalRawMaterialCost = totalRawMaterialCost.add(t.getQuantity().multiply(t.getRawMaterialUnitCost()));
         }
 
         BigDecimal totalProductionCost = orderedQuantity.multiply(prodCostPerUnit);
@@ -280,27 +142,6 @@ public class ProfitCalculationService {
         BigDecimal profitMarginPercentage = totalRevenue.compareTo(BigDecimal.ZERO) > 0
                 ? totalGrossProfit.divide(totalRevenue, 4, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100))
                 : BigDecimal.ZERO;
-
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < tiers.size(); i++) {
-            ProfitTierItem t = tiers.get(i);
-            if (i > 0) sb.append(" + ");
-            sb.append(String.format("%s %s @ %s %s/unit (Cost: %s %s/unit, Unit Profit: %s %s/unit -> Profit: %s %s)",
-                    t.getQuantity().stripTrailingZeros().toPlainString(),
-                    t.getUnit() != null ? t.getUnit().name() : "",
-                    currency,
-                    t.getUnitSellPrice().setScale(2, RoundingMode.HALF_UP),
-                    currency,
-                    t.getTotalUnitCost().setScale(2, RoundingMode.HALF_UP),
-                    currency,
-                    t.getUnitProfit().setScale(2, RoundingMode.HALF_UP),
-                    currency,
-                    t.getTotalProfit().setScale(2, RoundingMode.HALF_UP)
-            ));
-        }
-        sb.append(String.format(" = Total Net Profit: %s %s (Margin: %s%%)",
-                currency, totalGrossProfit.setScale(2, RoundingMode.HALF_UP),
-                profitMarginPercentage.setScale(1, RoundingMode.HALF_UP)));
 
         return ProfitCalculationResponse.builder()
                 .productId(product.getId())
@@ -320,8 +161,39 @@ public class ProfitCalculationService {
                 .profitMarginPercentage(profitMarginPercentage)
                 .currency(currency)
                 .tiers(tiers)
-                .summaryBreakdown(sb.toString())
                 .build();
+    }
+
+    private BigDecimal processLots(List<MaterialLot> lots, BigDecimal remaining, BigDecimal unitSellPrice,
+                                   BigDecimal prodCostPerUnit, BigDecimal fallbackRawCost,
+                                   String label, String sourceDesc, List<ProfitTier> tiers) {
+        for (MaterialLot lot : lots) {
+            if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
+            BigDecimal lotAvailable = lot.getQuantity() != null ? lot.getQuantity() : BigDecimal.ZERO;
+            if (lotAvailable.compareTo(BigDecimal.ZERO) <= 0) continue;
+
+            BigDecimal consumed = lotAvailable.min(remaining);
+            BigDecimal lotRawMatCost = resolveLotRawMaterialCost(lot, fallbackRawCost);
+            BigDecimal lotTotalUnitCost = lotRawMatCost.add(prodCostPerUnit);
+
+            BigDecimal tierRevenue = consumed.multiply(unitSellPrice);
+            BigDecimal tierTotalCost = consumed.multiply(lotTotalUnitCost);
+            BigDecimal tierProfit = tierRevenue.subtract(tierTotalCost);
+
+            tiers.add(ProfitTier.builder()
+                    .tierName(label + " (" + lot.getLotNumber() + ")")
+                    .sourceDescription(sourceDesc)
+                    .quantity(consumed)
+                    .rawMaterialUnitCost(lotRawMatCost)
+                    .productionUnitCost(prodCostPerUnit)
+                    .totalUnitCost(lotTotalUnitCost)
+                    .totalCost(tierTotalCost)
+                    .totalProfit(tierProfit)
+                    .build());
+
+            remaining = remaining.subtract(consumed);
+        }
+        return remaining;
     }
 
     private BigDecimal resolveLotRawMaterialCost(MaterialLot lot, BigDecimal fallback) {

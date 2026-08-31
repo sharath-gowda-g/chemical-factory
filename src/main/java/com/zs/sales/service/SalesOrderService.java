@@ -37,6 +37,7 @@ public class SalesOrderService {
     private final CustomerRepository customerRepository;
     private final ProductRepository productRepository;
     private final MaterialLotRepository materialLotRepository;
+    private final com.zs.procurement.repository.MaterialRequirementRepository materialRequirementRepository;
     private final ProfitCalculationService profitCalculationService;
 
     /**
@@ -69,7 +70,7 @@ public class SalesOrderService {
 
         BigDecimal totalAmount = request.getOrderedQuantity().multiply(request.getUnitPrice());
         ProfitCalculationResponse profitResult = profitCalculationService.computeProfit(
-                product, request.getOrderedQuantity(), request.getUnitPrice(), null, null, currency
+                product, request.getOrderedQuantity(), request.getUnitPrice(), currency
         );
 
         BigDecimal unitCost = profitResult.getBlendedUnitCost();
@@ -221,6 +222,15 @@ public class SalesOrderService {
         salesOrder.setProfitMarginPercentage(actualMarginPct);
         salesOrder.setStatus(SalesOrderStatus.DELIVERED);
         SalesOrder saved = salesOrderRepository.save(salesOrder);
+
+        // Close associated MRP requirements upon successful order fulfillment
+        List<com.zs.procurement.model.MaterialRequirement> reqs = materialRequirementRepository.findBySalesOrderId(salesOrder.getId());
+        for (com.zs.procurement.model.MaterialRequirement req : reqs) {
+            req.setShortageQuantity(BigDecimal.ZERO);
+            req.setStatus(com.zs.common.enums.RequirementStatus.STOCK_ALLOCATED);
+            materialRequirementRepository.save(req);
+        }
+
         return mapToResponse(saved);
     }
 
@@ -239,7 +249,7 @@ public class SalesOrderService {
 
         if (order.getStatus() != SalesOrderStatus.DELIVERED) {
             ProfitCalculationResponse profitResult = profitCalculationService.computeProfit(
-                    order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice(), null, null, order.getCurrency()
+                    order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice(), order.getCurrency()
             );
             unitCost = profitResult.getBlendedUnitCost();
             totalCost = profitResult.getTotalCogs();
@@ -282,75 +292,5 @@ public class SalesOrderService {
             return product.getStandardCost();
         }
         return BigDecimal.ZERO;
-    }
-
-    private static class CostResult {
-        final BigDecimal unitCost;
-        final BigDecimal totalCost;
-
-        CostResult(BigDecimal unitCost, BigDecimal totalCost) {
-            this.unitCost = unitCost;
-            this.totalCost = totalCost;
-        }
-    }
-
-    /**
-     * Calculates FIFO cost across available warehouse released lots, quarantine lots, standard fallback,
-     * and factory production processing costs.
-     */
-    private CostResult calculateFifoCost(Product product, BigDecimal orderedQuantity) {
-        if (orderedQuantity == null || orderedQuantity.compareTo(BigDecimal.ZERO) <= 0) {
-            return new CostResult(BigDecimal.ZERO, BigDecimal.ZERO);
-        }
-
-        BigDecimal remaining = orderedQuantity;
-        BigDecimal materialCost = BigDecimal.ZERO;
-
-        // 1. Check Released lots in FIFO sequence
-        List<MaterialLot> releasedLots = materialLotRepository
-                .findByProductIdAndStatusOrderByCreatedAtAsc(product.getId(), LotStatus.RELEASED);
-
-        for (MaterialLot lot : releasedLots) {
-            if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
-            BigDecimal available = lot.getQuantity() != null ? lot.getQuantity() : BigDecimal.ZERO;
-            if (available.compareTo(BigDecimal.ZERO) <= 0) continue;
-
-            BigDecimal consumed = available.min(remaining);
-            BigDecimal lotCost = getLotUnitCost(lot, product);
-            materialCost = materialCost.add(consumed.multiply(lotCost));
-            remaining = remaining.subtract(consumed);
-        }
-
-        // 2. Check Quarantine lots in FIFO sequence (received PO shipments awaiting QC)
-        if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-            List<MaterialLot> quarantineLots = materialLotRepository
-                    .findByProductIdAndStatusOrderByCreatedAtAsc(product.getId(), LotStatus.QUARANTINE);
-
-            for (MaterialLot lot : quarantineLots) {
-                if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
-                BigDecimal available = lot.getQuantity() != null ? lot.getQuantity() : BigDecimal.ZERO;
-                if (available.compareTo(BigDecimal.ZERO) <= 0) continue;
-
-                BigDecimal consumed = available.min(remaining);
-                BigDecimal lotCost = getLotUnitCost(lot, product);
-                materialCost = materialCost.add(consumed.multiply(lotCost));
-                remaining = remaining.subtract(consumed);
-            }
-        }
-
-        // 3. Fallback to product raw material cost for unallocated shortage
-        if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-            BigDecimal rawMatFallback = (product.getRawMaterialCost() != null && product.getRawMaterialCost().compareTo(BigDecimal.ZERO) > 0)
-                    ? product.getRawMaterialCost()
-                    : (product.getStandardCost() != null ? product.getStandardCost() : BigDecimal.ZERO);
-            materialCost = materialCost.add(remaining.multiply(rawMatFallback));
-        }
-
-        BigDecimal productionProcessingCost = orderedQuantity.multiply(
-                product.getProductionCost() != null ? product.getProductionCost() : BigDecimal.ZERO
-        );
-        BigDecimal totalCost = materialCost.add(productionProcessingCost);
-        BigDecimal unitCost = totalCost.divide(orderedQuantity, 4, java.math.RoundingMode.HALF_UP);
-        return new CostResult(unitCost, totalCost);
     }
 }

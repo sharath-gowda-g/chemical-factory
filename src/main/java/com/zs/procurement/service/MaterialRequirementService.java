@@ -47,6 +47,20 @@ public class MaterialRequirementService {
         SalesOrder salesOrder = salesOrderRepository.findById(salesOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", salesOrderId));
 
+        if (salesOrder.getStatus() == com.zs.common.enums.SalesOrderStatus.DELIVERED
+                || salesOrder.getStatus() == com.zs.common.enums.SalesOrderStatus.CANCELLED) {
+            Optional<MaterialRequirement> existingReq = materialRequirementRepository
+                    .findBySalesOrderIdAndProductId(salesOrderId, salesOrder.getProduct().getId());
+            if (existingReq.isPresent()) {
+                MaterialRequirement req = existingReq.get();
+                req.setShortageQuantity(BigDecimal.ZERO);
+                req.setStatus(RequirementStatus.STOCK_ALLOCATED);
+                MaterialRequirement saved = materialRequirementRepository.save(req);
+                return List.of(mapToResponse(saved));
+            }
+            return List.of();
+        }
+
         List<MaterialRequirementResponse> responses = new ArrayList<>();
         Product product = salesOrder.getProduct();
         BigDecimal requiredQty = salesOrder.getOrderedQuantity();
@@ -54,17 +68,10 @@ public class MaterialRequirementService {
         List<MaterialLot> releasedLots = materialLotRepository.findByProductIdAndStatus(product.getId(), LotStatus.RELEASED);
         BigDecimal currentStock = releasedLots.stream()
                 .map(MaterialLot::getQuantity)
+                .filter(q -> q != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        if (currentStock.compareTo(BigDecimal.ZERO) == 0 && product.getSafetyStockQuantity() != null && product.getSafetyStockQuantity().compareTo(BigDecimal.ZERO) > 0) {
-            currentStock = product.getSafetyStockQuantity();
-        }
-
-        BigDecimal availableQty = currentStock;
-        BigDecimal shortageQty = requiredQty.subtract(availableQty);
-        if (shortageQty.compareTo(BigDecimal.ZERO) < 0) {
-            shortageQty = BigDecimal.ZERO;
-        }
+        BigDecimal shortageQty = requiredQty.subtract(currentStock).max(BigDecimal.ZERO);
 
         RequirementStatus status = shortageQty.compareTo(BigDecimal.ZERO) > 0
                 ? RequirementStatus.PURCHASE_REQUISITION_RAISED
@@ -114,6 +121,7 @@ public class MaterialRequirementService {
     @Transactional(readOnly = true)
     public List<MaterialRequirementResponse> getAllRequirements() {
         return materialRequirementRepository.findAll().stream()
+                .filter(r -> r.getSalesOrder() == null || r.getSalesOrder().getStatus() == com.zs.common.enums.SalesOrderStatus.CONFIRMED)
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
