@@ -26,7 +26,4 @@ public class SupplierRequest {
 
     private String phone;
     private String address;
-
-    @Builder.Default
-    private Boolean isApproved = true;
 }

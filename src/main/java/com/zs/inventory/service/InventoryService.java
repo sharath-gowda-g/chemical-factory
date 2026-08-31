@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -42,11 +43,14 @@ public class InventoryService {
                 po.getProduct().getCode().replace(" ", "-"),
                 po.getPoNumber().replace(" ", "-"));
 
+        BigDecimal lotCost = po.getUnitPrice() != null ? po.getUnitPrice() : po.getProduct().getStandardCost();
+
         MaterialLot lot = MaterialLot.builder()
                 .lotNumber(lotNumber)
                 .product(po.getProduct())
                 .purchaseOrder(po)
                 .quantity(po.getOrderedQuantity())
+                .unitCost(lotCost)
                 .unit(po.getUnit())
                 .status(LotStatus.QUARANTINE)
                 .location("Quarantine Warehouse Zone")
@@ -89,11 +93,20 @@ public class InventoryService {
      * Maps MaterialLot entity to response DTO.
      */
     public MaterialLotResponse mapLotToResponse(MaterialLot lot) {
+        BigDecimal unitCost = lot.getUnitCost();
+        if (unitCost == null && lot.getPurchaseOrder() != null) {
+            unitCost = lot.getPurchaseOrder().getUnitPrice();
+        }
+        if (unitCost == null && lot.getProduct() != null) {
+            unitCost = lot.getProduct().getStandardCost();
+        }
+
         return MaterialLotResponse.builder()
                 .id(lot.getId())
                 .lotNumber(lot.getLotNumber())
                 .productCode(lot.getProduct().getCode())
                 .quantity(lot.getQuantity())
+                .unitCost(unitCost)
                 .unit(lot.getUnit())
                 .status(lot.getStatus())
                 .location(lot.getLocation())

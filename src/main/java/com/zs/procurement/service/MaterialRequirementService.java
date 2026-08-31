@@ -1,7 +1,10 @@
 package com.zs.procurement.service;
 
+import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.RequirementStatus;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.procurement.dto.MaterialRequirementResponse;
 import com.zs.procurement.model.MaterialRequirement;
 import com.zs.procurement.repository.MaterialRequirementRepository;
@@ -28,6 +31,7 @@ public class MaterialRequirementService {
 
     private final MaterialRequirementRepository materialRequirementRepository;
     private final SalesOrderRepository salesOrderRepository;
+    private final MaterialLotRepository materialLotRepository;
 
     /**
      * Calculates shortages for all line items in a Sales Order:
@@ -43,17 +47,31 @@ public class MaterialRequirementService {
         SalesOrder salesOrder = salesOrderRepository.findById(salesOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", salesOrderId));
 
+        if (salesOrder.getStatus() == com.zs.common.enums.SalesOrderStatus.DELIVERED
+                || salesOrder.getStatus() == com.zs.common.enums.SalesOrderStatus.CANCELLED) {
+            Optional<MaterialRequirement> existingReq = materialRequirementRepository
+                    .findBySalesOrderIdAndProductId(salesOrderId, salesOrder.getProduct().getId());
+            if (existingReq.isPresent()) {
+                MaterialRequirement req = existingReq.get();
+                req.setShortageQuantity(BigDecimal.ZERO);
+                req.setStatus(RequirementStatus.STOCK_ALLOCATED);
+                MaterialRequirement saved = materialRequirementRepository.save(req);
+                return List.of(mapToResponse(saved));
+            }
+            return List.of();
+        }
+
         List<MaterialRequirementResponse> responses = new ArrayList<>();
         Product product = salesOrder.getProduct();
         BigDecimal requiredQty = salesOrder.getOrderedQuantity();
 
-        BigDecimal currentStock = product.getSafetyStockQuantity() != null ? product.getSafetyStockQuantity() : BigDecimal.ZERO;
+        List<MaterialLot> releasedLots = materialLotRepository.findByProductIdAndStatus(product.getId(), LotStatus.RELEASED);
+        BigDecimal currentStock = releasedLots.stream()
+                .map(MaterialLot::getQuantity)
+                .filter(q -> q != null)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        BigDecimal availableQty = currentStock;
-        BigDecimal shortageQty = requiredQty.subtract(availableQty);
-        if (shortageQty.compareTo(BigDecimal.ZERO) < 0) {
-            shortageQty = BigDecimal.ZERO;
-        }
+        BigDecimal shortageQty = requiredQty.subtract(currentStock).max(BigDecimal.ZERO);
 
         RequirementStatus status = shortageQty.compareTo(BigDecimal.ZERO) > 0
                 ? RequirementStatus.PURCHASE_REQUISITION_RAISED
@@ -103,6 +121,7 @@ public class MaterialRequirementService {
     @Transactional(readOnly = true)
     public List<MaterialRequirementResponse> getAllRequirements() {
         return materialRequirementRepository.findAll().stream()
+                .filter(r -> r.getSalesOrder() == null || r.getSalesOrder().getStatus() == com.zs.common.enums.SalesOrderStatus.CONFIRMED)
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }

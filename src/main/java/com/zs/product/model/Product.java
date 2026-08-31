@@ -36,12 +36,27 @@ public class Product extends BaseEntity {
     private UnitOfMeasure unitOfMeasure = UnitOfMeasure.LITER;
 
     @Builder.Default
-    @Column(name = "safety_stock_quantity", precision = 15, scale = 4)
-    private BigDecimal safetyStockQuantity = BigDecimal.ZERO;
+    @Column(name = "raw_material_cost", precision = 15, scale = 4)
+    private BigDecimal rawMaterialCost = BigDecimal.ZERO;
+
+    @Builder.Default
+    @Column(name = "production_cost", precision = 15, scale = 4)
+    private BigDecimal productionCost = BigDecimal.ZERO;
 
     @Builder.Default
     @Column(name = "standard_cost", precision = 15, scale = 4)
     private BigDecimal standardCost = BigDecimal.ZERO;
+
+    @Builder.Default
+    @Column(name = "benchmark_selling_price", precision = 15, scale = 4)
+    private BigDecimal benchmarkSellingPrice = BigDecimal.ZERO;
+
+    @Column(name = "raw_materials_description", length = 255)
+    private String rawMaterialsDescription;
+
+    @Builder.Default
+    @Column(name = "safety_stock_quantity", precision = 15, scale = 4)
+    private BigDecimal safetyStockQuantity = BigDecimal.ZERO;
 
     @Builder.Default
     @Column(name = "is_active", nullable = false)

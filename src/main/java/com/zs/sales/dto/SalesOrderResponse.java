@@ -26,6 +26,10 @@ public class SalesOrderResponse {
     private UnitOfMeasure unit;
     private BigDecimal unitPrice;
     private BigDecimal totalAmount;
+    private BigDecimal unitCost;
+    private BigDecimal totalCost;
+    private BigDecimal grossProfit;
+    private BigDecimal profitMarginPercentage;
     private SalesOrderStatus status;
     private LocalDateTime createdAt;
 }

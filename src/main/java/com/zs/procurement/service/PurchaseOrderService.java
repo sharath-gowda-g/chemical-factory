@@ -71,7 +71,7 @@ public class PurchaseOrderService {
                 .orderDate(orderDate)
                 .expectedDeliveryDate(expectedDeliveryDate)
                 .status(PurchaseOrderStatus.APPROVED)
-                .currency(request.getCurrency() != null ? request.getCurrency().trim().toUpperCase() : "USD")
+                .currency("INR")
                 .notes(request.getNotes())
                 .build();
 

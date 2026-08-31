@@ -103,8 +103,6 @@ public class CustomerService {
                 .phone(c.getPhone())
                 .address(c.getAddress())
                 .isActive(c.getIsActive())
-                .createdAt(c.getCreatedAt())
-                .updatedAt(c.getUpdatedAt())
                 .build();
     }
 }

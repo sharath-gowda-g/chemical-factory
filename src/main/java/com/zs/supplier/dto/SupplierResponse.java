@@ -21,7 +21,6 @@ public class SupplierResponse {
     private String email;
     private String phone;
     private String address;
-    private Boolean isApproved;
     private Boolean isActive;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

@@ -22,6 +22,7 @@ public class MaterialLotResponse {
     private String lotNumber;
     private String productCode;
     private BigDecimal quantity;
+    private BigDecimal unitCost;
     private UnitOfMeasure unit;
     private LotStatus status;
     private String location;

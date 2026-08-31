@@ -80,4 +80,18 @@ public class SalesOrderController {
         List<SalesOrderResponse> response = salesOrderService.getAllSalesOrders();
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
+
+    /**
+     * Fulfills and dispatches a confirmed sales order.
+     * Consumes physical inventory from available released chemical lots using FIFO.
+     *
+     * @param id The sales order ID.
+     * @return ApiResponse containing the updated SalesOrderResponse.
+     */
+    @PostMapping("/{id}/deliver")
+    @Operation(summary = "Deliver and dispatch sales order, deducting warehouse lot inventory")
+    public ResponseEntity<ApiResponse<SalesOrderResponse>> deliverSalesOrder(@PathVariable Long id) {
+        SalesOrderResponse response = salesOrderService.deliverSalesOrder(id);
+        return ResponseEntity.ok(ApiResponse.ok(response, "Sales order dispatched and delivered successfully. Inventory deducted."));
+    }
 }
