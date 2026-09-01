@@ -27,4 +27,6 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
      * @return Optional containing the Product if found.
      */
     Optional<Product> findByCode(String code);
+
+    java.util.List<Product> findByIsActiveTrue();
 }

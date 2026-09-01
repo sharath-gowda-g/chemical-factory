@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>Sign In & Registration — Chemical Factory</title>
+    <link rel="stylesheet" href="css/style.css?v=40">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: var(--bg-main, #0c0e12);
+            margin: 0;
+            padding: 24px 16px;
+            font-family: 'Inter', sans-serif;
+            box-sizing: border-box;
+        }
+        .auth-card {
+            width: 100%;
+            max-width: 440px;
+            background: var(--bg-surface, #14171f);
+            border: 1px solid var(--border-color, #282e3c);
+            border-radius: 12px;
+            padding: 32px 28px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
+        }
+        .auth-header {
+            margin-bottom: 24px;
+            text-align: center;
+        }
+        .auth-title {
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: var(--text-primary, #f9fafb);
+            margin: 0 0 6px 0;
+            letter-spacing: -0.02em;
+        }
+        .auth-subtitle {
+            font-size: 0.88rem;
+            color: var(--text-muted, #9ca3af);
+            margin: 0;
+        }
+        .tab-switch {
+            display: flex;
+            background: var(--bg-card, #1a1e27);
+            border: 1px solid var(--border-color, #282e3c);
+            border-radius: 8px;
+            padding: 4px;
+            margin-bottom: 24px;
+            gap: 4px;
+        }
+        .tab-btn {
+            flex: 1;
+            padding: 8px 12px;
+            background: transparent;
+            border: none;
+            color: var(--text-muted, #9ca3af);
+            font-size: 0.88rem;
+            font-weight: 500;
+            cursor: pointer;
+            border-radius: 6px;
+            transition: all 0.2s;
+        }
+        .tab-btn.active {
+            background: var(--bg-surface, #14171f);
+            color: #10b981;
+            font-weight: 600;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+        }
+        .form-group {
+            margin-bottom: 16px;
+        }
+        .form-group label {
+            display: block;
+            font-size: 0.82rem;
+            font-weight: 500;
+            color: var(--text-secondary, #9ca3af);
+            margin-bottom: 6px;
+        }
+        .form-group input, .form-group select {
+            width: 100%;
+            padding: 10px 14px;
+            background: var(--bg-card, #1a1e27);
+            border: 1px solid var(--border-color, #282e3c);
+            border-radius: 6px;
+            color: var(--text-primary, #f9fafb);
+            font-size: 0.92rem;
+            font-family: inherit;
+            box-sizing: border-box;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .form-group input:focus, .form-group select:focus {
+            outline: none;
+            border-color: #10b981;
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+        }
+        .otp-input {
+            font-family: 'JetBrains Mono', monospace !important;
+            font-size: 1.6rem !important;
+            letter-spacing: 12px !important;
+            text-align: center !important;
+            padding: 12px !important;
+            font-weight: 700 !important;
+        }
+        .btn-submit {
+            width: 100%;
+            padding: 12px;
+            background: #10b981;
+            color: #ffffff;
+            border: none;
+            border-radius: 6px;
+            font-size: 0.95rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.2s, opacity 0.2s;
+            margin-top: 8px;
+        }
+        .btn-submit:hover {
+            background: #059669;
+        }
+        .btn-submit:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        .alert {
+            padding: 10px 14px;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            margin-bottom: 18px;
+            display: none;
+            line-height: 1.4;
+        }
+        .alert-error {
+            background: rgba(239, 68, 68, 0.12);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: #f87171;
+        }
+        .alert-success {
+            background: rgba(16, 185, 129, 0.12);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            color: #34d399;
+        }
+        .otp-timer {
+            text-align: center;
+            font-size: 0.82rem;
+            color: var(--text-muted, #9ca3af);
+            margin-top: 14px;
+        }
+        .otp-resend {
+            color: #10b981;
+            cursor: pointer;
+            text-decoration: underline;
+            background: none;
+            border: none;
+            font-size: inherit;
+            padding: 0;
+        }
+        .otp-resend:disabled {
+            color: var(--text-muted);
+            cursor: not-allowed;
+            text-decoration: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="auth-card">
+        <div class="auth-header">
+            <h1 class="auth-title">Chemical-Factory</h1>
+            <p class="auth-subtitle" id="authSubtitle">Sign in to your enterprise account</p>
+        </div>
+
+        <div id="authAlert" class="alert"></div>
+
+        <!-- Tab Switcher -->
+        <div class="tab-switch" id="authTabSwitch">
+            <button type="button" class="tab-btn active" id="tabBtnLogin" onclick="switchView('login')">Sign In</button>
+            <button type="button" class="tab-btn" id="tabBtnRegister" onclick="switchView('register')">Create Account</button>
+        </div>
+
+        <!-- VIEW 1: LOGIN FORM -->
+        <form id="formLogin">
+            <div class="form-group">
+                <label for="loginUsername">Email Address</label>
+                <input type="email" id="loginUsername" placeholder="name@company.com" required autofocus autocomplete="username">
+            </div>
+
+            <div class="form-group">
+                <label for="loginPassword">Password</label>
+                <input type="password" id="loginPassword" placeholder="Password" required autocomplete="current-password">
+            </div>
+
+            <button type="submit" id="btnLoginSubmit" class="btn-submit">Sign In</button>
+        </form>
+
+        <!-- VIEW 2: REGISTRATION FORM -->
+        <form id="formRegister" style="display: none;">
+            <div class="form-group">
+                <label for="regFullName">Full Name</label>
+                <input type="text" id="regFullName" placeholder="e.g. John Doe" required>
+            </div>
+
+            <div class="form-group">
+                <label for="regEmail">Corporate Email</label>
+                <input type="email" id="regEmail" placeholder="e.g. procurement@company.com" required>
+            </div>
+
+            <div class="form-group">
+                <label for="regPassword">Password (Min 6 characters)</label>
+                <input type="password" id="regPassword" placeholder="Create a secure password" minlength="6" required>
+            </div>
+
+            <div class="form-group">
+                <label for="regCompanyName">Company / Organization Name</label>
+                <input type="text" id="regCompanyName" placeholder="e.g. Apex Pharma Labs">
+            </div>
+
+            <div class="form-group">
+                <label for="regRole">Account Type</label>
+                <select id="regRole" required>
+                    <option value="ROLE_CUSTOMER">B2B Customer (Place & Track Chemical Demands)</option>
+                    <option value="ROLE_MANUFACTURER">Factory Operations (Production, MRP, QC & Costing)</option>
+                </select>
+            </div>
+
+            <button type="submit" id="btnRegisterSubmit" class="btn-submit">Send Verification Code</button>
+        </form>
+
+        <!-- VIEW 3: OTP VERIFICATION -->
+        <form id="formOtp" style="display: none;">
+            <div style="text-align: center; margin-bottom: 20px;">
+                <p style="color: var(--text-secondary); font-size: 0.88rem; margin: 0 0 6px 0;">
+                    We sent a 6-digit verification code to:
+                </p>
+                <strong id="otpTargetEmail" style="color: #10b981; font-family: 'JetBrains Mono', monospace; font-size: 0.95rem;"></strong>
+            </div>
+
+            <div class="form-group">
+                <label for="otpCode" style="text-align: center;">Enter 6-Digit Code</label>
+                <input type="text" id="otpCode" class="otp-input" placeholder="••••••" maxlength="6" pattern="[0-9]{6}" required autofocus autocomplete="one-time-code">
+            </div>
+
+            <button type="submit" id="btnVerifySubmit" class="btn-submit">Verify & Sign In</button>
+
+            <div class="otp-timer">
+                <span id="timerText">Code expires in: <strong id="timerCountdown">05:00</strong></span>
+                <br>
+                <button type="button" id="btnResendOtp" class="otp-resend" onclick="handleResendOtp()" style="margin-top: 8px;">Resend Code</button>
+            </div>
+
+            <div style="text-align: center; margin-top: 16px;">
+                <button type="button" class="otp-resend" onclick="switchView('login')" style="font-size: 0.82rem; color: var(--text-muted);">Back to Sign In</button>
+            </div>
+        </form>
+    </div>
+
+    <script>
+        let currentEmail = '';
+        let timerInterval = null;
+
+        // Auto-redirect if already authenticated
+        (function() {
+            const token = localStorage.getItem('chemical_factory_jwt_token');
+            const userStr = localStorage.getItem('chemical_factory_jwt_user');
+            if (token && userStr) {
+                try {
+                    const user = JSON.parse(userStr);
+                    if (user.role === 'ROLE_CUSTOMER') {
+                        window.location.href = '/customer-portal.html';
+                    } else {
+                        window.location.href = '/index.html';
+                    }
+                } catch (e) {}
+            }
+        })();
+
+        function showAlert(msg, type = 'error') {
+            const alert = document.getElementById('authAlert');
+            alert.className = `alert alert-${type}`;
+            alert.innerText = msg;
+            alert.style.display = 'block';
+        }
+
+        function clearAlert() {
+            const alert = document.getElementById('authAlert');
+            alert.style.display = 'none';
+        }
+
+        function switchView(view) {
+            clearAlert();
+            clearInterval(timerInterval);
+
+            const tabSwitch = document.getElementById('authTabSwitch');
+            const tabBtnLogin = document.getElementById('tabBtnLogin');
+            const tabBtnRegister = document.getElementById('tabBtnRegister');
+
+            const formLogin = document.getElementById('formLogin');
+            const formRegister = document.getElementById('formRegister');
+            const formOtp = document.getElementById('formOtp');
+            const subtitle = document.getElementById('authSubtitle');
+
+            if (view === 'login') {
+                tabSwitch.style.display = 'flex';
+                tabBtnLogin.classList.add('active');
+                tabBtnRegister.classList.remove('active');
+                formLogin.style.display = 'block';
+                formRegister.style.display = 'none';
+                formOtp.style.display = 'none';
+                subtitle.innerText = 'Sign in to your enterprise account';
+            } else if (view === 'register') {
+                tabSwitch.style.display = 'flex';
+                tabBtnLogin.classList.remove('active');
+                tabBtnRegister.classList.add('active');
+                formLogin.style.display = 'none';
+                formRegister.style.display = 'block';
+                formOtp.style.display = 'none';
+                subtitle.innerText = 'Register a new customer or factory account';
+            } else if (view === 'otp') {
+                tabSwitch.style.display = 'none';
+                formLogin.style.display = 'none';
+                formRegister.style.display = 'none';
+                formOtp.style.display = 'block';
+                subtitle.innerText = 'Email OTP Verification';
+                document.getElementById('otpTargetEmail').innerText = currentEmail;
+                document.getElementById('otpCode').value = '';
+                document.getElementById('otpCode').focus();
+                startCountdown(300);
+            }
+        }
+
+        function startCountdown(seconds) {
+            clearInterval(timerInterval);
+            let remaining = seconds;
+            const display = document.getElementById('timerCountdown');
+            const resendBtn = document.getElementById('btnResendOtp');
+            resendBtn.disabled = true;
+
+            function updateDisplay() {
+                const m = Math.floor(remaining / 60);
+                const s = remaining % 60;
+                display.innerText = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                if (remaining <= 0) {
+                    clearInterval(timerInterval);
+                    resendBtn.disabled = false;
+                    display.innerText = '00:00 (Expired)';
+                }
+                remaining--;
+            }
+
+            updateDisplay();
+            timerInterval = setInterval(updateDisplay, 1000);
+        }
+
+        // --- SUBMIT 1: LOGIN ---
+        document.getElementById('formLogin').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            clearAlert();
+            const email = document.getElementById('loginUsername').value.trim();
+            const password = document.getElementById('loginPassword').value;
+            const btn = document.getElementById('btnLoginSubmit');
+
+            btn.disabled = true;
+            btn.innerText = 'Signing in...';
+
+            try {
+                const res = await fetch('/api/v1/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, password })
+                });
+
+                const json = await res.json();
+                if (!res.ok) {
+                    // Check if error is unverified email
+                    if (json.message && json.message.toLowerCase().includes('not verified')) {
+                        currentEmail = email;
+                        switchView('otp');
+                        showAlert('Please verify the OTP code sent to your email.', 'success');
+                        return;
+                    }
+                    throw new Error(json.message || 'Invalid username or password.');
+                }
+
+                const data = json.data;
+                localStorage.setItem('chemical_factory_jwt_token', data.accessToken);
+                localStorage.setItem('chemical_factory_jwt_user', JSON.stringify(data));
+
+                if (data.role === 'ROLE_CUSTOMER') {
+                    window.location.href = '/customer-portal.html';
+                } else {
+                    window.location.href = '/index.html';
+                }
+            } catch (err) {
+                showAlert(err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Sign In';
+            }
+        });
+
+        // --- SUBMIT 2: REGISTRATION ---
+        document.getElementById('formRegister').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            clearAlert();
+
+            const fullName = document.getElementById('regFullName').value.trim();
+            const email = document.getElementById('regEmail').value.trim();
+            const password = document.getElementById('regPassword').value;
+            const companyName = document.getElementById('regCompanyName').value.trim();
+            const role = document.getElementById('regRole').value;
+            const btn = document.getElementById('btnRegisterSubmit');
+
+            btn.disabled = true;
+            btn.innerText = 'Sending Code...';
+
+            try {
+                const res = await fetch('/api/v1/auth/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ fullName, email, password, companyName, role })
+                });
+
+                const json = await res.json();
+                if (!res.ok) {
+                    throw new Error(json.message || 'Registration failed.');
+                }
+
+                currentEmail = email;
+                switchView('otp');
+                showAlert(`Verification code sent to ${email}. Please check your inbox.`, 'success');
+            } catch (err) {
+                showAlert(err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Send Verification Code';
+            }
+        });
+
+        // --- SUBMIT 3: VERIFY OTP ---
+        document.getElementById('formOtp').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            clearAlert();
+
+            const otpCode = document.getElementById('otpCode').value.trim();
+            const btn = document.getElementById('btnVerifySubmit');
+
+            if (otpCode.length !== 6) {
+                showAlert('Please enter a 6-digit numeric verification code.');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerText = 'Verifying...';
+
+            try {
+                const res = await fetch('/api/v1/auth/verify-otp', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: currentEmail, otpCode })
+                });
+
+                const json = await res.json();
+                if (!res.ok) {
+                    throw new Error(json.message || 'Invalid or expired OTP code.');
+                }
+
+                const data = json.data;
+                localStorage.setItem('chemical_factory_jwt_token', data.accessToken);
+                localStorage.setItem('chemical_factory_jwt_user', JSON.stringify(data));
+
+                showAlert('Email verified! Redirecting to your portal...', 'success');
+
+                setTimeout(() => {
+                    if (data.role === 'ROLE_CUSTOMER') {
+                        window.location.href = '/customer-portal.html';
+                    } else {
+                        window.location.href = '/index.html';
+                    }
+                }, 1000);
+
+            } catch (err) {
+                showAlert(err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Verify & Sign In';
+            }
+        });
+
+        // --- RESEND OTP ---
+        async function handleResendOtp() {
+            clearAlert();
+            const resendBtn = document.getElementById('btnResendOtp');
+            resendBtn.disabled = true;
+            resendBtn.innerText = 'Sending...';
+
+            try {
+                const res = await fetch('/api/v1/auth/resend-otp', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: currentEmail, otpType: 'REGISTRATION' })
+                });
+
+                const json = await res.json();
+                if (!res.ok) {
+                    throw new Error(json.message || 'Failed to resend OTP.');
+                }
+
+                startCountdown(300);
+                showAlert(`Fresh verification code sent to ${currentEmail}. Please check your inbox.`, 'success');
+            } catch (err) {
+                showAlert(err.message);
+                resendBtn.disabled = false;
+            } finally {
+                resendBtn.innerText = 'Resend Code';
+            }
+        }
+    </script>
+</body>
+</html>

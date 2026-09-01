@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>Customer Procurement Portal — Chemical-Factory</title>
+    <link rel="stylesheet" href="css/style.css?v=30">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        .portal-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 32px 20px;
+        }
+        .portal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-bottom: 24px;
+            border-bottom: 1px solid var(--border-color);
+            margin-bottom: 32px;
+        }
+        .portal-badge {
+            background: rgba(16, 185, 129, 0.12);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            padding: 4px 12px;
+            border-radius: 9999px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            display: inline-block;
+            margin-bottom: 6px;
+        }
+        .portal-hero {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 32px;
+            margin-bottom: 32px;
+            box-shadow: var(--shadow-md);
+        }
+        .portal-grid {
+            display: grid;
+            grid-template-columns: 1.2fr 1fr;
+            gap: 28px;
+        }
+        @media (max-width: 900px) {
+            .portal-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        .quote-box {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 20px;
+            margin-top: 20px;
+        }
+        .quote-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+            border-bottom: 1px dashed var(--border-color);
+            font-size: 0.9rem;
+        }
+        .quote-row:last-child {
+            border-bottom: none;
+            padding-top: 14px;
+            font-size: 1.1rem;
+            font-weight: 700;
+        }
+        .catalog-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 16px;
+            margin-bottom: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: all 0.2s ease;
+            cursor: pointer;
+        }
+        .catalog-card:hover {
+            border-color: #10b981;
+            background: var(--bg-hover);
+            transform: translateY(-1px);
+        }
+        .catalog-card.active {
+            border-color: #10b981;
+            background: rgba(16, 185, 129, 0.08);
+        }
+    </style>
+</head>
+<body>
+    <!-- Toast Container -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <div class="portal-container">
+        <!-- Top Bar -->
+        <header class="portal-header">
+            <div>
+                <span class="portal-badge">B2B Customer Procurement Portal</span>
+                <h1 style="font-size: 1.6rem; font-weight: 700; color: var(--text-primary); margin: 0;">Chemical-Factory Direct</h1>
+            </div>
+            <div id="customerAuthHeader" style="display: flex; align-items: center; gap: 12px;">
+                <div id="customerLoggedInInfo" style="display: none; text-align: right;">
+                    <div id="customerNameDisplay" style="font-weight: 600; color: var(--text-primary); font-size: 0.95rem;">Apex Pharma Labs</div>
+                    <div id="customerEmailDisplay" style="font-size: 0.8rem; color: var(--text-muted);">customer@apexpharma.com</div>
+                </div>
+                <button id="btnCustomerLogout" class="btn btn-outline btn-sm" onclick="portal.logout()" style="display: none; padding: 6px 12px;">
+                    Logout
+                </button>
+            </div>
+        </header>
+
+        <!-- Hero Section -->
+        <div class="portal-hero">
+            <h2 style="font-size: 1.35rem; font-weight: 700; color: #fff; margin-bottom: 8px;">Direct Manufacturer Chemical Supply</h2>
+            <p style="color: var(--text-muted); font-size: 0.95rem; margin: 0; line-height: 1.5;">
+                Place production purchase demands directly to the chemical synthesis plant. All batches include certified Laboratory Quality Assays (COA), full lot genealogy, and scheduled logistics fulfillment.
+            </p>
+        </div>
+
+        <div class="portal-grid">
+            <!-- Left: Order Placement Form -->
+            <div class="card" style="padding: 24px;">
+                <h3 style="font-size: 1.15rem; font-weight: 600; margin-bottom: 6px;">1. Place Chemical Purchase Order</h3>
+                <p class="section-subtitle" style="margin-bottom: 20px;">Provide your corporate credentials and required chemical volume</p>
+
+                <form id="portalOrderForm">
+                    <div class="form-group">
+                        <label>Company / Organization Name <span class="required">*</span></label>
+                        <input type="text" id="pCompanyName" placeholder="e.g. Apex Pharma Labs Pvt Ltd" required>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>GST Number (GSTIN) <span class="required">*</span></label>
+                            <input type="text" id="pGstNumber" placeholder="e.g. 29ABCDE1234F1Z5" required maxlength="20" style="text-transform: uppercase; font-family: 'JetBrains Mono', monospace;">
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Corporate Contact Email <span class="required">*</span></label>
+                            <input type="email" id="pEmail" placeholder="procurement@apexpharma.com" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Contact Phone</label>
+                            <input type="tel" id="pPhone" placeholder="+91 98765 43210">
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Delivery Plant / SEZ Address</label>
+                            <input type="text" id="pAddress" placeholder="Plot 42, Biotech Park, Bengaluru">
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-top: 10px;">
+                        <label>Select Manufactured Chemical <span class="required">*</span></label>
+                        <select id="pProductId" required style="font-weight: 500; font-size: 0.95rem;"></select>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Order Volume / Quantity <span class="required">*</span></label>
+                        <div style="display: flex; gap: 10px; align-items: center;">
+                            <input type="number" id="pQuantity" value="500" min="1" step="any" required style="font-size: 1.1rem; font-weight: 600; font-family: 'JetBrains Mono', monospace;">
+                            <span id="pUnitLabel" style="font-weight: 600; color: var(--text-muted); font-size: 1rem; min-width: 60px;">Liters</span>
+                        </div>
+                    </div>
+
+                    <!-- Live Quotation Calculation Box -->
+                    <div class="quote-box">
+                        <div class="quote-row">
+                            <span style="color: var(--text-muted);">Benchmark Factory Price</span>
+                            <strong id="qUnitPrice" style="font-family: 'JetBrains Mono', monospace;">₹0.00</strong>
+                        </div>
+                        <div class="quote-row">
+                            <span style="color: var(--text-muted);">Ordered Volume</span>
+                            <strong id="qQuantity" style="font-family: 'JetBrains Mono', monospace;">0</strong>
+                        </div>
+                        <div class="quote-row">
+                            <span style="color: #34d399;">Estimated Order Total</span>
+                            <strong id="qTotalAmount" style="color: #34d399; font-size: 1.25rem; font-family: 'JetBrains Mono', monospace;">₹0.00</strong>
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-top: 16px;">
+                        <label>Special Delivery / Handling Notes (Optional)</label>
+                        <input type="text" id="pNotes" placeholder="e.g. Standard drum delivery, Certificate of Analysis required">
+                    </div>
+
+                    <button type="submit" id="btnSubmitOrder" class="btn btn-primary full-width" style="padding: 14px; font-size: 1.05rem; font-weight: 600; margin-top: 14px;">
+                        Submit Purchase Demand to Factory
+                    </button>
+                </form>
+            </div>
+
+            <!-- Right: Available Chemical Catalog & Live Status -->
+            <div>
+                <div class="card" style="padding: 24px; margin-bottom: 24px;">
+                    <h3 style="font-size: 1.15rem; font-weight: 600; margin-bottom: 6px;">2. Available Chemical Catalog</h3>
+                    <p class="section-subtitle" style="margin-bottom: 16px;">Live products with benchmark pricing and quality specifications</p>
+
+                    <div id="catalogListContainer">
+                        <p class="text-muted text-center" style="padding: 20px;">Loading factory catalog...</p>
+                    </div>
+                </div>
+
+                <!-- Recent Confirmation Slip -->
+                <div id="orderConfirmationCard" class="card" style="padding: 24px; display: none; border-color: rgba(52, 211, 153, 0.4); background: rgba(16, 185, 129, 0.04);">
+                    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
+                        <div style="background: rgba(52, 211, 153, 0.2); color: #34d399; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 700;">OK</div>
+                        <div>
+                            <h4 style="margin: 0; color: #34d399; font-weight: 700;">Order Confirmed & Sent to Plant</h4>
+                            <span id="confOrderNumber" class="mono" style="font-weight: 700; color: var(--text-primary); font-size: 0.95rem;">SO-XXXX</span>
+                        </div>
+                    </div>
+                    <p style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 14px; line-height: 1.4;">
+                        Your demand has been scheduled in the factory operations engine. Factory technicians will evaluate raw material inventory, allocate released lots, and coordinate logistics delivery.
+                    </p>
+                    <div style="background: var(--bg-card); border: 1px solid var(--border-color); padding: 12px 16px; border-radius: var(--radius-md); font-size: 0.88rem;">
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+                            <span style="color: var(--text-muted);">Company:</span>
+                            <strong id="confCompanyName">—</strong>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+                            <span style="color: var(--text-muted);">GSTIN:</span>
+                            <strong id="confGst">—</strong>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+                            <span style="color: var(--text-muted);">Chemical & Volume:</span>
+                            <strong id="confProductQty">—</strong>
+                        </div>
+                        <div style="display: flex; justify-content: space-between;">
+                            <span style="color: var(--text-muted);">Total Order Value:</span>
+                            <strong id="confTotal" style="color: #34d399;">₹0.00</strong>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Portal Logic -->
+    <script src="js/portal.js?v=4"></script>
+</body>
+</html>
