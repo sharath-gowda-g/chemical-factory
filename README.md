@@ -1,0 +1,393 @@
+# Chemical-Factory
+
+### Chemical Manufacturing & Enterprise Resource Operations Platform
+
+[![Java](https://img.shields.io/badge/Java-17-orange.svg)](https://www.oracle.com/java/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.4-brightgreen.svg)](https://spring.io/projects/spring-boot)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20Alpine-blue.svg)](https://www.postgresql.org/)
+[![JaCoCo Coverage](https://img.shields.io/badge/Coverage->93%25-success.svg)](build/reports/jacoco/test/html/index.html)
+[![License](https://img.shields.io/badge/License-Proprietary-red.svg)]()
+
+---
+
+## 1. Executive Summary & Product Vision
+
+**Chemical-Factory** is a purpose-built, production-grade operational backend and management platform engineered specifically for chemical manufacturing plants. Unlike generic, bloated enterprise ERP systems designed for generic commercial retail or assembly-line discrete manufacturing, Chemical-Factory is designed from the ground up around the strict physical, chemical, laboratory, and financial realities of chemical processing.
+
+### Why Chemical Manufacturing Requires a Dedicated Platform
+* **Strict Quality Isolation (Quarantine Gate)**: In a chemical plant, raw materials can never go directly to production. Unverified chemicals can contaminate reactors, ruin bulk batches, damage equipment, or trigger catastrophic safety hazards. Every incoming material must physically and logically enter **`QUARANTINE`** until certified by QC chemists.
+* **Analytical Testing & COA Generation**: Acceptance is not a simple physical count. It requires analytical assays: purity percentages, pH measurements, appearance, and the official issuance of a **Certificate of Analysis (COA)** before a single liter or kilogram is released.
+* **Physical Chemical Lot Genealogy**: Every delivery receives an internal tracked chemical lot number (`LOT-...`), linked to the supplier purchase order, external vendor batch, and storage zone.
+* **Shelf Life & Hazardous Expiry Management**: Chemicals degrade, decompose, or become volatile over time. Expired lots must be automatically locked out of inventory, separated from available stock, and blocked from production consumption or customer dispatch.
+* **Multi-Tier FIFO Landed Costing & Yield Economics**: Chemical manufacturing margins fluctuate with raw material feedstock pricing and reactor conversion energy costs. The system computes granular, multi-tier Cost of Goods Sold (COGS) based on First-In, First-Out (FIFO) lot depletion and chemical synthesis conversion costs.
+
+---
+
+## 2. Core Operational Lifecycle (The 8-Step Shop-Floor Flow)
+
+The platform enforces a lean, 8-step end-to-end chemical manufacturing and fulfillment lifecycle:
+
+```mermaid
+flowchart TD
+    A["1. Customer Demand Intake\n(B2B Portal / Direct Sales Order)"] --> B["2. Order Confirmation\n(SO-XXXX Created in INR ₹)"]
+    B --> C["3. Material Requirement Planning (MRP)\n(Calculate Stock Shortage vs Demand)"]
+    C --> D["4. Procurement Purchase Order\n(Approved Raw Material Supplier)"]
+    D --> E["5. Direct Receiving into Quarantine\n(LOT-CHEM-... Generated, Status: QUARANTINE)"]
+    E --> F["6. Lab Analytical Testing\n(Chemist measures Purity % & pH Value)"]
+    F --> G["7. Quality Release & COA\n(Status: RELEASED, COA Generated, Warehouse Bay)"]
+    G --> H["8. Dispatch & FIFO Inventory Deduction\n(Fulfill SO, Realize Gross Profit, Close Deal)"]
+```
+
+### Detailed Operational Step-by-Step Breakdown
+
+| Step | Operation | Key Action & System Behavior | State Transition |
+| :--- | :--- | :--- | :--- |
+| **1** | **Customer Demand** | B2B client submits chemical demand via Self-Service Portal (`/customer-portal.html`) or Sales desk. | Client registered or matched by GSTIN. |
+| **2** | **Sales Order Intake** | Sales order registered (`POST /api/v1/sales-orders`) with ordered quantity and agreed unit selling price. | `SalesOrder: CONFIRMED` |
+| **3** | **MRP Shortage Check** | MRP engine evaluates physical released warehouse stock against the order (`GET /api/v1/material-requirements/{id}`). | If `Demand > Available Stock`, auto-creates `MaterialRequirement` in `PURCHASE_REQUISITION_RAISED`. |
+| **4** | **Procurement PO** | Factory raises purchase order (`POST /api/v1/purchase-orders`) with raw material supplier at current market feedstock price. | `PurchaseOrder: APPROVED` |
+| **5** | **Quarantine Receiving** | Bay operator receives shipment (`POST /api/v1/inventory/receive`). Assigns manufacturer expiry date and generates `LOT-<PRODUCT>-<PO_NUM>`. | `PurchaseOrder: RECEIVED`<br>`MaterialLot: QUARANTINE` |
+| **6** | **Lab QC Inspection** | QC Chemist samples quarantined lot, measures purity % and pH value (`POST /api/v1/qc-inspections`). | `QualityInspection: PASSED` (or `REJECTED`) |
+| **7** | **COA Issuance & Release** | System issues unique Certificate of Analysis (`COA-QC-...`), moves lot to Main Chemical Warehouse, and increases available stock. | `MaterialLot: RELEASED` |
+| **8** | **Dispatch & Realization** | Order fulfillment (`POST /api/v1/sales-orders/{id}/deliver`) consumes warehouse lots via FIFO, deducts physical stock, realizes P&L, and closes MRP. | `MaterialLot: CONSUMED`<br>`SalesOrder: DELIVERED`<br>`MaterialRequirement: STOCK_ALLOCATED` |
+
+---
+
+## 3. Financial & Costing Engine: Deep Mathematical Model
+
+Chemical-Factory features an institutional-grade financial engine in the `com.zs.costing` package. All financial computations are conducted in **Indian Rupees (₹ / INR)** using exact `BigDecimal` arithmetic with `RoundingMode.HALF_UP`.
+
+### 3.1. Cost of Goods Sold (COGS) Formula
+
+The true cost of a manufactured chemical product is not merely the purchase price of the raw feedstock. It comprises the landed raw material lot acquisition cost plus the reactor conversion cost (energy, catalysts, labor, and reaction overhead):
+
+$$\text{Total COGS} = \sum (\text{Allocated Lot Quantity} \times \text{Lot Raw Material Unit Cost}) + (\text{Ordered Quantity} \times \text{Reactor Production Cost})$$
+
+$$\text{Blended Unit Cost} = \frac{\text{Total COGS}}{\text{Ordered Quantity}}$$
+
+$$\text{Total Revenue} = \text{Ordered Quantity} \times \text{Unit Selling Price}$$
+
+$$\text{Gross Profit} = \text{Total Revenue} - \text{Total COGS}$$
+
+$$\text{Profit Margin \%} = \left( \frac{\text{Gross Profit}}{\text{Total Revenue}} \right) \times 100$$
+
+### 3.2. Multi-Tier FIFO Allocation Engine
+
+When fulfilling a sales order, the factory may have partial inventory in the warehouse purchased at past rates, while the remainder must be procured at current supplier rates. The `ProfitCalculationService` breaks order fulfillment into discrete, auditable financial tiers:
+
+1. **Tier 1: Warehouse Ready Stock (FIFO)**: Deducted from existing unexpired `RELEASED` lots in ascending order of receipt timestamp (`createdAt ASC`). Cost is based on the specific lot's historical landed purchase order rate.
+2. **Tier 2: Pipeline Quarantine Lots**: Quarantined lots currently undergoing lab assay testing.
+3. **Tier 3: Shortage Replenishment**: The shortfall that must be procured via new Purchase Orders, priced at benchmark raw material replacement cost + reactor conversion cost.
+
+#### Concrete Financial Walkthrough Example
+
+Assume a customer orders **500 Liters** of **Hydrochloric Acid 37% (CHEM-HCL-37)** at a selling price of **₹18.00/L**:
+* Reactor Conversion Cost: **₹4.00/L**
+* **Warehouse Stock**: 100 Liters available from Lot `LOT-CHEM-HCL-37-PO-1001`, purchased earlier at **₹8.00/L**.
+* **Shortage**: 400 Liters must be procured via new PO at current supplier price of **₹9.00/L**.
+
+The multi-tier financial engine calculates:
+
+| Tier | Source / Allocation | Qty | Raw Mat Cost | Reactor Cost | Total Unit Cost | Tier Revenue | Tier Total Cost | Tier Gross Profit |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Tier 1** | Ready Stock (`LOT-...-1001`) | 100 L | ₹8.00 | ₹4.00 | ₹12.00 | ₹1,800.00 | ₹1,200.00 | **+₹600.00** (33.3% margin) |
+| **Tier 2** | Shortage Replenishment PO | 400 L | ₹9.00 | ₹4.00 | ₹13.00 | ₹7,200.00 | ₹5,200.00 | **+₹2,000.00** (27.8% margin) |
+| **Total** | **Blended Order Fulfillment** | **500 L** | — | — | **₹12.80/L** | **₹9,000.00** | **₹6,400.00** | **+₹2,600.00** (28.89% margin) |
+
+### 3.3. Strict Post-Dispatch Profit Realization Gate
+To prevent premature or inaccurate revenue recognition in ERP ledgers:
+* Prior to dispatch, the order displays **projected** costs and margins.
+* **Realized Gross Profit** and actual landed FIFO COGS are officially committed to the factory ledger **only when the order is physically dispatched** (`POST /api/v1/sales-orders/{id}/deliver`).
+* The system verifies lot shelf life, deducts the physical lots, and records the exact batch lot numbers onto the order's fulfillment trail.
+
+---
+
+## 4. Industrial Chemical Catalog & Reaction Specifications
+
+The platform is pre-seeded with 8 standard industrial chemicals, configured with realistic chemical synthesis routes, conversion economics, and baseline pricing:
+
+| Chemical Code | Chemical Name & Grade | Primary Synthesis / Manufacturing Route | Raw Mat Cost (₹) | Reactor Cost (₹) | Std Cost (₹) | Benchmark Sell Price (₹) | Target Margin | UOM |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`CHEM-HCL-37`** | Hydrochloric Acid 37% (Industrial) | Chlorine Gas + Hydrogen Gas Direct Synthesis ($Cl_2 + H_2 \rightarrow 2HCl$) | ₹8.00 | ₹4.00 | ₹12.00 | ₹18.00 | 33.3% | LITER |
+| **`CHEM-H2SO4-98`** | Sulfuric Acid 98% (Technical) | Elemental Sulfur + Double Contact Double Absorption (DCDA) Catalytic Oxidation | ₹14.00 | ₹6.00 | ₹20.00 | ₹28.00 | 28.6% | LITER |
+| **`CHEM-NAOH-48`** | Caustic Soda Lye 48% | Vacuum Salt Brine Membrane Chlor-Alkali Electrolysis ($2NaCl + 2H_2O \rightarrow 2NaOH + Cl_2 + H_2$) | ₹16.00 | ₹7.00 | ₹23.00 | ₹32.00 | 28.1% | KG |
+| **`CHEM-ETHANOL-99`**| Ethanol Absolute 99.9% (Pharma) | Rectified Spirit 96% Molecular Sieve Zeolite Dehydration | ₹40.00 | ₹10.00 | ₹50.00 | ₹65.00 | 23.1% | LITER |
+| **`CHEM-HNO3-68`** | Nitric Acid 68% (Reagent) | Anhydrous Ammonia Catalytic Oxidation (Ostwald Process) | ₹24.00 | ₹9.00 | ₹33.00 | ₹45.00 | 26.7% | LITER |
+| **`CHEM-NAOCL-12`** | Sodium Hypochlorite 12% | Caustic Soda Lye + Chlorine Gas Absorption ($2NaOH + Cl_2 \rightarrow NaOCl + NaCl + H_2O$) | ₹7.00 | ₹3.50 | ₹10.50 | ₹16.00 | 34.4% | LITER |
+| **`CHEM-CH3COOH-99`**| Acetic Acid Glacial 99.8% | Methanol Carbonylation with Carbon Monoxide (Monsanto/Cativa Route) | ₹30.00 | ₹10.00 | ₹40.00 | ₹55.00 | 27.3% | LITER |
+| **`CHEM-H2O2-50`** | Hydrogen Peroxide 50% (Industrial) | Anthraquinone Working Solution Catalytic Hydrogenation & Auto-Oxidation | ₹18.00 | ₹7.00 | ₹25.00 | ₹35.00 | 28.6% | LITER |
+
+---
+
+## 5. Chemical Process Safety, Quality & Expiry Controls
+
+### 5.1. Quarantine Lockdown
+When materials arrive at the unloading bay, they are assigned to the `Quarantine Warehouse Zone` with status `QUARANTINE`.
+* **Zero Premature Allocation**: Quarantined lots are strictly excluded from warehouse `availableStock`.
+* **Dispatch Barrier**: The sales dispatch engine and production allocators throw hard exceptions if an attempt is made to allocate quarantined stock.
+
+### 5.2. Analytical Lab Testing & Certificate of Analysis (COA)
+The Quality Assurance module (`com.zs.quality`) enforces analytical lab verification:
+* **Assays Recorded**: Assay Purity % (e.g. 37.2%) and Acidity/Alkalinity pH value (e.g. 1.2 or 13.5).
+* **Inspector Attribution**: The Chemist/Inspector's credentials are permanently bound to the test record.
+* **COA Generation**: Upon passing, an official COA document record (`COA-QC-...`) is generated with test metadata, date, and digital signature block.
+* **Inventory Transition**: The lot status transitions from `QUARANTINE` $\rightarrow$ `RELEASED`, and its physical location updates to `Main Chemical Warehouse Bay-1`.
+
+### 5.3. Shelf-Life Tracking & Automatic Expiry Separation
+Chemical lots possess a defined expiration date calculated from the product's shelf-life:
+* **Dynamic Expiry Evaluation**: The system evaluates `LocalDate.now()` against `expiryDate`.
+* **Expired Lot Isolation**: When a lot expires, its status dynamically shifts to `EXPIRED`. It is automatically excluded from available stock counts and moved to the `Expired Lots` ledger.
+* **Safety Lockout**: The dispatch engine explicitly blocks expired chemical lots:
+  > *"Cannot dispatch expired chemical lot LOT-CHEM-HCL-37-PO-1001 (Expired on 2026-08-15). Immediate safety quarantine required."*
+
+---
+
+## 6. Technical Architecture & System Design
+
+Chemical-Factory is built as a high-throughput, maintainable **Spring Boot Modular Monolith** adhering to Domain-Driven Design principles.
+
+```
+com.zs
+├── ChemicalFactoryApplication.java   # Spring Boot Main Entry Point
+├── auth                              # JWT Authentication, User Management, OTP & Security
+│   ├── config                        # DataInitializer (Default Seed Credentials)
+│   ├── controller                    # AuthController (/api/v1/auth)
+│   ├── dto                           # Login, Register, VerifyOtp, AuthResponse
+│   ├── enums                         # Role (ROLE_MANUFACTURER, ROLE_CUSTOMER)
+│   ├── model                         # User, OtpVerification
+│   ├── repository                    # UserRepository, OtpVerificationRepository
+│   ├── security                      # SecurityConfig, JwtTokenProvider, JwtAuthenticationFilter
+│   └── service                       # AuthService, OtpService, EmailNotificationService
+├── common                            # Core cross-cutting infrastructure
+│   ├── config                        # OpenApiConfig, WebConfig (Static resource caching)
+│   ├── enums                         # LotStatus, SalesOrderStatus, PurchaseOrderStatus, UnitOfMeasure
+│   ├── exception                     # GlobalExceptionHandler, ResourceNotFoundException, DuplicateResourceException
+│   ├── model                         # BaseEntity (Id, createdAt, updatedAt)
+│   └── response                      # ApiResponse<T> Standard Envelope
+├── costing                           # P&L Engine, Multi-Tier FIFO COGS & Margin Analysis
+│   ├── controller                    # ProfitCalculationController (/api/v1/costing)
+│   ├── dto                           # ProfitCalculationResponse, ProfitTier
+│   └── service                       # ProfitCalculationService
+├── customer                          # B2B Customer Account Management
+├── inventory                         # Raw Material Lot Receiving & Expiry Management
+├── portal                            # B2B Self-Service Client Demand Intake (/customer-portal.html)
+├── procurement                       # MRP Shortage Engine & Supplier Purchase Orders
+├── product                           # Chemical Master Catalog & Synthesis Economics
+├── quality                           # Lab QC Testing, COA Issuance, and Lot Release
+├── sales                             # Customer Sales Orders & FIFO Order Dispatch
+├── supplier                          # Raw Material Supplier Master
+└── system                            # System Reset & Diagnostic Controls
+```
+
+### Key Technical Patterns
+* **Modular Monolith**: Eliminates premature microservice distributed-transaction complexity while maintaining clean, decoupled domain packages.
+* **Stateless JWT Security**: Stateless authentication using `io.jsonwebtoken` (JJWT 0.12.6) and Spring Security 6.
+* **Strict DTO Encapsulation**: JPA entities are strictly internal to service boundaries. REST endpoints communicate via strongly typed, validated DTOs.
+* **Unified API Envelope**: Every response is wrapped in `ApiResponse<T>`:
+  ```json
+  {
+    "success": true,
+    "message": "Operation completed successfully",
+    "data": { ... },
+    "timestamp": "2026-09-11T17:30:00"
+  }
+  ```
+* **PostgreSQL in Docker**: Containerized relational database on port `5434` providing ACID transaction boundaries for multi-table inventory allocations.
+
+---
+
+## 7. User Interfaces & Client Portals
+
+The application bundles three responsive, zero-dependency modern frontends served directly from Spring Boot static resources:
+
+### 1. Plant Operations Web Console (`/index.html`)
+The comprehensive shop-floor management console for plant managers, inventory supervisors, and QC chemists:
+* **KPI Dashboard**: Real-time cards for Active Chemicals, Quarantined Lots, Warehouse Stock, Lab COA Certificates, and Realized Factory Profit (₹).
+* **Chemical Catalog & Recipes**: View synthesis equations, raw material costs, conversion costs, and stock health (`HEALTHY`, `LOW STOCK`, `OUT OF STOCK`).
+* **Customer Demand & MRP**: Live sales orders, shortage calculation badges, and one-click `+ Issue PO` shortage triggers.
+* **Quarantine Bay & QC Testing**: Inspection queue, modal for analytical purity/pH entry, and interactive printable Certificate of Analysis (COA) modal with stamp and chemist signature.
+* **P&L Costing Ledger**: Order Costing Breakdown modal displaying the exact FIFO lot allocation narrative and tier profits.
+
+### 2. B2B Customer Self-Service Portal (`/customer-portal.html`)
+A dedicated customer ordering portal:
+* Allows clients (e.g. pharmaceutical laboratories, industrial processors) to register chemical demands.
+* Auto-syncs customer identity by **Company Name**, **GSTIN**, and **Corporate Email**.
+* Auto-generates confirmed sales orders and triggers real-time MRP shortage warnings in the factory dashboard.
+
+### 3. Authentication & OTP Verification Screen (`/login.html`)
+Minimalist authentication portal:
+* **Sign In Tab**: Email and password authentication with automatic role-based redirection (Manufacturers $\rightarrow$ `/index.html`, Customers $\rightarrow$ `/customer-portal.html`).
+* **Create Account Tab**: Self-registration with 6-digit email OTP verification backed by a 5-minute security countdown timer.
+
+---
+
+## 8. REST API Reference
+
+All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
+
+### 8.1. Authentication & User Management (`/api/v1/auth`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/register` | Register new account and dispatch 6-digit email OTP. | Public |
+| `POST` | `/api/v1/auth/verify-otp` | Verify 6-digit OTP, activate account, and return JWT token. | Public |
+| `POST` | `/api/v1/auth/resend-otp` | Resend a fresh OTP verification code. | Public |
+| `POST` | `/api/v1/auth/login` | Authenticate with email/password and obtain JWT access token. | Public |
+| `GET` | `/api/v1/auth/me` | Fetch authenticated user profile and roles. | Authenticated |
+
+### 8.2. Customer Self-Service Portal (`/api/v1/customer-portal`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/customer-portal/catalog` | Get active chemical catalog for customer ordering. | Public |
+| `POST` | `/api/v1/customer-portal/orders` | Submit customer chemical demand (auto-matches GSTIN). | Public |
+
+### 8.3. Product Master Catalog (`/api/v1/products`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/products` | Register new chemical product or raw material. | Manufacturer |
+| `GET` | `/api/v1/products` | List all chemical products with real-time stock levels. | Manufacturer |
+| `GET` | `/api/v1/products/{id}` | Get chemical details by database ID. | Manufacturer |
+| `GET` | `/api/v1/products/code/{code}` | Look up chemical product by unique code. | Manufacturer |
+
+### 8.4. Customer Accounts (`/api/v1/customers`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/customers` | Register customer account (Name, GSTIN, Email, Address). | Manufacturer |
+| `GET` | `/api/v1/customers` | List all registered customer accounts. | Manufacturer |
+| `GET` | `/api/v1/customers/{id}` | Get customer account details by ID. | Manufacturer |
+
+### 8.5. Raw Material Suppliers (`/api/v1/suppliers`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/suppliers` | Register qualified chemical supplier. | Manufacturer |
+| `GET` | `/api/v1/suppliers` | List all registered suppliers. | Manufacturer |
+| `GET` | `/api/v1/suppliers/{id}` | Get supplier details by ID. | Manufacturer |
+
+### 8.6. Sales & Order Intake (`/api/v1/sales-orders`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/sales-orders` | Create customer sales order with automatic COGS calculation. | Manufacturer |
+| `GET` | `/api/v1/sales-orders` | List all customer sales orders. | Manufacturer |
+| `GET` | `/api/v1/sales-orders/{id}` | Get sales order details by ID. | Manufacturer |
+| `POST` | `/api/v1/sales-orders/{id}/deliver` | Fulfill and dispatch order via FIFO inventory deduction. | Manufacturer |
+
+### 8.7. Material Requirement Planning (`/api/v1/material-requirements`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/material-requirements/{salesOrderId}` | Calculate shortages against stock for a sales order. | Manufacturer |
+| `GET` | `/api/v1/material-requirements` | List all open material shortages requiring PO issuance. | Manufacturer |
+
+### 8.8. Procurement & Purchase Orders (`/api/v1/purchase-orders`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/purchase-orders` | Issue purchase order to supplier for shortage replenishment. | Manufacturer |
+| `GET` | `/api/v1/purchase-orders` | List all procurement purchase orders. | Manufacturer |
+| `GET` | `/api/v1/purchase-orders/{id}` | Get purchase order details by ID. | Manufacturer |
+
+### 8.9. Inventory & Chemical Lots (`/api/v1/inventory`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/inventory/receive` | Receive PO shipment into Quarantine with manufacturer expiry. | Manufacturer |
+| `GET` | `/api/v1/inventory/lots` | List all tracked chemical lots across factory zones. | Manufacturer |
+| `GET` | `/api/v1/inventory/lots/{id}` | Get chemical lot details by ID. | Manufacturer |
+| `GET` | `/api/v1/inventory/lots/expiring-soon`| List lots expiring within 30 days. | Manufacturer |
+
+### 8.10. Quality Control & COA (`/api/v1/qc-inspections`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/qc-inspections` | Record lab assay (purity %, pH), release lot, issue COA. | Manufacturer |
+| `GET` | `/api/v1/qc-inspections` | List all quality inspections performed. | Manufacturer |
+| `GET` | `/api/v1/qc-inspections/pending` | List quarantined lots awaiting lab testing. | Manufacturer |
+| `GET` | `/api/v1/qc-inspections/lot/{lotNumber}` | Retrieve QC inspection and COA by lot number. | Manufacturer |
+
+### 8.11. Costing & Profit Ledger (`/api/v1/costing`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/costing/sales-orders/{id}` | Tier-by-tier FIFO COGS and profit breakdown for order. | Manufacturer |
+| `GET` | `/api/v1/costing/sales-orders` | Complete P&L ledger across all sales orders. | Manufacturer |
+
+### 8.12. System Diagnostic & Reset (`/api/v1/system`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/system/reset` | Cleans factory operational records and resets sequences. | Manufacturer |
+
+---
+
+## 9. Getting Started & Local Setup
+
+### Prerequisites
+* **Java**: JDK 17 or higher (`java -version`)
+* **Docker**: Docker & Docker Compose (`docker compose version`)
+* **Gradle**: Handled via included Gradle Wrapper (`./gradlew`)
+
+### Step 1: Clone & Configure
+```bash
+git clone https://github.com/sharathgowda-zs/chemical-factory.git
+cd Chemical-Manufacturing
+```
+
+### Step 2: Start PostgreSQL Database Container
+The application utilizes PostgreSQL 16 running on host port `5434`:
+```bash
+docker compose up -d
+```
+Verify the container is healthy:
+```bash
+docker ps
+# CONTAINER ID   IMAGE                STATUS                   PORTS
+# ...            postgres:16-alpine   Up 5s (healthy)          0.0.0.0:5434->5432/tcp   chemical-factory-db
+```
+
+### Step 3: Run the Spring Boot Application
+```bash
+./gradlew bootRun
+```
+The application starts at `http://localhost:8080`.
+
+### Step 4: Access System Interfaces & Default Credentials
+
+| Portal | URL | Default Credentials | Role |
+| :--- | :--- | :--- | :--- |
+| **Authentication Screen** | `http://localhost:8080/login.html` | — | Login & Registration |
+| **Plant Operations Console** | `http://localhost:8080/index.html` | `admin@chemicalfactory.com` / `Admin@1234` | `ROLE_MANUFACTURER` |
+| **B2B Customer Portal** | `http://localhost:8080/customer-portal.html` | `customer@apexpharma.com` / `Customer@1234` | `ROLE_CUSTOMER` |
+| **OpenAPI / Swagger UI** | `http://localhost:8080/swagger-ui.html` | Bearer Token from `/api/v1/auth/login` | API Explorer |
+| **OpenAPI JSON Docs** | `http://localhost:8080/v3/api-docs` | — | Raw JSON Spec |
+
+---
+
+## 10. Automated Testing & Code Verification
+
+The repository is covered by an extensive suite of 26 test classes and **97 automated tests**:
+* **Unit Tests**: Full test fixtures across all controllers, services, repositories, and calculation engines without external mock dependencies.
+* **Integration Tests**: Complete end-to-end integration test (`ChemicalFactoryFlowIntegrationTest`) validating the complete 8-step lifecycle.
+* **Coverage**: JaCoCo code coverage plugin configured in `build.gradle` achieving **>93% Line Coverage** and **100% Class Coverage**.
+
+### Run Test Suite
+```bash
+./gradlew test
+```
+
+### Generate JaCoCo Code Coverage Report
+```bash
+./gradlew jacocoTestReport
+```
+View the report at `build/reports/jacoco/test/html/index.html`.
+
+---
+
+## 11. Project Roadmap & Future Evolution
+
+| Phase | Title | Scope & Objectives | Status |
+| :--- | :--- | :--- | :--- |
+| **Phase 0** | **Baseline Flow & MRP** | Core Procurement, Inventory Quarantine, Lab QC, COA, Costing & P&L Engine. | **Completed** |
+| **Phase 1** | **Formula & Recipe BOM** | Multi-component Bill of Materials, stoichiometry ratios, chemical reaction instructions. | *In Progress* |
+| **Phase 2** | **Batch Manufacturing Execution** | Reactor batch scheduling, in-process testing, output yield vs wastage analysis. | Planned |
+| **Phase 3** | **Bi-Directional Batch Genealogy**| Traceability from finished goods batch back to supplier raw material lots. | Planned |
+| **Phase 4** | **EHS & Maintenance** | Safety Data Sheet (SDS) management, reactor maintenance schedules, regulatory compliance. | Planned |
+
+---
+
+## 12. License & Intellectual Property
+
+Copyright © 2026 Chemical-Factory Platform. All rights reserved.  
+Unauthorized copying, modification, distribution, or commercial deployment of this software without explicit authorization is strictly prohibited.
