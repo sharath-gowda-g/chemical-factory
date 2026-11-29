@@ -77,8 +77,8 @@
 
         <!-- KPIs -->
         <div class="kpi-grid mb-20">
-            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Total Purchase Orders</span><span class="kpi-value" id="kpiTotal">0</span></div></div>
-            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Open (Awaiting Delivery)</span><span class="kpi-value" id="kpiOpen">0</span></div></div>
+            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Awaiting Your Answer</span><span class="kpi-value" id="kpiNew">0</span></div></div>
+            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Open (Accepted / In Transit)</span><span class="kpi-value" id="kpiOpen">0</span></div></div>
             <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Delivered &amp; Received</span><span class="kpi-value" id="kpiReceived">0</span></div></div>
             <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Open Order Value</span><span class="kpi-value" id="kpiOpenValue">₹0.00</span></div></div>
         </div>
@@ -93,9 +93,10 @@
                 <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                     <div class="btn-group" id="statusFilter">
                         <button class="btn btn-outline btn-sm active" data-status="ALL">All</button>
-                        <button class="btn btn-outline btn-sm" data-status="APPROVED">Open</button>
+                        <button class="btn btn-outline btn-sm" data-status="NEW">New</button>
+                        <button class="btn btn-outline btn-sm" data-status="OPEN">Open</button>
                         <button class="btn btn-outline btn-sm" data-status="RECEIVED">Received</button>
-                        <button class="btn btn-outline btn-sm" data-status="CANCELLED">Cancelled</button>
+                        <button class="btn btn-outline btn-sm" data-status="CLOSED">Rejected / Cancelled</button>
                     </div>
                     <div class="search-box">
                         <input type="text" id="searchPo" placeholder="Search PO # or chemical...">
@@ -134,7 +135,10 @@
                 <h3 id="poDetailTitle">Purchase Order</h3>
                 <button class="btn-close" onclick="supplierPortal.closeDetail()">&times;</button>
             </div>
-            <div class="modal-body" id="poDetailBody"></div>
+            <div class="modal-body">
+                <div id="poDetailBody"></div>
+                <div id="poActions"></div>
+            </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" onclick="supplierPortal.closeDetail()">Close</button>
             </div>
@@ -142,6 +146,6 @@
     </div>
 
     <script src="js/account.js?v=1"></script>
-    <script src="js/supplier-portal.js?v=4"></script>
+    <script src="js/supplier-portal.js?v=5"></script>
 </body>
 </html>

@@ -171,12 +171,47 @@ class DomainModelTest {
 
         @BeforeEach
         void setUp() {
-            po = PurchaseOrder.builder().poNumber("PO-1").status(PurchaseOrderStatus.APPROVED)
-                    .totalAmount(BigDecimal.ZERO).build();
+            po = PurchaseOrder.builder().poNumber("PO-1").totalAmount(BigDecimal.ZERO).build();
             acidLine = line(acid, "100", "3.00");
             sodaLine = line(soda, "40", "10.00");
             po.addLine(acidLine);
             po.addLine(sodaLine);
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.SENT);
+        }
+
+        @Test
+        @DisplayName("Supplier answers: accept needs a date not in the past; reject needs a reason; ship only after accepting")
+        void supplierAnswers() {
+            assertThatThrownBy(() -> po.accept(TODAY.minusDays(1), null, TODAY, TODAY.atStartOfDay()))
+                    .hasMessageContaining("today or later");
+            assertThatThrownBy(() -> po.markShipped(null, null, TODAY.atStartOfDay()))
+                    .hasMessageContaining("only a ACCEPTED order");
+            assertThatThrownBy(() -> po.reject(" ", TODAY.atStartOfDay())).hasMessageContaining("reason is required");
+
+            po.accept(TODAY.plusDays(2), "  ", TODAY, TODAY.atStartOfDay());
+            assertThat(po.getExpectedDeliveryDate()).isEqualTo(TODAY.plusDays(2));
+            assertThat(po.getSupplierNote()).isNull();
+            assertThatThrownBy(() -> po.reject("changed mind", TODAY.atStartOfDay()))
+                    .hasMessageContaining("only a SENT order can be rejected");
+
+            po.markShipped("KA-01-AB-1234", "2 tankers", TODAY.atStartOfDay());
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.SHIPPED);
+            assertThat(po.getShipmentReference()).isEqualTo("KA-01-AB-1234");
+            assertThatThrownBy(() -> po.cancel("too late")).hasMessageContaining("SHIPPED");
+            po.receive(acidLine, new BigDecimal("100"));
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.PARTIALLY_RECEIVED);
+        }
+
+        @Test
+        @DisplayName("A rejected order is closed: it cannot be received or answered again")
+        void rejected() {
+            po.reject("  No stock until next quarter ", TODAY.atStartOfDay());
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.REJECTED);
+            assertThat(po.getRejectionReason()).isEqualTo("No stock until next quarter");
+            assertThat(po.isOpen()).isFalse();
+            assertThatThrownBy(() -> po.receive(acidLine, BigDecimal.ONE)).hasMessageContaining("cannot be received");
+            assertThatThrownBy(() -> po.accept(TODAY, null, TODAY, TODAY.atStartOfDay()))
+                    .isInstanceOf(BusinessRuleViolationException.class);
         }
 
         private PurchaseOrderLine line(Product product, String qty, String price) {
@@ -196,10 +231,12 @@ class DomainModelTest {
         @Test
         @DisplayName("Cannot receive more than ordered; RECEIVED once every line is in")
         void receive() {
+            assertThatThrownBy(() -> po.receive(acidLine, BigDecimal.ONE)).hasMessageContaining("waiting for the supplier");
+            po.accept(TODAY.plusDays(5), null, TODAY, TODAY.atStartOfDay());
             assertThatThrownBy(() -> po.receive(acidLine, new BigDecimal("101")))
                     .hasMessageContaining("only 100 is outstanding");
             po.receive(acidLine, new BigDecimal("100"));
-            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.APPROVED);
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.PARTIALLY_RECEIVED);
             po.receive(sodaLine, new BigDecimal("40"));
             assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
             assertThatThrownBy(() -> po.receive(sodaLine, BigDecimal.ONE)).hasMessageContaining("cannot be received");
@@ -209,8 +246,9 @@ class DomainModelTest {
         @DisplayName("Cancel only before anything is received, with a reason")
         void cancel() {
             assertThatThrownBy(() -> po.cancel("")).hasMessageContaining("reason is required");
+            po.accept(TODAY.plusDays(5), null, TODAY, TODAY.atStartOfDay());
             po.receive(acidLine, BigDecimal.TEN);
-            assertThatThrownBy(() -> po.cancel("too late")).hasMessageContaining("partly received");
+            assertThatThrownBy(() -> po.cancel("too late")).hasMessageContaining("PARTIALLY_RECEIVED");
             assertThatThrownBy(() -> po.addLine(line(acid, "1", "1"))).isInstanceOf(BusinessRuleViolationException.class);
         }
     }

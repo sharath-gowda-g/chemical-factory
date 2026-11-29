@@ -13,6 +13,7 @@ Chemical-Factory stores its data in **PostgreSQL 16**. The schema is owned by **
 | `V5__accounts_audit_and_cancellation.sql` | Lockout and session revocation on `users`, `audit_log`, cancellation reasons |
 | `V6__order_lines_stock_history_and_cleanup.sql` | Order lines, lot allocations, stock ledger, customer accounts, numbering sequences, cleanup |
 | `V7__lot_expiry_control.sql` | `EXPIRED` lot status and movement type, expiry-after-manufacturing check, expiry index |
+| `V8__supplier_po_responses_and_partial_receipts.sql` | Supplier answers on POs (statuses `SENT`/`ACCEPTED`/`REJECTED`/`SHIPPED`/`PARTIALLY_RECEIVED`, answer and shipment columns), link from automatic POs to their sales order, several lots per PO line |
 
 ---
 
@@ -114,8 +115,11 @@ erDiagram
         bigint id PK
         varchar po_number UK "PO-2026-000001 / PO-AUTO-<so>-<n>"
         bigint supplier_id FK
-        varchar status "APPROVED | RECEIVED | CANCELLED"
+        varchar status "SENT | ACCEPTED | REJECTED | SHIPPED | PARTIALLY_RECEIVED | RECEIVED | CANCELLED"
         numeric total_amount
+        bigint source_sales_order_id FK "automatic POs only"
+        varchar rejection_reason
+        varchar shipment_reference
         varchar cancellation_reason
     }
     PURCHASE_ORDER_LINES {
@@ -289,13 +293,22 @@ realized at dispatch). Deleting an order deletes its lines.
 
 **`purchase_orders`**: PO header: `po_number` (unique; `PO-<year>-<6 digits>` from
 `purchase_order_number_seq`, or `PO-AUTO-<sales order id>-<n>` when placed by automatic sourcing),
-`supplier_id`, `order_date`, `expected_delivery_date`, `status` (`APPROVED` → `RECEIVED`, or
-`CANCELLED` + `cancellation_reason`), `total_amount`, `notes`.
+`supplier_id`, `order_date`, `expected_delivery_date` (the supplier's promised date once accepted),
+`status`, `total_amount`, `notes`, and:
+
+| Column | Meaning |
+| :--- | :--- |
+| `source_sales_order_id` | Sales order whose shortage an automatic PO covers (null for manual POs). Used to re-source after a rejection without asking a supplier that already declined. |
+| `supplier_note`, `accepted_at` | The supplier's acceptance |
+| `rejection_reason`, `rejected_at` | The supplier's rejection (reason required: check constraint) |
+| `shipment_reference`, `shipped_at` | Dispatch details from the supplier |
+| `cancellation_reason` | Why the factory cancelled it |
 
 **`purchase_order_lines`**: `line_number`, `product_id`, `ordered_quantity`, `received_quantity`
 (0 ≤ received ≤ ordered), `unit`, `unit_price` (copied from the supplier catalog), `line_amount`.
-A PO becomes `RECEIVED` when every line is fully received; it can be cancelled only while nothing
-has been received.
+Goods may arrive in several deliveries, each booked as its own lot; the PO is
+`PARTIALLY_RECEIVED` until every line is fully received, then `RECEIVED`. It can be cancelled only
+before it ships (`SENT` or `ACCEPTED`).
 
 ### 3.5 Inventory and quality
 
@@ -303,7 +316,7 @@ has been received.
 
 | Column | Notes |
 | :--- | :--- |
-| `lot_number` (unique) | `LOT-<product code>-<PO number>` |
+| `lot_number` (unique) | `LOT-<product code>-<PO number>`; later deliveries of the same line add `-2`, `-3`, … |
 | `product_id`, `purchase_order_line_id` | Origin |
 | `quantity` | Current on-hand quantity |
 | `unit_cost` | Landed raw material cost (the PO line price) |
@@ -345,8 +358,9 @@ sequenceDiagram
 
     C->>SO: place order (status CONFIRMED, projected cost)
     SO->>MR: one requirement per line
-    SO->>PO: auto-sourcing: cheapest supplier first, one PO per supplier (APPROVED)
-    PO->>L: receive a line → lot in QUARANTINE
+    SO->>PO: auto-sourcing: cheapest supplier first, one PO per supplier (SENT, supplier emailed)
+    PO->>PO: supplier accepts (date) → ACCEPTED → SHIPPED, or rejects → REJECTED + re-order from next supplier
+    PO->>L: receive a delivery (all or part of a line) → lot in QUARANTINE
     L->>SM: RECEIVED (+qty)
     QC->>L: PASSED → RELEASED (FAILED → REJECTED)
     L->>SM: RELEASED / REJECTED (0)
@@ -359,7 +373,7 @@ sequenceDiagram
 **Lifecycles**
 
 - Sales order: `CONFIRMED` → `DELIVERED` | `CANCELLED`
-- Purchase order: `APPROVED` → `RECEIVED` (all lines) | `CANCELLED` (nothing received)
+- Purchase order: `SENT` → `ACCEPTED` → `SHIPPED` → `PARTIALLY_RECEIVED` → `RECEIVED`; `SENT` → `REJECTED` (by the supplier); `SENT` | `ACCEPTED` → `CANCELLED` (by the factory). Goods can be received once accepted.
 - Lot: `QUARANTINE` → `RELEASED` → `CONSUMED`, or `QUARANTINE` → `REJECTED`; a quarantined or released lot past its expiry date → `EXPIRED`
 
 **Derived values (computed, not stored)**
@@ -369,7 +383,7 @@ sequenceDiagram
 | Available stock | Σ `quantity` of RELEASED, unexpired lots of a product |
 | Dispatch order | Earliest `expiry_date` first (FEFO), lots without expiry last, then oldest first (FIFO) |
 | Quarantine stock | Σ `quantity` of QUARANTINE lots |
-| On order | Σ (`ordered_quantity` − `received_quantity`) of lines on APPROVED POs |
+| On order | Σ (`ordered_quantity` − `received_quantity`) of lines on open POs (`SENT`, `ACCEPTED`, `SHIPPED`, `PARTIALLY_RECEIVED`) |
 | Open demand | Σ `ordered_quantity` of lines on CONFIRMED sales orders |
 | Shortage to source | open demand − (available + quarantine) − on order |
 
@@ -410,7 +424,8 @@ service API. `ArchitectureTest` enforces this at build time.
 - Timestamps are `timestamp without time zone` in the server's local time. Before deploying across
   time zones, migrate them to `timestamptz`/UTC.
 - One unit of measure per product; no conversions (drums, tonnes).
-- A purchase order line is received in full, in one lot (no partial deliveries yet).
+- A supplier cannot short-close a line (deliver less and close it); the factory would cancel and
+  re-order instead, which is only possible before shipping.
 - No tax fields yet (HSN code, GST rates) for invoicing.
 - OTP codes are stored in plain text, and expired codes are not purged automatically.
 - Lot allocations for orders delivered before V6 were reconstructed from the old location text;

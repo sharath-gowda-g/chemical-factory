@@ -24,6 +24,9 @@ import java.util.Optional;
 @Repository
 public interface MaterialLotRepository extends JpaRepository<MaterialLot, Long> {
 
+    /** Number of lots already received against a purchase order line (one per delivery). */
+    long countByPurchaseOrderLineId(Long purchaseOrderLineId);
+
     /** All lots with product and purchase order fetched in the same query (avoids N+1 on listing), in the given order. */
     @Override
     @EntityGraph(attributePaths = {"product", "purchaseOrderLine", "purchaseOrderLine.purchaseOrder"})

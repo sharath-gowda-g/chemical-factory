@@ -1,7 +1,6 @@
 package com.zs.inventory.service;
 
 import com.zs.audit.Audited;
-import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.exception.InvalidRequestException;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -37,40 +36,49 @@ public class InventoryService {
     private final InventoryStockService inventoryStockService;
 
     /**
-     * Receives one purchase order line into a new QUARANTINE lot. The line may be omitted for a
-     * single-line purchase order. The purchase order becomes RECEIVED once all its lines are.
+     * Receives a delivery against one purchase order line into a new QUARANTINE lot. The line may be
+     * omitted for a single-line purchase order; the quantity may be omitted to receive everything
+     * still outstanding. A smaller quantity is a partial delivery: the rest stays on order and each
+     * later delivery becomes its own lot ({@code LOT-…-2}, {@code -3}, …).
      *
      * @throws InvalidRequestException        If the PO has several lines and none was named, or the line is not on the PO.
-     * @throws BusinessRuleViolationException If the PO is not open, or the line was already received.
+     * @throws BusinessRuleViolationException If the PO cannot be received yet (or any more), or the quantity exceeds what is outstanding.
      */
     @Transactional
     @Audited(action = "LOT_RECEIVED", entityType = "MaterialLot",
             details = "#result.lotNumber + ': ' + #result.quantity + ' ' + #result.unit + ' into quarantine'")
     public MaterialLotResponse receiveLot(ReceiveLotRequest request) {
         PurchaseOrder po = purchaseOrderService.getPurchaseOrderEntity(request.getPurchaseOrderId());
-        if (po.getStatus() != PurchaseOrderStatus.APPROVED) {
-            throw new BusinessRuleViolationException("Purchase order " + po.getPoNumber() + " is " + po.getStatus()
-                    + " and cannot be received.");
-        }
         PurchaseOrderLine line = selectLine(po, request.getPurchaseOrderLineId());
         if (line.isFullyReceived()) {
             throw new BusinessRuleViolationException("Line " + line.getLineNumber() + " (" + line.getProduct().getCode()
                     + ") of " + po.getPoNumber() + " has already been received.");
         }
+        BigDecimal quantity = request.getQuantity() != null ? request.getQuantity() : line.outstandingQuantity();
 
-        String lotNumber = String.format("LOT-%s-%s",
+        // Validates status and quantity (never more than outstanding) before anything is stored.
+        purchaseOrderService.recordLineReceived(po, line, quantity);
+
+        String baseLotNumber = String.format("LOT-%s-%s",
                 line.getProduct().getCode().replace(" ", "-"),
                 po.getPoNumber().replace(" ", "-"));
+        long earlierDeliveries = line.getId() != null ? materialLotRepository.countByPurchaseOrderLineId(line.getId()) : 0;
+        String lotNumber = earlierDeliveries == 0 ? baseLotNumber : baseLotNumber + "-" + (earlierDeliveries + 1);
 
         MaterialLot lot = materialLotRepository.save(MaterialLot.receive(lotNumber, line.getProduct(), line,
-                line.getOrderedQuantity(), line.getUnitPrice(), line.getUnit(),
+                quantity, line.getUnitPrice(), line.getUnit(),
                 request.getManufacturingDate(), request.getExpiryDate()));
 
-        purchaseOrderService.recordLineReceived(po, line, line.getOrderedQuantity());
+        String delivery = line.isFullyReceived() ? "" : String.format(" (partial: %s of %s %s)",
+                plain(line.getReceivedQuantity()), plain(line.getOrderedQuantity()), line.getUnit());
         inventoryStockService.recordMovement(lot, StockMovement.Type.RECEIVED, lot.getQuantity(),
-                "PURCHASE_ORDER_LINE", line.getId(), "Received from " + po.getPoNumber() + " into quarantine");
+                "PURCHASE_ORDER_LINE", line.getId(), "Received from " + po.getPoNumber() + " into quarantine" + delivery);
 
         return mapLotToResponse(lot);
+    }
+
+    private static String plain(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
     }
 
     private static PurchaseOrderLine selectLine(PurchaseOrder po, Long lineId) {

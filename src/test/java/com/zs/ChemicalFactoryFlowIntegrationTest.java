@@ -153,7 +153,11 @@ public class ChemicalFactoryFlowIntegrationTest {
 
         assertThat(po).isNotNull();
         assertThat(po.getTotalAmount()).isEqualByComparingTo(new BigDecimal("9250.00"));
-        assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.APPROVED);
+        assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.SENT);
+
+        // Step 6b: The supplier accepts the order with a delivery date (supplier portal)
+        po = purchaseOrderService.acceptBySupplier(po.getId(), supplier.getId(), java.time.LocalDate.now().plusDays(3), null);
+        assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.ACCEPTED);
 
         // Step 7: Receive PO Shipment into QUARANTINE Bay
         MaterialLotResponse lot = inventoryService.receiveLot(ReceiveLotRequest.builder()

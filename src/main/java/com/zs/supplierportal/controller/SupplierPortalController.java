@@ -1,7 +1,13 @@
 package com.zs.supplierportal.controller;
 
 import com.zs.common.response.ApiResponse;
+import com.zs.procurement.dto.AcceptPurchaseOrderRequest;
 import com.zs.procurement.dto.PurchaseOrderResponse;
+import com.zs.procurement.dto.RejectPurchaseOrderRequest;
+import com.zs.procurement.dto.ShipPurchaseOrderRequest;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import com.zs.supplier.dto.SupplierProductResponse;
 import com.zs.supplier.dto.SupplierResponse;
 import com.zs.supplierportal.service.SupplierPortalService;
@@ -18,12 +24,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * Read-only API for supplier portal users (ROLE_SUPPLIER, enforced in {@code SecurityConfig}).
+ * API for supplier portal users (ROLE_SUPPLIER, enforced in {@code SecurityConfig}).
  */
 @RestController
 @RequestMapping("/api/v1/supplier-portal")
 @RequiredArgsConstructor
-@Tag(name = "Supplier Portal", description = "Suppliers view the purchase orders placed with them (ROLE_SUPPLIER only)")
+@Tag(name = "Supplier Portal", description = "Suppliers view, accept, reject and ship the purchase orders placed with them (ROLE_SUPPLIER only)")
 public class SupplierPortalController {
 
     private final SupplierPortalService supplierPortalService;
@@ -51,5 +57,32 @@ public class SupplierPortalController {
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> getMyPurchaseOrder(Authentication authentication,
                                                                                   @PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.ok(supplierPortalService.getMyPurchaseOrder(authentication.getName(), id)));
+    }
+
+    @PostMapping("/purchase-orders/{id}/accept")
+    @Operation(summary = "Accept a new purchase order and commit to a delivery date")
+    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> acceptPurchaseOrder(Authentication authentication,
+                                                                                   @PathVariable Long id,
+                                                                                   @Valid @RequestBody AcceptPurchaseOrderRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                supplierPortalService.acceptPurchaseOrder(authentication.getName(), id, request), "Purchase order accepted"));
+    }
+
+    @PostMapping("/purchase-orders/{id}/reject")
+    @Operation(summary = "Decline a new purchase order, with a reason")
+    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> rejectPurchaseOrder(Authentication authentication,
+                                                                                   @PathVariable Long id,
+                                                                                   @Valid @RequestBody RejectPurchaseOrderRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                supplierPortalService.rejectPurchaseOrder(authentication.getName(), id, request), "Purchase order rejected"));
+    }
+
+    @PostMapping("/purchase-orders/{id}/ship")
+    @Operation(summary = "Mark an accepted purchase order as shipped")
+    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> markShipped(Authentication authentication,
+                                                                           @PathVariable Long id,
+                                                                           @Valid @RequestBody(required = false) ShipPurchaseOrderRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(supplierPortalService.markShipped(authentication.getName(), id,
+                request != null ? request : new ShipPurchaseOrderRequest()), "Purchase order marked as shipped"));
     }
 }

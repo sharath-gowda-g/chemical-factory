@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -28,10 +29,19 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     @EntityGraph(attributePaths = {"supplier", "lines", "lines.product"})
     List<PurchaseOrder> findBySupplierId(Long supplierId, Sort sort);
 
-    /** Quantity of a chemical on purchase orders in the given status that has not been received yet. */
+    /** Quantity of a chemical on purchase orders in the given statuses that has not been received yet. */
     @Query("select coalesce(sum(l.orderedQuantity - l.receivedQuantity), 0) from PurchaseOrderLine l "
-            + "where l.product.id = :productId and l.purchaseOrder.status = :status")
-    BigDecimal sumOutstandingQuantity(@Param("productId") Long productId, @Param("status") PurchaseOrderStatus status);
+            + "where l.product.id = :productId and l.purchaseOrder.status in :statuses")
+    BigDecimal sumOutstandingQuantity(@Param("productId") Long productId,
+                                      @Param("statuses") Collection<PurchaseOrderStatus> statuses);
+
+    /** Suppliers with an order in the given status, for the given sales order, that includes the chemical. */
+    @Query("select distinct l.purchaseOrder.supplier.id from PurchaseOrderLine l "
+            + "where l.purchaseOrder.sourceSalesOrderId = :salesOrderId and l.product.id = :productId "
+            + "and l.purchaseOrder.status = :status")
+    List<Long> findSupplierIdsWithStatusForSalesOrderAndProduct(@Param("salesOrderId") Long salesOrderId,
+                                                                @Param("productId") Long productId,
+                                                                @Param("status") PurchaseOrderStatus status);
 
     /** Next value of the purchase order number sequence (see migration V6). */
     @Query(value = "select nextval('purchase_order_number_seq')", nativeQuery = true)

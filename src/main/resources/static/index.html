@@ -1005,6 +1005,11 @@
             <form id="formReceiveDetails">
                 <div class="modal-body">
                     <p id="receiveDetailsSummary" class="section-subtitle" style="margin: 0 0 14px 0;"></p>
+                    <div class="form-group">
+                        <label for="receiveQuantity">Quantity received now (optional)</label>
+                        <input type="number" id="receiveQuantity" min="0" step="any" placeholder="All outstanding">
+                        <small class="form-hint" id="receiveOutstandingHint"></small>
+                    </div>
                     <div class="form-row">
                         <div class="form-group flex-1">
                             <label for="receiveManufacturingDate">Manufacturing Date (optional)</label>
@@ -1040,8 +1045,9 @@
                                 <th>#</th>
                                 <th>Chemical</th>
                                 <th>Ordered Qty</th>
+                                <th>Received</th>
+                                <th>Outstanding</th>
                                 <th>Unit Price (₹)</th>
-                                <th>Line Amount (₹)</th>
                                 <th>Status</th>
                                 <th>Action</th>
                             </tr>
@@ -1053,6 +1059,69 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-primary" onclick="app.closeModal('modalPoReceive')">Close</button>
             </div>
+        </div>
+    </div>
+
+    <!-- MODAL: PURCHASE ORDER DETAILS (supplier response, shipment, per-line receipts) -->
+    <div id="modalPoDetail" class="modal-overlay">
+        <div class="modal-box modal-xl">
+            <div class="modal-header">
+                <h3 id="poDetailTitle">Purchase Order</h3>
+                <button class="btn-close" onclick="app.closeModal('modalPoDetail')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="table-responsive" style="margin-bottom: 18px;">
+                    <table class="data-table" id="poDetailTable">
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <h4 class="modal-section-title">Lines</h4>
+                <div class="table-responsive">
+                    <table class="data-table" id="poDetailLinesTable">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Chemical</th>
+                                <th>Ordered</th>
+                                <th>Received</th>
+                                <th>Outstanding</th>
+                                <th>Line Amount (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" onclick="app.closeModal('modalPoDetail')">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: ACCEPT A SENT PURCHASE ORDER ON THE SUPPLIER'S BEHALF -->
+    <div id="modalAcceptPo" class="modal-overlay">
+        <div class="modal-box" style="max-width: 500px;">
+            <div class="modal-header">
+                <h3 id="acceptPoTitle">Accept for Supplier</h3>
+                <button class="btn-close" onclick="app.closeModal('modalAcceptPo')">&times;</button>
+            </div>
+            <form id="formAcceptPo">
+                <div class="modal-body">
+                    <p id="acceptPoDescription" style="margin: 0 0 14px 0; font-size: 0.9rem; line-height: 1.5; color: var(--text-primary);"></p>
+                    <div class="form-group">
+                        <label for="acceptDeliveryDate">Delivery date agreed <span class="required">*</span></label>
+                        <input type="date" id="acceptDeliveryDate" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="acceptNote">Note (optional)</label>
+                        <textarea id="acceptNote" rows="2" maxlength="500" placeholder="e.g. Confirmed by phone with the supplier's sales desk"></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalAcceptPo')">Back</button>
+                    <button type="submit" class="btn btn-primary" id="btnAcceptPoSubmit">Accept Order</button>
+                </div>
+            </form>
         </div>
     </div>
 

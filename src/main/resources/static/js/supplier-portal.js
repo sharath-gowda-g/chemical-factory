@@ -2,7 +2,8 @@
  * Chemical-Factory — Supplier Portal Frontend Controller
  *
  * A signed-in supplier sees its company profile and the purchase orders the factory placed
- * with it. The server decides which supplier from the login token; this page never sends a
+ * with it, accepts new orders (with a delivery date) or rejects them (with a reason), and marks
+ * accepted orders as shipped. The server decides which supplier from the login token; this page never sends a
  * supplier id, so it cannot be used to read another supplier's orders.
  */
 const TOKEN_KEY = 'chemical_factory_jwt_token';
@@ -10,9 +11,21 @@ const USER_KEY = 'chemical_factory_jwt_user';
 const API_BASE = '/api/v1/supplier-portal';
 
 const STATUS_VIEW = {
-    APPROVED: { label: 'Open — awaiting delivery', badge: 'badge-warning' },
+    SENT: { label: 'New — please answer', badge: 'badge-warning' },
+    ACCEPTED: { label: 'Accepted', badge: 'badge-info' },
+    SHIPPED: { label: 'Shipped', badge: 'badge-info' },
+    PARTIALLY_RECEIVED: { label: 'Partly received', badge: 'badge-warning' },
     RECEIVED: { label: 'Received', badge: 'badge-success' },
-    CANCELLED: { label: 'Cancelled', badge: 'badge-danger' }
+    REJECTED: { label: 'Rejected by you', badge: 'badge-danger' },
+    CANCELLED: { label: 'Cancelled by factory', badge: 'badge-danger' }
+};
+
+/** Status filter groups (filter button -> statuses it shows). */
+const STATUS_GROUPS = {
+    NEW: ['SENT'],
+    OPEN: ['ACCEPTED', 'SHIPPED', 'PARTIALLY_RECEIVED'],
+    RECEIVED: ['RECEIVED'],
+    CLOSED: ['REJECTED', 'CANCELLED']
 };
 
 class SupplierPortalApp {
@@ -61,10 +74,14 @@ class SupplierPortalApp {
         Account.logout();
     }
 
-    async api(path) {
-        const res = await fetch(`${API_BASE}${path}`, {
-            headers: { 'Authorization': `Bearer ${localStorage.getItem(TOKEN_KEY)}` }
-        });
+    async api(path, body) {
+        const options = { headers: { 'Authorization': `Bearer ${localStorage.getItem(TOKEN_KEY)}` } };
+        if (body !== undefined) {
+            options.method = 'POST';
+            options.headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(body);
+        }
+        const res = await fetch(`${API_BASE}${path}`, options);
         if (res.status === 401) {
             // The token is already invalid: sign out locally without calling the server.
             Account.clearSession();
@@ -73,7 +90,8 @@ class SupplierPortalApp {
         }
         const json = await res.json().catch(() => ({}));
         if (!res.ok) {
-            throw new Error(json.message || 'Request failed.');
+            const details = json.validationErrors ? Object.values(json.validationErrors).join(' ') : '';
+            throw new Error(details || json.message || 'Request failed.');
         }
         return json.data;
     }
@@ -125,9 +143,9 @@ class SupplierPortalApp {
     // ------------------------------------------------------------------ rendering
 
     renderKpis() {
-        const open = this.orders.filter(o => o.status === 'APPROVED');
+        const open = this.orders.filter(o => STATUS_GROUPS.OPEN.includes(o.status));
         const openValue = open.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
-        document.getElementById('kpiTotal').innerText = this.orders.length;
+        document.getElementById('kpiNew').innerText = this.orders.filter(o => o.status === 'SENT').length;
         document.getElementById('kpiOpen').innerText = open.length;
         document.getElementById('kpiReceived').innerText = this.orders.filter(o => o.status === 'RECEIVED').length;
         document.getElementById('kpiOpenValue').innerText = this.formatMoney(openValue);
@@ -136,7 +154,7 @@ class SupplierPortalApp {
     visibleOrders() {
         const term = this.searchTerm;
         return this.orders.filter(o =>
-            (this.statusFilter === 'ALL' || o.status === this.statusFilter) &&
+            (this.statusFilter === 'ALL' || (STATUS_GROUPS[this.statusFilter] || []).includes(o.status)) &&
             (!term ||
                 (o.poNumber || '').toLowerCase().includes(term) ||
                 this.orderLines(o).some(l =>
@@ -165,7 +183,7 @@ class SupplierPortalApp {
                 <td>${this.formatDate(o.orderDate)}</td>
                 <td>${this.formatDate(o.expectedDeliveryDate)}</td>
                 <td>${this.statusBadge(o.status)}</td>
-                <td><button class="btn btn-outline btn-sm" data-po-id="${Number(o.id)}">View</button></td>
+                <td><button class="btn ${o.status === 'SENT' ? 'btn-primary' : 'btn-outline'} btn-sm" data-po-id="${Number(o.id)}">${o.status === 'SENT' ? 'Answer' : 'View'}</button></td>
             </tr>`).join('');
     }
 
@@ -213,8 +231,14 @@ class SupplierPortalApp {
         return `<span class="text-muted" title="${this.escape(detail)}">varies</span>`;
     }
 
-    isLineReceived(line) {
-        return line.fullyReceived === true || Number(line.receivedQuantity || 0) > 0;
+    receivedCell(line, order) {
+        if (line.fullyReceived === true) return '<span class="badge badge-success">Received</span>';
+        const received = Number(line.receivedQuantity || 0);
+        if (received > 0) {
+            return `<span class="badge badge-warning">${this.formatNumber(received)} of ${this.formatNumber(line.orderedQuantity)}</span>`;
+        }
+        return ['CANCELLED', 'REJECTED'].includes(order.status)
+            ? '<span class="text-muted">—</span>' : '<span class="badge badge-info">Awaiting</span>';
     }
 
     renderMessage(message) {
@@ -239,7 +263,10 @@ class SupplierPortalApp {
                 : lines.map(l => [
                     row('Chemical', `${this.escape(l.productName || '')} <span class="mono text-muted">(${this.escape(l.productCode)})</span>`),
                     row('Quantity', `<span class="mono">${this.formatNumber(l.orderedQuantity)} ${this.escape(l.unit || '')}</span>`),
-                    row('Agreed unit price', `<span class="mono">${this.formatMoney(l.unitPrice)}</span>`)
+                    row('Agreed unit price', `<span class="mono">${this.formatMoney(l.unitPrice)}</span>`),
+                    Number(l.receivedQuantity || 0) > 0
+                        ? row('Received so far', `<span class="mono">${this.formatNumber(l.receivedQuantity)} of ${this.formatNumber(l.orderedQuantity)} ${this.escape(l.unit || '')}</span>`)
+                        : ''
                 ].join(''));
             const linesTable = lines.length > 1 ? `
                 <div class="table-responsive" style="margin: 6px 0 10px 0;">
@@ -253,9 +280,7 @@ class SupplierPortalApp {
                                     <td class="mono">${this.formatNumber(l.orderedQuantity)} ${this.escape(l.unit || '')}</td>
                                     <td class="mono">${this.formatMoney(l.unitPrice)}</td>
                                     <td class="mono">${this.formatMoney(l.lineAmount)}</td>
-                                    <td>${this.isLineReceived(l)
-                                        ? '<span class="badge badge-success">Received</span>'
-                                        : (o.status === 'CANCELLED' ? '<span class="text-muted">—</span>' : '<span class="badge badge-warning">Awaiting</span>')}</td>
+                                    <td>${this.receivedCell(l, o)}</td>
                                 </tr>`).join('')}
                         </tbody>
                     </table>
@@ -266,10 +291,16 @@ class SupplierPortalApp {
                 linesTable,
                 row('Order total', `<strong class="mono">${this.formatMoney(o.totalAmount)}</strong>`),
                 row('Order date', this.formatDate(o.orderDate)),
-                row('Deliver by', this.formatDate(o.expectedDeliveryDate)),
+                row(o.status === 'SENT' ? 'Requested delivery' : 'Deliver by', this.formatDate(o.expectedDeliveryDate)),
+                o.acceptedAt ? row('Accepted on', this.formatDateTime(o.acceptedAt)) : '',
+                o.shippedAt ? row('Shipped on', this.formatDateTime(o.shippedAt)) : '',
+                o.shipmentReference ? row('Shipment reference', `<span class="mono">${this.escape(o.shipmentReference)}</span>`) : '',
+                o.supplierNote ? row('Your note', this.escape(o.supplierNote)) : '',
+                o.status === 'REJECTED' && o.rejectionReason ? row('Your reason for rejecting', this.escape(o.rejectionReason)) : '',
                 o.status === 'CANCELLED' && o.cancellationReason ? row('Cancellation reason', this.escape(o.cancellationReason)) : '',
                 row('Notes from the factory', this.escape(o.notes || '—'))
             ].join('');
+            this.renderActions(o);
             document.getElementById('modalPoDetail').classList.add('active');
         } catch (err) {
             this.showToast(err.message, 'error');
@@ -278,6 +309,97 @@ class SupplierPortalApp {
 
     closeDetail() {
         document.getElementById('modalPoDetail').classList.remove('active');
+    }
+
+    /** What the supplier can do next: answer a new order, or mark an accepted one as shipped. */
+    renderActions(o) {
+        const box = document.getElementById('poActions');
+        const id = Number(o.id);
+        if (o.status === 'SENT') {
+            const today = this.isoToday();
+            const suggested = o.expectedDeliveryDate && o.expectedDeliveryDate >= today ? o.expectedDeliveryDate : today;
+            box.innerHTML = `
+                <div class="card" style="padding: 16px; margin-top: 16px;">
+                    <h4 style="margin: 0 0 6px 0;">Accept this order</h4>
+                    <p class="section-subtitle" style="margin: 0 0 10px 0;">Confirm the date you will deliver by.</p>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+                        <label style="display: flex; flex-direction: column; gap: 4px;">Delivery date
+                            <input type="date" id="acceptDate" min="${today}" value="${this.escape(suggested)}" required>
+                        </label>
+                        <label style="display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 200px;">Note (optional)
+                            <input type="text" id="acceptNote" maxlength="500" placeholder="e.g. packed in 50 L drums">
+                        </label>
+                        <button class="btn btn-primary" data-action="accept" data-id="${id}">Accept order</button>
+                    </div>
+                </div>
+                <div class="card" style="padding: 16px; margin-top: 12px;">
+                    <h4 style="margin: 0 0 6px 0;">Can't supply it?</h4>
+                    <p class="section-subtitle" style="margin: 0 0 10px 0;">Tell the factory why. They will order from another supplier.</p>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+                        <label style="display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 240px;">Reason
+                            <input type="text" id="rejectReason" maxlength="500" placeholder="e.g. out of stock until next month" required>
+                        </label>
+                        <button class="btn btn-danger" data-action="reject" data-id="${id}">Reject order</button>
+                    </div>
+                </div>`;
+        } else if (o.status === 'ACCEPTED') {
+            box.innerHTML = `
+                <div class="card" style="padding: 16px; margin-top: 16px;">
+                    <h4 style="margin: 0 0 6px 0;">Mark as shipped</h4>
+                    <p class="section-subtitle" style="margin: 0 0 10px 0;">Let the factory know the goods are on the way.</p>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;">
+                        <label style="display: flex; flex-direction: column; gap: 4px;">Vehicle / tracking no. (optional)
+                            <input type="text" id="shipReference" maxlength="200" placeholder="e.g. KA-01-AB-1234">
+                        </label>
+                        <label style="display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 200px;">Note (optional)
+                            <input type="text" id="shipNote" maxlength="500">
+                        </label>
+                        <button class="btn btn-primary" data-action="ship" data-id="${id}">Mark shipped</button>
+                    </div>
+                </div>`;
+        } else {
+            box.innerHTML = '';
+        }
+    }
+
+    async handleAction(button) {
+        const id = button.dataset.id;
+        const value = elementId => (document.getElementById(elementId)?.value || '').trim();
+        let path;
+        let body;
+        let done;
+        if (button.dataset.action === 'accept') {
+            if (!value('acceptDate')) {
+                this.showToast('Choose a delivery date.', 'error');
+                return;
+            }
+            path = 'accept';
+            body = { deliveryDate: value('acceptDate'), note: value('acceptNote') || null };
+            done = 'Order accepted. Thank you!';
+        } else if (button.dataset.action === 'reject') {
+            if (!value('rejectReason')) {
+                this.showToast('Please give a reason for rejecting.', 'error');
+                return;
+            }
+            path = 'reject';
+            body = { reason: value('rejectReason') };
+            done = 'Order rejected. The factory has been informed.';
+        } else {
+            path = 'ship';
+            body = { reference: value('shipReference') || null, note: value('shipNote') || null };
+            done = 'Marked as shipped.';
+        }
+        button.disabled = true;
+        try {
+            await this.api(`/purchase-orders/${encodeURIComponent(id)}/${path}`, body);
+            this.showToast(done, 'success');
+            await this.loadOrders();
+            await this.showDetail(id);
+        } catch (err) {
+            this.showToast(err.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
     }
 
     // ------------------------------------------------------------------ events
@@ -307,6 +429,12 @@ class SupplierPortalApp {
                 this.closeDetail();
             }
         });
+        document.getElementById('poActions').addEventListener('click', e => {
+            const btn = e.target.closest('[data-action]');
+            if (btn) {
+                this.handleAction(btn);
+            }
+        });
     }
 
     // ------------------------------------------------------------------ formatting
@@ -322,6 +450,17 @@ class SupplierPortalApp {
 
     formatNumber(value) {
         return Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 4 });
+    }
+
+    isoToday() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    formatDateTime(value) {
+        if (!value) return '—';
+        const d = new Date(value);
+        return isNaN(d) ? this.escape(value) : d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
     }
 
     formatDate(value) {
