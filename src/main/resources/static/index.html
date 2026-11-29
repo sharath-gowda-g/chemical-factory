@@ -355,10 +355,11 @@
                                         <th>Supplier Name</th>
                                         <th>Email</th>
                                         <th>Address</th>
+                                        <th class="admin-only">Portal Access</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="4" class="text-center text-muted">No suppliers found.</td></tr>
+                                    <tr><td colspan="5" class="text-center text-muted">No suppliers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -721,6 +722,41 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalSupplier')">Cancel</button>
                     <button type="submit" class="btn btn-primary">Save Supplier</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: CREATE SUPPLIER PORTAL LOGIN (admin only) -->
+    <div id="modalSupplierLogin" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3>Create Supplier Portal Login</h3>
+                <button class="btn-close" onclick="app.closeModal('modalSupplierLogin')">&times;</button>
+            </div>
+            <form id="formSupplierLogin">
+                <div class="modal-body">
+                    <p class="section-subtitle" style="margin-bottom: 16px;">
+                        The supplier signs in at <span class="mono">/login.html</span> and sees only the purchase orders placed with
+                        <strong id="supplierLoginCompany"></strong>.
+                    </p>
+                    <input type="hidden" id="supplierLoginSupplierId">
+                    <div class="form-group">
+                        <label>Contact Person Name <span class="required">*</span></label>
+                        <input type="text" id="supplierLoginName" placeholder="e.g. Priya Sharma" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Login Email <span class="required">*</span></label>
+                        <input type="email" id="supplierLoginEmail" placeholder="orders@supplier.com" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Initial Password <span class="required">*</span> <span class="text-muted">(min 8 characters, share it securely)</span></label>
+                        <input type="password" id="supplierLoginPassword" minlength="8" required autocomplete="new-password">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalSupplierLogin')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Create Login</button>
                 </div>
             </form>
         </div>

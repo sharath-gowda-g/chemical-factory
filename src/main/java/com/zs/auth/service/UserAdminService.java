@@ -4,7 +4,12 @@ import com.zs.auth.dto.CreateUserRequest;
 import com.zs.auth.dto.UserSummaryResponse;
 import com.zs.auth.model.User;
 import com.zs.auth.repository.UserRepository;
+import com.zs.auth.enums.Role;
 import com.zs.common.exception.DuplicateResourceException;
+import com.zs.common.exception.InvalidRequestException;
+import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.supplier.model.Supplier;
+import com.zs.supplier.service.SupplierService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -28,12 +33,17 @@ public class UserAdminService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final SupplierService supplierService;
 
     /**
      * Creates an active account with the requested role. The email is treated as verified
      * because an administrator is vouching for it.
+     * <p>
+     * A {@code ROLE_SUPPLIER} account must name an existing supplier; no other role may.
      *
      * @throws DuplicateResourceException if the email is already registered.
+     * @throws InvalidRequestException    if the supplier link does not match the role.
+     * @throws ResourceNotFoundException  if the named supplier does not exist.
      */
     @Transactional
     public UserSummaryResponse createUser(CreateUserRequest request) {
@@ -42,12 +52,28 @@ public class UserAdminService {
             throw new DuplicateResourceException("User", "email", email);
         }
 
+        String companyName = request.getCompanyName() != null ? request.getCompanyName().trim() : null;
+        Long supplierId = null;
+        if (request.getRole() == Role.ROLE_SUPPLIER) {
+            if (request.getSupplierId() == null) {
+                throw new InvalidRequestException("supplierId is required for a ROLE_SUPPLIER account.");
+            }
+            Supplier supplier = supplierService.getSupplierEntity(request.getSupplierId());
+            supplierId = supplier.getId();
+            if (companyName == null || companyName.isBlank()) {
+                companyName = supplier.getName();
+            }
+        } else if (request.getSupplierId() != null) {
+            throw new InvalidRequestException("supplierId can only be set for a ROLE_SUPPLIER account.");
+        }
+
         User user = User.builder()
                 .email(email)
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .fullName(request.getFullName().trim())
                 .role(request.getRole())
-                .companyName(request.getCompanyName() != null ? request.getCompanyName().trim() : null)
+                .companyName(companyName)
+                .supplierId(supplierId)
                 .isActive(true)
                 .isEmailVerified(true)
                 .build();

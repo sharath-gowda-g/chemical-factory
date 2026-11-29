@@ -40,4 +40,12 @@ public class User extends BaseEntity {
     @Builder.Default
     @Column(name = "is_email_verified", nullable = false)
     private Boolean isEmailVerified = false;
+
+    /**
+     * Supplier company this login belongs to; set only for {@code ROLE_SUPPLIER} accounts.
+     * Stored as an id (not an entity association) to keep the auth module independent of the
+     * supplier module's persistence model.
+     */
+    @Column(name = "supplier_id")
+    private Long supplierId;
 }

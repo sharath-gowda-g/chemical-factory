@@ -39,6 +39,10 @@ class CustomerPortalApp {
             window.location.href = '/index.html';
             return false;
         }
+        if (user.role === 'ROLE_SUPPLIER') {
+            window.location.href = '/supplier-portal.html';
+            return false;
+        }
 
         this.applyUserProfile(user);
         return true;

@@ -13,6 +13,8 @@ import com.zs.portal.service.CustomerPortalService;
 import com.zs.product.controller.ProductController;
 import com.zs.product.service.ProductService;
 import com.zs.system.controller.SystemResetController;
+import com.zs.supplierportal.controller.SupplierPortalController;
+import com.zs.supplierportal.service.SupplierPortalService;
 import com.zs.system.service.SystemResetService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -41,7 +43,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         AdminUserController.class,
         CustomerPortalController.class,
         ProductController.class,
-        SystemResetController.class
+        SystemResetController.class,
+        SupplierPortalController.class
 })
 @Import({SecurityConfig.class, JsonSecurityErrorHandler.class})
 class SecurityAccessRulesTest {
@@ -64,6 +67,7 @@ class SecurityAccessRulesTest {
     @MockitoBean private CustomerPortalService customerPortalService;
     @MockitoBean private ProductService productService;
     @MockitoBean private SystemResetService systemResetService;
+    @MockitoBean private SupplierPortalService supplierPortalService;
 
     @Nested
     @DisplayName("Anonymous caller")
@@ -103,6 +107,13 @@ class SecurityAccessRulesTest {
         }
 
         @Test
+        @DisplayName("cannot open the supplier portal")
+        void supplierPortal_returns401() throws Exception {
+            mockMvc.perform(get("/api/v1/supplier-portal/purchase-orders"))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
         @DisplayName("cannot reset the system")
         void reset_returns401() throws Exception {
             mockMvc.perform(post("/api/v1/system/reset"))
@@ -115,6 +126,13 @@ class SecurityAccessRulesTest {
     @DisplayName("Customer")
     @WithMockUser(roles = "CUSTOMER")
     class Customer {
+
+        @Test
+        @DisplayName("cannot open the supplier portal")
+        void supplierPortal_forbidden() throws Exception {
+            mockMvc.perform(get("/api/v1/supplier-portal/purchase-orders"))
+                    .andExpect(status().isForbidden());
+        }
 
         @Test
         @DisplayName("gets 403 JSON on factory endpoints")
@@ -154,6 +172,13 @@ class SecurityAccessRulesTest {
     class Manufacturer {
 
         @Test
+        @DisplayName("cannot open the supplier portal")
+        void supplierPortal_forbidden() throws Exception {
+            mockMvc.perform(get("/api/v1/supplier-portal/purchase-orders"))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
         @DisplayName("can use factory endpoints")
         void factoryEndpoint_allowed() throws Exception {
             mockMvc.perform(get("/api/v1/products"))
@@ -190,6 +215,13 @@ class SecurityAccessRulesTest {
     class Admin {
 
         @Test
+        @DisplayName("cannot open the supplier portal")
+        void supplierPortal_forbidden() throws Exception {
+            mockMvc.perform(get("/api/v1/supplier-portal/purchase-orders"))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
         @DisplayName("inherits factory access through the role hierarchy")
         void factoryEndpoint_allowed() throws Exception {
             mockMvc.perform(get("/api/v1/products"))
@@ -217,6 +249,36 @@ class SecurityAccessRulesTest {
             mockMvc.perform(post("/api/v1/admin/users")
                             .contentType(MediaType.APPLICATION_JSON).content("{}"))
                     .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Nested
+    @DisplayName("Supplier")
+    @WithMockUser(username = "orders@supplier.test", roles = "SUPPLIER")
+    class Supplier {
+
+        @Test
+        @DisplayName("can see its purchase orders and profile")
+        void supplierPortal_allowed() throws Exception {
+            mockMvc.perform(get("/api/v1/supplier-portal/purchase-orders")).andExpect(status().isOk());
+            mockMvc.perform(get("/api/v1/supplier-portal/profile")).andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("cannot use factory endpoints")
+        void factoryEndpoint_forbidden() throws Exception {
+            mockMvc.perform(get("/api/v1/products")).andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("cannot place customer orders, manage users or reset the system")
+        void otherAreas_forbidden() throws Exception {
+            mockMvc.perform(post("/api/v1/customer-portal/orders")
+                            .contentType(MediaType.APPLICATION_JSON).content(VALID_PORTAL_ORDER))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(get("/api/v1/admin/users")).andExpect(status().isForbidden());
+            mockMvc.perform(post("/api/v1/system/reset")).andExpect(status().isForbidden());
+            verify(systemResetService, never()).resetAllData();
         }
     }
 }

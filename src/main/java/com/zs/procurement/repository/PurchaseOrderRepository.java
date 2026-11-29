@@ -20,6 +20,14 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     @EntityGraph(attributePaths = {"supplier", "product"})
     List<PurchaseOrder> findAll(Sort sort);
 
+    /** Purchase orders placed with one supplier, with product fetched. */
+    @EntityGraph(attributePaths = {"supplier", "product"})
+    List<PurchaseOrder> findBySupplierId(Long supplierId, Sort sort);
+
+    /** A purchase order only if it belongs to the given supplier. */
+    @EntityGraph(attributePaths = {"supplier", "product"})
+    Optional<PurchaseOrder> findByIdAndSupplierId(Long id, Long supplierId);
+
     /**
      * Checks if a PO number is already in use.
      *

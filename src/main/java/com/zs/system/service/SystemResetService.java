@@ -18,13 +18,20 @@ public class SystemResetService {
     private final com.zs.product.service.ProductService productService;
 
     /**
-     * Resets all factory transaction and master data, truncating tables and resetting identity sequences.
+     * Resets all factory transaction and master data, clearing tables and resetting identity sequences.
+     * <p>
+     * User accounts are kept, except supplier portal logins: they belong to supplier companies that
+     * the reset removes. Suppliers are deleted (not truncated with CASCADE) because a CASCADE truncate
+     * would follow the users &rarr; suppliers foreign key and wipe every user account.
      */
     @Transactional
     public void resetAllData() {
         entityManager.createNativeQuery(
-                "TRUNCATE TABLE quality_inspections, material_lots, purchase_orders, material_requirements, sales_orders, products, customers, suppliers RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE quality_inspections, material_lots, purchase_orders, material_requirements, sales_orders, products, customers RESTART IDENTITY CASCADE"
         ).executeUpdate();
+        entityManager.createNativeQuery("DELETE FROM users WHERE supplier_id IS NOT NULL").executeUpdate();
+        entityManager.createNativeQuery("DELETE FROM suppliers").executeUpdate();
+        entityManager.createNativeQuery("ALTER SEQUENCE suppliers_id_seq RESTART WITH 1").executeUpdate();
         productService.seedDefaultProductsIfEmpty();
     }
 }

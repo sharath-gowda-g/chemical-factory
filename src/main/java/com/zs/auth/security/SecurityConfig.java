@@ -26,6 +26,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *   <tr><th>Area</th><th>Who</th></tr>
  *   <tr><td>Static UI, Swagger, auth endpoints, product catalog, health probes</td><td>Public</td></tr>
  *   <tr><td>{@code POST /api/v1/customer-portal/orders}</td><td>CUSTOMER</td></tr>
+ *   <tr><td>{@code /api/v1/supplier-portal/**}</td><td>SUPPLIER</td></tr>
  *   <tr><td>{@code /api/v1/admin/**}, {@code /api/v1/system/**}</td><td>ADMIN</td></tr>
  *   <tr><td>Every other {@code /api/**} endpoint (factory operations)</td><td>MANUFACTURER</td></tr>
  * </table>
@@ -40,6 +41,7 @@ public class SecurityConfig {
     static final String ADMIN = "ADMIN";
     static final String MANUFACTURER = "MANUFACTURER";
     static final String CUSTOMER = "CUSTOMER";
+    static final String SUPPLIER = "SUPPLIER";
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final JsonSecurityErrorHandler securityErrorHandler;
@@ -56,7 +58,7 @@ public class SecurityConfig {
 
     /**
      * An administrator can do everything a manufacturer (factory operator) can.
-     * Customers are deliberately outside the hierarchy.
+     * Customers and suppliers are deliberately outside the hierarchy.
      */
     @Bean
     public RoleHierarchy roleHierarchy() {
@@ -76,7 +78,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // --- Public: static UI and API documentation ---
                         .requestMatchers(
-                                "/", "/login.html", "/index.html", "/customer-portal.html",
+                                "/", "/login.html", "/index.html", "/customer-portal.html", "/supplier-portal.html",
                                 "/css/**", "/js/**", "/favicon.ico",
                                 "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**",
                                 "/error"
@@ -91,6 +93,9 @@ public class SecurityConfig {
                         // --- Customer portal ---
                         .requestMatchers(HttpMethod.GET, "/api/v1/customer-portal/catalog").permitAll()
                         .requestMatchers("/api/v1/customer-portal/**").hasRole(CUSTOMER)
+
+                        // --- Supplier portal: a supplier sees only its own purchase orders ---
+                        .requestMatchers("/api/v1/supplier-portal/**").hasRole(SUPPLIER)
 
                         // --- Administration: user management and destructive system operations ---
                         .requestMatchers("/api/v1/admin/**", "/api/v1/system/**").hasRole(ADMIN)

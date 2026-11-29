@@ -134,6 +134,21 @@ public class AuthService {
         return mapToAuthResponse(user, token);
     }
 
+    /**
+     * The supplier company linked to a supplier portal account.
+     *
+     * @throws InvalidRequestException if the account is not linked to a supplier.
+     */
+    @Transactional(readOnly = true)
+    public Long getLinkedSupplierId(String email) {
+        User user = userRepository.findByEmailIgnoreCase(email.trim().toLowerCase())
+                .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+        if (user.getSupplierId() == null) {
+            throw new InvalidRequestException("This account is not linked to a supplier.");
+        }
+        return user.getSupplierId();
+    }
+
     @Transactional(readOnly = true)
     public AuthResponse getCurrentUser(String email) {
         User user = userRepository.findByEmailIgnoreCase(email.trim().toLowerCase())
@@ -153,6 +168,7 @@ public class AuthService {
                 .role(user.getRole().name())
                 .companyName(user.getCompanyName())
                 .expiresInMs(jwtTokenProvider.getExpirationMs())
+                .supplierId(user.getSupplierId())
                 .build();
     }
 }

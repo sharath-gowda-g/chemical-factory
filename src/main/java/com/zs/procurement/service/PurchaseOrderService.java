@@ -30,6 +30,7 @@ public class PurchaseOrderService {
 
     /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
     private static final Sort OLDEST_FIRST = Sort.by("id");
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "id");
 
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final SupplierService supplierService;
@@ -121,6 +122,31 @@ public class PurchaseOrderService {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * Purchase orders placed with one supplier, newest first (supplier portal).
+     *
+     * @param supplierId the supplier whose orders to return
+     */
+    @Transactional(readOnly = true)
+    public List<PurchaseOrderResponse> getPurchaseOrdersForSupplier(Long supplierId) {
+        return purchaseOrderRepository.findBySupplierId(supplierId, NEWEST_FIRST).stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * One purchase order, only if it was placed with the given supplier. Orders of other suppliers
+     * are reported as not found, so their existence is not revealed.
+     *
+     * @throws ResourceNotFoundException If no such order exists for this supplier.
+     */
+    @Transactional(readOnly = true)
+    public PurchaseOrderResponse getPurchaseOrderForSupplier(Long id, Long supplierId) {
+        PurchaseOrder po = purchaseOrderRepository.findByIdAndSupplierId(id, supplierId)
+                .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", "id", id));
+        return mapToResponse(po);
+    }
+
     // ------------------------------------------------------------------ module API for other modules
 
     /**
@@ -153,11 +179,16 @@ public class PurchaseOrderService {
                 .poNumber(po.getPoNumber())
                 .supplierCode(po.getSupplier().getSupplierCode())
                 .productCode(po.getProduct().getCode())
+                .productName(po.getProduct().getName())
                 .orderedQuantity(po.getOrderedQuantity())
                 .unit(po.getUnit())
                 .unitPrice(po.getUnitPrice())
                 .totalAmount(po.getTotalAmount())
                 .status(po.getStatus())
+                .orderDate(po.getOrderDate())
+                .expectedDeliveryDate(po.getExpectedDeliveryDate())
+                .currency(po.getCurrency())
+                .notes(po.getNotes())
                 .createdAt(po.getCreatedAt())
                 .build();
     }

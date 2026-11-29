@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Getter
@@ -22,10 +23,15 @@ public class PurchaseOrderResponse {
     private String poNumber;
     private String supplierCode;
     private String productCode;
+    private String productName;
     private BigDecimal orderedQuantity;
     private UnitOfMeasure unit;
     private BigDecimal unitPrice;
     private BigDecimal totalAmount;
     private PurchaseOrderStatus status;
+    private LocalDate orderDate;
+    private LocalDate expectedDeliveryDate;
+    private String currency;
+    private String notes;
     private LocalDateTime createdAt;
 }

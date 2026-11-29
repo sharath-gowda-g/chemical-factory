@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <title>Supplier Portal — Chemical-Factory</title>
+    <link rel="stylesheet" href="css/style.css?v=30">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        .portal-container { max-width: 1200px; margin: 0 auto; padding: 32px 20px; }
+        .portal-header {
+            display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+            padding-bottom: 24px; border-bottom: 1px solid var(--border-color); margin-bottom: 28px;
+        }
+        .portal-badge {
+            background: rgba(59, 130, 246, 0.12); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3);
+            padding: 4px 12px; border-radius: 9999px; font-size: 0.8rem; font-weight: 600;
+            display: inline-block; margin-bottom: 6px;
+        }
+        .profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+        .profile-item .label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+        .profile-item .value { font-weight: 600; color: var(--text-primary); margin-top: 4px; word-break: break-word; }
+        .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+        .detail-row { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px dashed var(--border-color); font-size: 0.92rem; }
+        .detail-row:last-child { border-bottom: none; }
+        .detail-row span:first-child { color: var(--text-muted); }
+        .empty-state { padding: 40px 20px; text-align: center; color: var(--text-muted); }
+    </style>
+</head>
+<body>
+    <div id="toastContainer" class="toast-container"></div>
+
+    <div class="portal-container">
+        <header class="portal-header">
+            <div>
+                <span class="portal-badge">Raw Material Supplier Portal</span>
+                <h1 id="supplierCompanyTitle" style="font-size: 1.6rem; font-weight: 700; color: var(--text-primary); margin: 0;">Purchase Orders</h1>
+            </div>
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <div style="text-align: right;">
+                    <div id="supplierUserName" style="font-weight: 600; color: var(--text-primary); font-size: 0.95rem;"></div>
+                    <div id="supplierUserEmail" style="font-size: 0.8rem; color: var(--text-muted);"></div>
+                </div>
+                <button class="btn btn-outline btn-sm" onclick="supplierPortal.logout()" style="padding: 6px 12px;">Logout</button>
+            </div>
+        </header>
+
+        <!-- Company profile -->
+        <div class="card mb-20" style="padding: 24px;">
+            <h3 style="font-size: 1.05rem; font-weight: 600; margin-bottom: 16px;">Your Company</h3>
+            <div class="profile-grid">
+                <div class="profile-item"><div class="label">Supplier Code</div><div class="value mono" id="profileCode">—</div></div>
+                <div class="profile-item"><div class="label">Company</div><div class="value" id="profileName">—</div></div>
+                <div class="profile-item"><div class="label">Email</div><div class="value" id="profileEmail">—</div></div>
+                <div class="profile-item"><div class="label">Phone</div><div class="value" id="profilePhone">—</div></div>
+                <div class="profile-item"><div class="label">Address</div><div class="value" id="profileAddress">—</div></div>
+            </div>
+        </div>
+
+        <!-- KPIs -->
+        <div class="kpi-grid mb-20">
+            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Total Purchase Orders</span><span class="kpi-value" id="kpiTotal">0</span></div></div>
+            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Open (Awaiting Delivery)</span><span class="kpi-value" id="kpiOpen">0</span></div></div>
+            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Delivered &amp; Received</span><span class="kpi-value" id="kpiReceived">0</span></div></div>
+            <div class="kpi-card"><div class="kpi-data"><span class="kpi-label">Open Order Value</span><span class="kpi-value" id="kpiOpenValue">₹0.00</span></div></div>
+        </div>
+
+        <!-- Purchase orders -->
+        <div class="card" style="padding: 24px;">
+            <div class="toolbar">
+                <div>
+                    <h3 style="font-size: 1.15rem; font-weight: 600; margin: 0 0 4px 0;">Purchase Orders from Chemical-Factory</h3>
+                    <p class="section-subtitle" style="margin: 0;">Orders the factory has placed with you, newest first</p>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                    <div class="btn-group" id="statusFilter">
+                        <button class="btn btn-outline btn-sm active" data-status="ALL">All</button>
+                        <button class="btn btn-outline btn-sm" data-status="APPROVED">Open</button>
+                        <button class="btn btn-outline btn-sm" data-status="RECEIVED">Received</button>
+                        <button class="btn btn-outline btn-sm" data-status="CANCELLED">Cancelled</button>
+                    </div>
+                    <div class="search-box">
+                        <input type="text" id="searchPo" placeholder="Search PO # or chemical...">
+                    </div>
+                    <button class="btn btn-outline btn-sm" id="btnRefresh" title="Reload purchase orders">Refresh</button>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="data-table" id="poTable">
+                    <thead>
+                        <tr>
+                            <th>PO Number</th>
+                            <th>Chemical</th>
+                            <th>Quantity</th>
+                            <th>Unit Price</th>
+                            <th>Total</th>
+                            <th>Ordered</th>
+                            <th>Deliver By</th>
+                            <th>Status</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td colspan="9" class="empty-state">Loading purchase orders...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Purchase order detail -->
+    <div id="modalPoDetail" class="modal-overlay">
+        <div class="modal-box">
+            <div class="modal-header">
+                <h3 id="poDetailTitle">Purchase Order</h3>
+                <button class="btn-close" onclick="supplierPortal.closeDetail()">&times;</button>
+            </div>
+            <div class="modal-body" id="poDetailBody"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="supplierPortal.closeDetail()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/supplier-portal.js?v=1"></script>
+</body>
+</html>

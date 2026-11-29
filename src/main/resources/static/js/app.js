@@ -56,6 +56,10 @@ class ChemicalFactoryApp {
             window.location.href = '/customer-portal.html';
             return false;
         }
+        if (user.role === 'ROLE_SUPPLIER') {
+            window.location.href = '/supplier-portal.html';
+            return false;
+        }
         return true;
     }
 
@@ -147,6 +151,7 @@ class ChemicalFactoryApp {
         document.getElementById('formProduct')?.addEventListener('submit', (e) => this.handleProductSubmit(e));
         document.getElementById('formCustomer')?.addEventListener('submit', (e) => this.handleCustomerSubmit(e));
         document.getElementById('formSupplier')?.addEventListener('submit', (e) => this.handleSupplierSubmit(e));
+        document.getElementById('formSupplierLogin')?.addEventListener('submit', (e) => this.handleSupplierLoginSubmit(e));
         document.getElementById('formSalesOrder')?.addEventListener('submit', (e) => this.handleSalesOrderSubmit(e));
         document.getElementById('formPurchaseOrder')?.addEventListener('submit', (e) => this.handlePoSubmit(e));
         document.getElementById('formQcInspection')?.addEventListener('submit', (e) => this.handleQcSubmit(e));
@@ -626,14 +631,16 @@ class ChemicalFactoryApp {
         const suppTbody = document.querySelector('#suppliersTable tbody');
         if (suppTbody) {
             if (this.suppliers.length === 0) {
-                suppTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">No suppliers registered.</td></tr>';
+                suppTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No suppliers registered.</td></tr>';
             } else {
+                const isAdmin = this.getCurrentUser()?.role === 'ROLE_ADMIN';
                 suppTbody.innerHTML = this.suppliers.map(s => `
                     <tr>
                         <td class="mono"><strong>${s.supplierCode}</strong></td>
                         <td>${s.name}</td>
                         <td>${s.email || '—'}</td>
                         <td>${s.address || '—'}</td>
+                        ${isAdmin ? `<td><button class="btn btn-outline btn-sm" onclick="app.openSupplierLoginModal(${Number(s.id)})">Create Login</button></td>` : ''}
                     </tr>
                 `).join('');
             }
@@ -1484,6 +1491,35 @@ class ChemicalFactoryApp {
             this.closeModal('modalSupplier');
             document.getElementById('formSupplier').reset();
             await this.loadAllData();
+        } catch (err) {}
+    }
+
+    // --- Supplier portal logins (admin only; enforced by the server) ---
+    openSupplierLoginModal(supplierId) {
+        const supplier = this.suppliers.find(s => s.id === supplierId);
+        if (!supplier) return;
+        document.getElementById('formSupplierLogin').reset();
+        document.getElementById('supplierLoginSupplierId').value = supplier.id;
+        document.getElementById('supplierLoginCompany').innerText = `${supplier.name} (${supplier.supplierCode})`;
+        document.getElementById('supplierLoginEmail').value = supplier.email || '';
+        this.openModal('modalSupplierLogin');
+    }
+
+    async handleSupplierLoginSubmit(e) {
+        e.preventDefault();
+        const payload = {
+            role: 'ROLE_SUPPLIER',
+            supplierId: parseInt(document.getElementById('supplierLoginSupplierId').value),
+            fullName: document.getElementById('supplierLoginName').value.trim(),
+            email: document.getElementById('supplierLoginEmail').value.trim(),
+            password: document.getElementById('supplierLoginPassword').value
+        };
+        try {
+            const res = await this.api('/admin/users', { method: 'POST', body: JSON.stringify(payload) });
+            this.showToast(`Supplier login created for ${res.email}`, 'success');
+            this.logActivity(`Created supplier portal login ${res.email} (${res.companyName})`, 'info');
+            this.closeModal('modalSupplierLogin');
+            document.getElementById('formSupplierLogin').reset();
         } catch (err) {}
     }
 

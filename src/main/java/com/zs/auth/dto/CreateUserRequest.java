@@ -12,7 +12,7 @@ import lombok.NoArgsConstructor;
 
 /**
  * Administrator payload for provisioning an account with an explicit role
- * (e.g. a factory operator or another administrator).
+ * (e.g. a factory operator, another administrator, or a supplier portal login).
  */
 @Data
 @Builder
@@ -35,4 +35,7 @@ public class CreateUserRequest {
     private Role role;
 
     private String companyName;
+
+    /** Required for ROLE_SUPPLIER (the supplier company the login belongs to); must be empty otherwise. */
+    private Long supplierId;
 }

@@ -263,17 +263,22 @@
         let timerInterval = null;
 
         // Auto-redirect if already authenticated
+        /** Landing page for each role after sign-in. */
+        function portalPathForRole(role) {
+            switch (role) {
+                case 'ROLE_CUSTOMER': return '/customer-portal.html';
+                case 'ROLE_SUPPLIER': return '/supplier-portal.html';
+                default: return '/index.html';
+            }
+        }
+
         (function() {
             const token = localStorage.getItem('chemical_factory_jwt_token');
             const userStr = localStorage.getItem('chemical_factory_jwt_user');
             if (token && userStr) {
                 try {
                     const user = JSON.parse(userStr);
-                    if (user.role === 'ROLE_CUSTOMER') {
-                        window.location.href = '/customer-portal.html';
-                    } else {
-                        window.location.href = '/index.html';
-                    }
+                    window.location.href = portalPathForRole(user.role);
                 } catch (e) {}
             }
         })();
@@ -389,11 +394,7 @@
                 localStorage.setItem('chemical_factory_jwt_token', data.accessToken);
                 localStorage.setItem('chemical_factory_jwt_user', JSON.stringify(data));
 
-                if (data.role === 'ROLE_CUSTOMER') {
-                    window.location.href = '/customer-portal.html';
-                } else {
-                    window.location.href = '/index.html';
-                }
+                window.location.href = portalPathForRole(data.role);
             } catch (err) {
                 showAlert(err.message);
             } finally {
@@ -474,11 +475,7 @@
                 showAlert('Email verified! Redirecting to your portal...', 'success');
 
                 setTimeout(() => {
-                    if (data.role === 'ROLE_CUSTOMER') {
-                        window.location.href = '/customer-portal.html';
-                    } else {
-                        window.location.href = '/index.html';
-                    }
+                    window.location.href = portalPathForRole(data.role);
                 }, 1000);
 
             } catch (err) {

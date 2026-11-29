@@ -6,5 +6,7 @@ package com.zs.auth.enums;
 public enum Role {
     ROLE_MANUFACTURER,
     ROLE_CUSTOMER,
-    ROLE_ADMIN
+    ROLE_ADMIN,
+    /** Raw material supplier: read-only access to the purchase orders placed with its company. */
+    ROLE_SUPPLIER
 }

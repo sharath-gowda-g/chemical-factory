@@ -8,6 +8,9 @@ import com.zs.auth.model.User;
 import com.zs.auth.repository.UserRepository;
 import com.zs.auth.service.UserAdminService;
 import com.zs.common.exception.DuplicateResourceException;
+import com.zs.common.exception.InvalidRequestException;
+import com.zs.supplier.model.Supplier;
+import com.zs.supplier.service.SupplierService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,6 +36,9 @@ class UserAdminServiceTest {
 
     @Mock
     private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private SupplierService supplierService;
 
     @InjectMocks
     private UserAdminService userAdminService;
@@ -106,5 +112,50 @@ class UserAdminServiceTest {
         assertThat(UserSummaryResponse.class.getDeclaredFields())
                 .extracting("name")
                 .doesNotContain("passwordHash");
+    }
+
+    @Test
+    @DisplayName("Creates a supplier login linked to its supplier, defaulting company name to the supplier's")
+    void createUser_supplierLogin_linkedToSupplier() {
+        Supplier supplier = Supplier.builder().supplierCode("SUPP-1").name("Global Acids").build();
+        supplier.setId(7L);
+        request.setRole(Role.ROLE_SUPPLIER);
+        request.setSupplierId(7L);
+        request.setCompanyName(null);
+        when(userRepository.existsByEmailIgnoreCase("operator@chemicalfactory.com")).thenReturn(false);
+        when(supplierService.getSupplierEntity(7L)).thenReturn(supplier);
+        when(passwordEncoder.encode("Operator@1234")).thenReturn("hashed");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserSummaryResponse response = userAdminService.createUser(request);
+
+        assertThat(response.getRole()).isEqualTo(Role.ROLE_SUPPLIER);
+        assertThat(response.getSupplierId()).isEqualTo(7L);
+        assertThat(response.getCompanyName()).isEqualTo("Global Acids");
+    }
+
+    @Test
+    @DisplayName("Rejects a supplier login without a supplier")
+    void createUser_supplierLoginWithoutSupplier_throws() {
+        request.setRole(Role.ROLE_SUPPLIER);
+        request.setSupplierId(null);
+        when(userRepository.existsByEmailIgnoreCase("operator@chemicalfactory.com")).thenReturn(false);
+
+        assertThatThrownBy(() -> userAdminService.createUser(request))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("supplierId is required");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Rejects a supplier link on a non-supplier account")
+    void createUser_staffWithSupplierLink_throws() {
+        request.setSupplierId(7L);
+        when(userRepository.existsByEmailIgnoreCase("operator@chemicalfactory.com")).thenReturn(false);
+
+        assertThatThrownBy(() -> userAdminService.createUser(request))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("only be set for a ROLE_SUPPLIER");
+        verify(userRepository, never()).save(any());
     }
 }

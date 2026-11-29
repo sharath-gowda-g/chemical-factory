@@ -250,12 +250,85 @@ class ApiEndToEndContractTest {
     void systemReset_contract() throws Exception {
         adminPost("/products", Map.of("code", "E2E-RESET-" + runId, "name", "Temp"), 201);
 
+        long supplierId = id(adminPost("/suppliers", Map.of("supplierCode", "E2E-RS-" + runId, "name", "Reset Supplier"), 201));
+        String supplierEmail = "reset-" + runId + "@supplier.test";
+        adminPost("/admin/users", Map.of("email", supplierEmail, "password", "Supplier@1234", "fullName", "R",
+                "role", "ROLE_SUPPLIER", "supplierId", supplierId), 201);
+
         adminPost("/system/reset", null, 200);
+
+        // Staff and customer accounts survive; supplier logins go with their suppliers.
+        loginAs("admin@chemicalfactory.com", "Admin@1234");
+        loginAs("customer@apexpharma.com", "Customer@1234");
+        perform(post(API + "/auth/login"), null, Map.of("email", supplierEmail, "password", "Supplier@1234"))
+                .andExpect(status().isUnauthorized());
+        assertThat(data(adminGet("/suppliers", 200))).isEmpty();
 
         JsonNode products = data(adminGet("/products", 200));
         assertThat(products).hasSize(8);
         assertThat(data(adminGet("/sales-orders", 200))).isEmpty();
         assertThat(data(adminGet("/inventory/lots", 200))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Supplier portal: a supplier sees only the purchase orders placed with it")
+    void supplierPortal_showsOnlyOwnPurchaseOrders() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-SP-" + runId, "name", "Nitric Acid E2E",
+                "rawMaterialCost", 24, "productionCost", 9), 201));
+        long supplierA = id(adminPost("/suppliers", Map.of("supplierCode", "E2E-SA-" + runId, "name", "Alpha Acids",
+                "email", "alpha-" + runId + "@supplier.test"), 201));
+        long supplierB = id(adminPost("/suppliers", Map.of("supplierCode", "E2E-SB-" + runId, "name", "Beta Bases"), 201));
+
+        long poA = id(adminPost("/purchase-orders", Map.of("poNumber", "E2E-SPA-" + runId, "supplierId", supplierA,
+                "productId", productId, "orderedQuantity", 250, "unitPrice", 24, "notes", "Deliver in 50 L drums"), 201));
+        long poB = id(adminPost("/purchase-orders", Map.of("poNumber", "E2E-SPB-" + runId, "supplierId", supplierB,
+                "productId", productId, "orderedQuantity", 100, "unitPrice", 25), 201));
+
+        // Admin provisions a login for supplier A.
+        String email = "alpha-login-" + runId + "@supplier.test";
+        JsonNode login = data(adminPost("/admin/users", Map.of("email", email, "password", "Supplier@1234",
+                "fullName", "Alpha Orders Desk", "role", "ROLE_SUPPLIER", "supplierId", supplierA), 201));
+        assertThat(login.get("supplierId").asLong()).isEqualTo(supplierA);
+        assertThat(login.get("companyName").asText()).isEqualTo("Alpha Acids");
+
+        // A supplier role always needs a supplier, and only suppliers may have one.
+        perform(post(API + "/admin/users"), adminToken, Map.of("email", "x-" + runId + "@s.test", "password", "Supplier@1234",
+                "fullName", "X", "role", "ROLE_SUPPLIER")).andExpect(status().isBadRequest());
+        perform(post(API + "/admin/users"), adminToken, Map.of("email", "y-" + runId + "@s.test", "password", "Operator@1234",
+                "fullName", "Y", "role", "ROLE_MANUFACTURER", "supplierId", supplierA)).andExpect(status().isBadRequest());
+
+        JsonNode auth = data(perform(post(API + "/auth/login"), null, Map.of("email", email, "password", "Supplier@1234"))
+                .andExpect(status().isOk()));
+        assertThat(auth.get("role").asText()).isEqualTo("ROLE_SUPPLIER");
+        String supplierToken = auth.get("accessToken").asText();
+
+        JsonNode profile = data(perform(get(API + "/supplier-portal/profile"), supplierToken, null).andExpect(status().isOk()));
+        assertThat(profile.get("supplierCode").asText()).isEqualTo("E2E-SA-" + runId);
+
+        JsonNode orders = data(perform(get(API + "/supplier-portal/purchase-orders"), supplierToken, null)
+                .andExpect(status().isOk()));
+        assertThat(orders).hasSize(1);
+        JsonNode order = orders.get(0);
+        assertThat(order.get("id").asLong()).isEqualTo(poA);
+        assertThat(order.get("productName").asText()).isEqualTo("Nitric Acid E2E");
+        assertThat(order.get("notes").asText()).isEqualTo("Deliver in 50 L drums");
+        assertThat(order.get("status").asText()).isEqualTo("APPROVED");
+        assertMoney(order, "totalAmount", "6000");
+        assertThat(order.get("expectedDeliveryDate").isNull()).isFalse();
+
+        data(perform(get(API + "/supplier-portal/purchase-orders/" + poA), supplierToken, null).andExpect(status().isOk()));
+        // Another supplier's order is reported as not found, not forbidden.
+        perform(get(API + "/supplier-portal/purchase-orders/" + poB), supplierToken, null).andExpect(status().isNotFound());
+
+        // Receiving is reflected for the supplier.
+        adminPost("/inventory/receive", Map.of("purchaseOrderId", poA), 201);
+        JsonNode received = data(perform(get(API + "/supplier-portal/purchase-orders/" + poA), supplierToken, null)
+                .andExpect(status().isOk()));
+        assertThat(received.get("status").asText()).isEqualTo("RECEIVED");
+
+        // Suppliers cannot use factory or customer endpoints.
+        perform(get(API + "/purchase-orders"), supplierToken, null).andExpect(status().isForbidden());
+        perform(get(API + "/customer-portal/catalog"), supplierToken, null).andExpect(status().isOk()); // public catalog
     }
 
     @Test

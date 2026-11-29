@@ -26,6 +26,7 @@ public class UserSummaryResponse {
     private Boolean active;
     private Boolean emailVerified;
     private LocalDateTime createdAt;
+    private Long supplierId;
 
     public static UserSummaryResponse from(User user) {
         return UserSummaryResponse.builder()
@@ -37,6 +38,7 @@ public class UserSummaryResponse {
                 .active(user.getIsActive())
                 .emailVerified(user.getIsEmailVerified())
                 .createdAt(user.getCreatedAt())
+                .supplierId(user.getSupplierId())
                 .build();
     }
 }

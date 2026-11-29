@@ -20,4 +20,6 @@ public class AuthResponse {
     private String role;
     private String companyName;
     private Long expiresInMs;
+    /** Linked supplier company for ROLE_SUPPLIER accounts, otherwise null. */
+    private Long supplierId;
 }
