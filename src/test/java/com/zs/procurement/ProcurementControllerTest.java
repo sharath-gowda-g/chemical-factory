@@ -56,7 +56,7 @@ class ProcurementControllerTest {
                 .orderedQuantity(new BigDecimal("800.00"))
                 .unit(UnitOfMeasure.LITER)
                 .totalAmount(new BigDecimal("9600.00"))
-                .status(PurchaseOrderStatus.APPROVED)
+                .status(PurchaseOrderStatus.SENT)
                 .build();
 
         poRequest = PurchaseOrderRequest.builder()

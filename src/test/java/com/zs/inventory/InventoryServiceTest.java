@@ -1,5 +1,10 @@
 package com.zs.inventory;
 
+import java.time.LocalDateTime;
+import java.time.LocalDate;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.data.domain.Sort;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.PurchaseOrderStatus;
@@ -78,7 +83,7 @@ class InventoryServiceTest {
         purchaseOrder = PurchaseOrder.builder()
                 .poNumber("PO-2001")
                 .supplier(supplier)
-                .status(PurchaseOrderStatus.APPROVED)
+                .status(PurchaseOrderStatus.SENT)
                 .build();
         purchaseOrder.setId(10L);
         poLine = PurchaseOrderLine.builder()
@@ -90,6 +95,13 @@ class InventoryServiceTest {
                 .build();
         poLine.setId(11L);
         purchaseOrder.addLine(poLine);
+        acceptBySupplier();
+        // The real purchase order rules apply to every receipt (status, never more than outstanding).
+        lenient().doAnswer(inv -> {
+            PurchaseOrder po = inv.getArgument(0);
+            po.receive(inv.getArgument(1), inv.getArgument(2));
+            return null;
+        }).when(purchaseOrderService).recordLineReceived(any(), any(), any());
 
         materialLot = MaterialLot.builder()
                 .lotNumber("LOT-CHEM-HCL-37-PO-2001")
@@ -114,7 +126,10 @@ class InventoryServiceTest {
                 .lineAmount(new BigDecimal("6000.00"))
                 .build();
         second.setId(12L);
+        // Lines are added before the supplier answers; re-open the fixture to add one.
+        ReflectionTestUtils.setField(purchaseOrder, "status", PurchaseOrderStatus.SENT);
         purchaseOrder.addLine(second);
+        acceptBySupplier();
         return second;
     }
 
@@ -204,7 +219,7 @@ class InventoryServiceTest {
     }
 
     @Test
-    @DisplayName("Should refuse to receive against a purchase order that is not APPROVED")
+    @DisplayName("Should refuse to receive against a cancelled purchase order")
     void receiveLot_poNotApproved_throwsBusinessRuleViolation() {
         purchaseOrder.cancel("Supplier withdrew the offer");
         when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
@@ -249,5 +264,59 @@ class InventoryServiceTest {
 
         assertThat(responses).hasSize(1);
         assertThat(responses.get(0).getLotNumber()).isEqualTo("LOT-CHEM-HCL-37-PO-2001");
+    }
+
+    @Test
+    @DisplayName("Should not receive goods before the supplier has accepted the order")
+    void receiveLot_notYetAccepted_throws() {
+        PurchaseOrder sent = PurchaseOrder.builder().poNumber("PO-3001").supplier(supplier).build();
+        sent.setId(30L);
+        PurchaseOrderLine line = PurchaseOrderLine.builder().product(product).orderedQuantity(new BigDecimal("100"))
+                .unit(UnitOfMeasure.LITER).unitPrice(BigDecimal.TEN).lineAmount(new BigDecimal("1000")).build();
+        line.setId(31L);
+        sent.addLine(line);
+        when(purchaseOrderService.getPurchaseOrderEntity(30L)).thenReturn(sent);
+
+        assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(30L).build()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("waiting for the supplier to accept");
+        verify(materialLotRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Partial deliveries: each delivery becomes its own lot and the order stays open until complete")
+    void receiveLot_partialDeliveries_separateLots() {
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
+        when(materialLotRepository.save(any(MaterialLot.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(materialLotRepository.countByPurchaseOrderLineId(11L)).thenReturn(0L, 1L);
+
+        MaterialLotResponse first = inventoryService.receiveLot(ReceiveLotRequest.builder()
+                .purchaseOrderId(10L).quantity(new BigDecimal("300")).build());
+        assertThat(first.getQuantity()).isEqualByComparingTo("300");
+        assertThat(first.getLotNumber()).isEqualTo("LOT-CHEM-HCL-37-PO-2001");
+        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.PARTIALLY_RECEIVED);
+        assertThat(poLine.outstandingQuantity()).isEqualByComparingTo("500");
+
+        // No quantity given: everything still outstanding arrives.
+        MaterialLotResponse second = inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(10L).build());
+        assertThat(second.getQuantity()).isEqualByComparingTo("500");
+        assertThat(second.getLotNumber()).isEqualTo("LOT-CHEM-HCL-37-PO-2001-2");
+        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
+    }
+
+    @Test
+    @DisplayName("Should refuse a delivery larger than what is still outstanding")
+    void receiveLot_moreThanOutstanding_throws() {
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
+
+        assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder()
+                .purchaseOrderId(10L).quantity(new BigDecimal("900")).build()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("only 800 is outstanding");
+        verify(materialLotRepository, never()).save(any());
+    }
+
+    private void acceptBySupplier() {
+        purchaseOrder.accept(LocalDate.now().plusDays(3), null, LocalDate.now(), LocalDateTime.now());
     }
 }

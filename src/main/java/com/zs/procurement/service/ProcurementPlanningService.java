@@ -1,6 +1,9 @@
 package com.zs.procurement.service;
 
 import com.zs.inventory.service.InventoryStockService;
+import com.zs.audit.Audited;
+import com.zs.common.enums.PurchaseOrderStatus;
+import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.procurement.dto.SourcingOutcome;
 import com.zs.procurement.dto.SourcingPlanResponse;
 import com.zs.procurement.model.PurchaseOrder;
@@ -9,11 +12,13 @@ import com.zs.procurement.service.SourcingPlanner.Plan;
 import com.zs.product.model.Product;
 import com.zs.product.service.ProductService;
 import com.zs.sales.model.SalesOrder;
-import com.zs.sales.model.SalesOrderLine;
 import com.zs.sales.service.SalesOrderService;
 import com.zs.supplier.model.Supplier;
+import com.zs.supplier.model.SupplierProduct;
 import com.zs.supplier.service.SupplierService;
+import com.zs.procurement.event.PurchaseOrderEvent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +30,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -41,6 +48,9 @@ import java.util.stream.Collectors;
  * The shortage is then split across suppliers by {@link SourcingPlanner} (cheapest first, up to
  * each supplier's maximum; nearest first on equal price) and one purchase order is placed per
  * supplier. Whatever no supplier can cover is reported as an uncovered shortage.
+ * <p>
+ * When a supplier <b>rejects</b> an automatic order, the shortage is sourced again the same way,
+ * skipping every supplier that has already declined that chemical for the same sales order.
  */
 @Service
 @RequiredArgsConstructor
@@ -53,6 +63,7 @@ public class ProcurementPlanningService {
     private final SupplierService supplierService;
     private final PurchaseOrderService purchaseOrderService;
     private final MaterialRequirementService materialRequirementService;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * Sources the shortage created by a newly placed sales order, placing purchase orders
@@ -65,39 +76,50 @@ public class ProcurementPlanningService {
     @Transactional
     public SourcingOutcome sourceShortageForNewOrder(Long salesOrderId) {
         SalesOrder order = salesOrderService.getSalesOrderEntity(salesOrderId);
-        // Serialize sourcing per chemical (two simultaneous orders must not both order the same gap);
-        // lock in product-id order so concurrent multi-line orders can never deadlock.
-        List<Product> products = order.getLines().stream()
-                .map(l -> l.getProduct().getId())
-                .distinct()
-                .sorted()
-                .map(productService::lockProductForUpdate)
-                .toList();
-
-        Map<Product, Plan> plans = new LinkedHashMap<>();
-        for (SalesOrderLine line : order.getLines()) {
-            Product product = products.stream().filter(p -> p.getId().equals(line.getProduct().getId())).findFirst().orElseThrow();
-            BigDecimal shortage = netShortage(product.getId());
-            plans.put(product, shortage.compareTo(BigDecimal.ZERO) > 0
-                    ? SourcingPlanner.plan(supplierService.getOfferEntitiesForProduct(product.getId()), shortage)
-                    : null);
-        }
-
-        Map<Allocation, String> poByAllocation = placePurchaseOrders(order, plans);
-        List<String> placed = poByAllocation.values().stream().distinct().toList();
-        BigDecimal totalShortage = plans.values().stream().filter(Objects::nonNull).map(Plan::shortage)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal totalUncovered = plans.values().stream().filter(Objects::nonNull).map(Plan::uncovered)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        String message = plans.entrySet().stream()
-                .map(e -> e.getValue() == null
-                        ? String.format("No purchase needed: stock and open purchase orders cover all open demand for %s.", e.getKey().getCode())
-                        : describe(e.getKey(), e.getValue(), poByAllocation))
-                .collect(Collectors.joining(" | "));
-        SourcingOutcome outcome = new SourcingOutcome(totalShortage, placed, totalUncovered, message);
+        List<Long> productIds = order.getLines().stream().map(l -> l.getProduct().getId()).toList();
+        SourcingOutcome outcome = source(productIds, productId -> Set.of(), order.getId(),
+                "sales order " + order.getOrderNumber(), "");
 
         materialRequirementService.recordSourcingOutcome(salesOrderId, outcome.message());
         log.info("Sourcing for {}: {}", order.getOrderNumber(), outcome.message());
+        return outcome;
+    }
+
+    /**
+     * Re-sources the chemicals of a purchase order its supplier has just rejected, from the next
+     * best suppliers. Suppliers that already declined a chemical for the same sales order are
+     * skipped, so the search always moves on. Runs in the caller's transaction (the rejection and
+     * the replacement orders commit together).
+     *
+     * @param rejectedPurchaseOrderId an order in status REJECTED
+     * @return what was re-ordered and what remains uncovered
+     */
+    @Transactional
+    @Audited(action = "PURCHASE_ORDER_RESOURCED", entityType = "PurchaseOrder", entityId = "#rejectedPurchaseOrderId",
+            details = "#result.message()")
+    public SourcingOutcome resourceAfterRejection(Long rejectedPurchaseOrderId) {
+        PurchaseOrder rejected = purchaseOrderService.getPurchaseOrderEntity(rejectedPurchaseOrderId);
+        if (rejected.getStatus() != PurchaseOrderStatus.REJECTED) {
+            throw new BusinessRuleViolationException("Purchase order " + rejected.getPoNumber() + " has not been rejected.");
+        }
+        List<Long> productIds = rejected.getLines().stream().map(l -> l.getProduct().getId()).toList();
+        Long salesOrderId = rejected.getSourceSalesOrderId();
+        String purpose = salesOrderId != null
+                ? "sales order " + salesOrderService.getSalesOrderEntity(salesOrderId).getOrderNumber()
+                + ", replacing " + rejected.getPoNumber()
+                : "replacing " + rejected.getPoNumber();
+        String header = String.format("%s was rejected by %s (%s). ", rejected.getPoNumber(),
+                rejected.getSupplier().getSupplierCode(), rejected.getRejectionReason());
+
+        SourcingOutcome outcome = source(productIds,
+                productId -> purchaseOrderService.getSuppliersThatRejected(rejected, productId),
+                salesOrderId, purpose, header);
+
+        if (salesOrderId != null) {
+            materialRequirementService.recordSourcingOutcome(salesOrderId, outcome.message());
+        }
+        log.info("Re-sourcing after rejection: {}", outcome.message());
+        eventPublisher.publishEvent(new PurchaseOrderEvent(rejected.getId(), PurchaseOrderEvent.Type.RESOURCED, outcome.message()));
         return outcome;
     }
 
@@ -111,6 +133,46 @@ public class ProcurementPlanningService {
 
     // ------------------------------------------------------------------ internals
 
+    /**
+     * Plans and places purchase orders for the net shortage of each chemical.
+     *
+     * @param excludedSuppliers per chemical, suppliers not to use (e.g. those that rejected it)
+     * @param salesOrderId      the sales order being served (numbers the orders PO-AUTO-&lt;id&gt;-n), or null
+     * @param purpose           what the orders are for, written into their notes
+     * @param messagePrefix     text put before the summary
+     */
+    private SourcingOutcome source(List<Long> productIds, Function<Long, Set<Long>> excludedSuppliers,
+                                   Long salesOrderId, String purpose, String messagePrefix) {
+        // Serialize sourcing per chemical (two simultaneous orders must not both order the same gap);
+        // lock in product-id order so concurrent multi-line orders can never deadlock.
+        List<Product> products = productIds.stream().distinct().sorted().map(productService::lockProductForUpdate).toList();
+
+        Map<Product, Plan> plans = new LinkedHashMap<>();
+        Map<Product, Boolean> hadExclusions = new LinkedHashMap<>();
+        for (Product product : products) {
+            BigDecimal shortage = netShortage(product.getId());
+            Set<Long> excluded = excludedSuppliers.apply(product.getId());
+            hadExclusions.put(product, !excluded.isEmpty());
+            List<SupplierProduct> offers = supplierService.getOfferEntitiesForProduct(product.getId()).stream()
+                    .filter(o -> !excluded.contains(o.getSupplier().getId()))
+                    .toList();
+            plans.put(product, shortage.compareTo(BigDecimal.ZERO) > 0 ? SourcingPlanner.plan(offers, shortage) : null);
+        }
+
+        Map<Allocation, String> poByAllocation = placePurchaseOrders(plans, salesOrderId, purpose);
+        List<String> placed = poByAllocation.values().stream().distinct().toList();
+        BigDecimal totalShortage = plans.values().stream().filter(Objects::nonNull).map(Plan::shortage)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalUncovered = plans.values().stream().filter(Objects::nonNull).map(Plan::uncovered)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        String message = messagePrefix + plans.entrySet().stream()
+                .map(e -> e.getValue() == null
+                        ? String.format("No purchase needed: stock and open purchase orders cover all open demand for %s.", e.getKey().getCode())
+                        : describe(e.getKey(), e.getValue(), poByAllocation, hadExclusions.get(e.getKey())))
+                .collect(Collectors.joining(" | "));
+        return new SourcingOutcome(totalShortage, placed, totalUncovered, message);
+    }
+
     private BigDecimal netShortage(Long productId) {
         BigDecimal openDemand = salesOrderService.getOpenDemandQuantity(productId);
         BigDecimal stock = inventoryStockService.getStockLevel(productId).total();
@@ -122,7 +184,7 @@ public class ProcurementPlanningService {
      * Places one purchase order per supplier (one line per chemical) and returns, for every
      * allocation, the number of the purchase order it was placed on.
      */
-    private Map<Allocation, String> placePurchaseOrders(SalesOrder order, Map<Product, Plan> plans) {
+    private Map<Allocation, String> placePurchaseOrders(Map<Product, Plan> plans, Long salesOrderId, String purpose) {
         Map<Supplier, List<Allocation>> bySupplier = new LinkedHashMap<>();
         for (Plan plan : plans.values()) {
             if (plan == null) {
@@ -133,27 +195,32 @@ public class ProcurementPlanningService {
             }
         }
         Map<Allocation, String> poByAllocation = new IdentityHashMap<>();
-        int sequence = 1;
         for (Map.Entry<Supplier, List<Allocation>> entry : bySupplier.entrySet()) {
-            String poNumber = String.format("PO-AUTO-%d-%d", order.getId(), sequence++);
-            String notes = "Auto-placed for sales order " + order.getOrderNumber() + " at catalog prices: "
+            String poNumber = salesOrderId != null
+                    ? purchaseOrderService.nextAutoPoNumber(salesOrderId)
+                    : purchaseOrderService.nextPoNumber();
+            String notes = "Auto-placed for " + purpose + " at catalog prices: "
                     + entry.getValue().stream()
                     .map(a -> String.format("%s @ ₹%s/%s (max %s per order)", a.offer().getProduct().getCode(),
                             plain(a.offer().getUnitPrice()), a.offer().getProduct().getUnitOfMeasure(),
                             plain(a.offer().getMaxSupplyQuantity())))
                     .collect(Collectors.joining("; ")) + ".";
-            PurchaseOrder po = purchaseOrderService.createFromOffers(entry.getKey(), entry.getValue(), poNumber, notes);
+            PurchaseOrder po = purchaseOrderService.createFromOffers(entry.getKey(), entry.getValue(), poNumber,
+                    truncate(notes), salesOrderId);
             entry.getValue().forEach(a -> poByAllocation.put(a, po.getPoNumber()));
         }
         return poByAllocation;
     }
 
-    private static String describe(Product product, Plan plan, Map<Allocation, String> poByAllocation) {
+    private static String describe(Product product, Plan plan, Map<Allocation, String> poByAllocation,
+                                   boolean someSuppliersSkipped) {
         String unit = product.getUnitOfMeasure().name();
         StringBuilder sb = new StringBuilder();
         sb.append(String.format("Shortage of %s %s %s. ", plain(plan.shortage()), unit, product.getCode()));
         if (plan.allocations().isEmpty()) {
-            sb.append("No supplier in the catalog supplies this chemical.");
+            sb.append(someSuppliersSkipped
+                    ? "No other supplier in the catalog supplies this chemical."
+                    : "No supplier in the catalog supplies this chemical.");
         } else {
             sb.append("Purchase orders placed: ");
             sb.append(plan.allocations().stream()
@@ -169,6 +236,11 @@ public class ProcurementPlanningService {
             sb.append(String.format(" SHORTAGE NOT COVERED: %s %s — %s", plain(plan.uncovered()), unit, advice));
         }
         return sb.toString();
+    }
+
+    /** Purchase order notes hold at most 500 characters. */
+    private static String truncate(String notes) {
+        return notes.length() > 500 ? notes.substring(0, 499) + "…" : notes;
     }
 
     private static String plain(BigDecimal value) {

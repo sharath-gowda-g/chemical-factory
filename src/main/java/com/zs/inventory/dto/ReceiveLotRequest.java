@@ -1,7 +1,9 @@
 package com.zs.inventory.dto;
 
 import jakarta.validation.constraints.FutureOrPresent;
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.AssertTrue;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -24,6 +26,13 @@ public class ReceiveLotRequest {
 
     /** Required when the purchase order has more than one line. */
     private Long purchaseOrderLineId;
+
+    /**
+     * Quantity delivered now. Optional: defaults to everything still outstanding on the line. A
+     * smaller quantity is a partial delivery; the rest stays on order.
+     */
+    @Positive(message = "Received quantity must be positive")
+    private BigDecimal quantity;
 
     /** Manufacturer's batch date, from the supplier's certificate (optional). */
     @PastOrPresent(message = "Manufacturing date cannot be in the future")

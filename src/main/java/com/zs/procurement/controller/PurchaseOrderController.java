@@ -3,6 +3,7 @@ package com.zs.procurement.controller;
 import com.zs.common.dto.CancelRequest;
 import com.zs.common.response.ApiResponse;
 import com.zs.procurement.dto.PurchaseOrderRequest;
+import com.zs.procurement.dto.AcceptPurchaseOrderRequest;
 import com.zs.procurement.dto.PurchaseOrderResponse;
 import com.zs.procurement.service.PurchaseOrderService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -87,5 +88,13 @@ public class PurchaseOrderController {
     public ResponseEntity<ApiResponse<PurchaseOrderResponse>> cancelPurchaseOrder(@PathVariable Long id,
                                                                                   @Valid @RequestBody CancelRequest request) {
         return ResponseEntity.ok(ApiResponse.ok(purchaseOrderService.cancelPurchaseOrder(id, request.getReason()), "Purchase order cancelled"));
+    }
+
+    @PostMapping("/{id}/accept")
+    @Operation(summary = "Record the supplier's acceptance on its behalf (e.g. agreed by phone)")
+    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> acceptOnBehalfOfSupplier(@PathVariable Long id,
+                                                                                        @Valid @RequestBody AcceptPurchaseOrderRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(purchaseOrderService.acceptOnBehalfOfSupplier(id,
+                request.getDeliveryDate(), request.getNote()), "Purchase order accepted"));
     }
 }

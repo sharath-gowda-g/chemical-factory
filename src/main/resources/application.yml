@@ -97,6 +97,11 @@ app:
       # A network is paused for one account after this many wrong passwords (others are unaffected).
       failed-logins-per-account-and-ip: 5
       failed-login-window: PT15M
+  # Public address of this application, used in links inside emails.
+  base-url: ${APP_BASE_URL:http://localhost:8080}
+  procurement:
+    # Purchasing team mailbox: told when suppliers accept, ship or reject orders. Blank = log only.
+    notify-email: ${PROCUREMENT_NOTIFY_EMAIL:}
   inventory:
     # Daily shelf-life check (cron, server time): lots past expiry become EXPIRED.
     expiry-check-cron: "0 5 0 * * *"

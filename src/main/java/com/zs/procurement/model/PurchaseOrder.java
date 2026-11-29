@@ -22,6 +22,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -52,7 +53,7 @@ public class PurchaseOrder extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Builder.Default
     @Column(name = "status", nullable = false, length = 30)
-    private PurchaseOrderStatus status = PurchaseOrderStatus.APPROVED;
+    private PurchaseOrderStatus status = PurchaseOrderStatus.SENT;
 
     @Builder.Default
     @Column(name = "currency", length = 10)
@@ -65,6 +66,31 @@ public class PurchaseOrder extends BaseEntity {
     @Column(name = "cancellation_reason", length = 500)
     private String cancellationReason;
 
+    /** Sales order whose shortage this automatic order covers; null for manual orders. */
+    @Column(name = "source_sales_order_id")
+    private Long sourceSalesOrderId;
+
+    /** The supplier's note when accepting or shipping (e.g. batch or packing details). */
+    @Column(name = "supplier_note", length = 500)
+    private String supplierNote;
+
+    /** Why the supplier declined (set only when status is REJECTED). */
+    @Column(name = "rejection_reason", length = 500)
+    private String rejectionReason;
+
+    @Column(name = "accepted_at")
+    private LocalDateTime acceptedAt;
+
+    @Column(name = "rejected_at")
+    private LocalDateTime rejectedAt;
+
+    @Column(name = "shipped_at")
+    private LocalDateTime shippedAt;
+
+    /** Vehicle, consignment or tracking number given by the supplier on dispatch. */
+    @Column(name = "shipment_reference", length = 200)
+    private String shipmentReference;
+
     /** The chemicals on this purchase order, in line order. */
     @OneToMany(mappedBy = "purchaseOrder", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("lineNumber ASC")
@@ -72,8 +98,8 @@ public class PurchaseOrder extends BaseEntity {
     private List<PurchaseOrderLine> lines = new ArrayList<>();
 
     public void addLine(PurchaseOrderLine line) {
-        if (status != PurchaseOrderStatus.APPROVED || hasReceipts()) {
-            throw new BusinessRuleViolationException("Lines can only be added to an open purchase order with no receipts.");
+        if (status != PurchaseOrderStatus.SENT) {
+            throw new BusinessRuleViolationException("Lines can only be added before the supplier has answered the order.");
         }
         boolean duplicate = lines.stream().anyMatch(l -> l.getProduct().getId() != null
                 && l.getProduct().getId().equals(line.getProduct().getId()));
@@ -85,37 +111,86 @@ public class PurchaseOrder extends BaseEntity {
         recalculateTotal();
     }
 
+    // ------------------------------------------------------------------ supplier's answer
+
+    /**
+     * The supplier confirms the order and commits to a delivery date.
+     *
+     * @param deliveryDate the date the supplier promises (today or later)
+     */
+    public void accept(LocalDate deliveryDate, String note, LocalDate today, LocalDateTime now) {
+        requireStatus(PurchaseOrderStatus.SENT, "accepted");
+        if (deliveryDate == null || deliveryDate.isBefore(today)) {
+            throw new BusinessRuleViolationException("A delivery date of today or later is required to accept " + poNumber + ".");
+        }
+        status = PurchaseOrderStatus.ACCEPTED;
+        expectedDeliveryDate = deliveryDate;
+        supplierNote = blankToNull(note);
+        acceptedAt = now;
+    }
+
+    /** The supplier declines the order, with a reason. */
+    public void reject(String reason, LocalDateTime now) {
+        requireStatus(PurchaseOrderStatus.SENT, "rejected");
+        if (reason == null || reason.isBlank()) {
+            throw new BusinessRuleViolationException("A reason is required to reject " + poNumber + ".");
+        }
+        status = PurchaseOrderStatus.REJECTED;
+        rejectionReason = reason.trim();
+        rejectedAt = now;
+    }
+
+    /** The supplier has dispatched the goods. */
+    public void markShipped(String reference, String note, LocalDateTime now) {
+        requireStatus(PurchaseOrderStatus.ACCEPTED, "marked as shipped");
+        status = PurchaseOrderStatus.SHIPPED;
+        shipmentReference = blankToNull(reference);
+        if (note != null && !note.isBlank()) {
+            supplierNote = note.trim();
+        }
+        shippedAt = now;
+    }
+
+    // ------------------------------------------------------------------ factory side
+
     /** Total = the sum of the line amounts. */
     public void recalculateTotal() {
         totalAmount = lines.stream().map(PurchaseOrderLine::getLineAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    /** Goods received against one of this order's lines; the order is RECEIVED once every line is. */
+    /**
+     * Goods received against one of this order's lines; may be part of the line. The order is
+     * PARTIALLY_RECEIVED until every line has arrived in full, then RECEIVED.
+     */
     public void receive(PurchaseOrderLine line, BigDecimal quantity) {
-        if (status != PurchaseOrderStatus.APPROVED) {
-            throw new BusinessRuleViolationException("Purchase order " + poNumber + " is " + status + " and cannot be received.");
+        if (!PurchaseOrderStatus.RECEIVABLE.contains(status)) {
+            String why = status == PurchaseOrderStatus.SENT ? " (waiting for the supplier to accept it)" : "";
+            throw new BusinessRuleViolationException("Purchase order " + poNumber + " is " + status
+                    + " and cannot be received" + why + ".");
         }
         if (!lines.contains(line)) {
             throw new BusinessRuleViolationException("That line is not on purchase order " + poNumber + ".");
         }
         line.receive(quantity);
-        if (isFullyReceived()) {
-            status = PurchaseOrderStatus.RECEIVED;
-        }
+        status = isFullyReceived() ? PurchaseOrderStatus.RECEIVED : PurchaseOrderStatus.PARTIALLY_RECEIVED;
     }
 
-    /** Cancels an order none of whose lines has been received yet. */
+    /** The factory withdraws the order. Only possible before the goods have shipped. */
     public void cancel(String reason) {
-        if (status != PurchaseOrderStatus.APPROVED || hasReceipts()) {
-            String state = status == PurchaseOrderStatus.APPROVED ? "partly received" : status.name();
-            throw new BusinessRuleViolationException("Only purchase orders not yet received can be cancelled; "
-                    + poNumber + " is " + state + ".");
+        if (status != PurchaseOrderStatus.SENT && status != PurchaseOrderStatus.ACCEPTED) {
+            throw new BusinessRuleViolationException("Only purchase orders that have not shipped can be cancelled; "
+                    + poNumber + " is " + status + ".");
         }
         if (reason == null || reason.isBlank()) {
             throw new BusinessRuleViolationException("A cancellation reason is required.");
         }
         status = PurchaseOrderStatus.CANCELLED;
         cancellationReason = reason.trim();
+    }
+
+    /** Still expecting goods (counted as "on order" when sourcing shortages). */
+    public boolean isOpen() {
+        return PurchaseOrderStatus.OPEN.contains(status);
     }
 
     /** True once every line has been received in full. */
@@ -126,5 +201,16 @@ public class PurchaseOrder extends BaseEntity {
     /** True if any line has been (partly) received. */
     public boolean hasReceipts() {
         return lines.stream().anyMatch(l -> l.getReceivedQuantity().compareTo(BigDecimal.ZERO) > 0);
+    }
+
+    private void requireStatus(PurchaseOrderStatus required, String action) {
+        if (status != required) {
+            throw new BusinessRuleViolationException("Purchase order " + poNumber + " is " + status
+                    + "; only a " + required + " order can be " + action + ".");
+        }
+    }
+
+    private static String blankToNull(String text) {
+        return text == null || text.isBlank() ? null : text.trim();
     }
 }

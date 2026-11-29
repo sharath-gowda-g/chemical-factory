@@ -79,6 +79,7 @@ class ApiEndToEndContractTest {
         long po1 = id(adminPost("/purchase-orders", Map.of(
                 "poNumber", "E2E-PO1-" + runId, "supplierId", supplierId, "productId", productId,
                 "orderedQuantity", 100, "unitPrice", 8), 201));
+        accept(po1);
         JsonNode lot1 = data(adminPost("/inventory/receive", Map.of("purchaseOrderId", po1), 201));
         assertThat(lot1.get("status").asText()).isEqualTo("QUARANTINE");
         assertThat(lot1.get("location").asText()).isEqualTo("Quarantine Warehouse Zone");
@@ -101,6 +102,7 @@ class ApiEndToEndContractTest {
         long po2 = id(adminPost("/purchase-orders", Map.of(
                 "poNumber", "E2E-PO2-" + runId, "supplierId", supplierId, "productId", productId,
                 "orderedQuantity", 400, "unitPrice", 9), 201));
+        accept(po2);
         JsonNode lot2 = data(adminPost("/inventory/receive", Map.of("purchaseOrderId", po2), 201));
 
         // MRP: 500 required vs 100 released -> 400 shortage.
@@ -307,7 +309,7 @@ class ApiEndToEndContractTest {
         assertThat(order.get("id").asLong()).isEqualTo(poA);
         assertThat(order.get("productName").asText()).isEqualTo("Nitric Acid E2E");
         assertThat(order.get("notes").asText()).isEqualTo("Deliver in 50 L drums");
-        assertThat(order.get("status").asText()).isEqualTo("APPROVED");
+        assertThat(order.get("status").asText()).isEqualTo("SENT");
         assertMoney(order, "totalAmount", "6000");
         assertThat(order.get("expectedDeliveryDate").isNull()).isFalse();
 
@@ -315,8 +317,42 @@ class ApiEndToEndContractTest {
         // Another supplier's order is reported as not found, not forbidden.
         perform(get(API + "/supplier-portal/purchase-orders/" + poB), supplierToken, null).andExpect(status().isNotFound());
 
+        // Goods cannot be received before the supplier accepts.
+        error(adminPostRaw("/inventory/receive", Map.of("purchaseOrderId", poA)).andExpect(status().isConflict()));
+
+        // The supplier answers its own order only: accept with a delivery date, then ship.
+        String deliveryDate = LocalDate.now().plusDays(4).toString();
+        perform(post(API + "/supplier-portal/purchase-orders/" + poB + "/accept"), supplierToken,
+                Map.of("deliveryDate", deliveryDate)).andExpect(status().isNotFound());
+        perform(post(API + "/supplier-portal/purchase-orders/" + poA + "/accept"), supplierToken,
+                Map.of("deliveryDate", LocalDate.now().minusDays(1).toString())).andExpect(status().isBadRequest());
+        JsonNode accepted = data(perform(post(API + "/supplier-portal/purchase-orders/" + poA + "/accept"), supplierToken,
+                Map.of("deliveryDate", deliveryDate, "note", "50 L HDPE drums")).andExpect(status().isOk()));
+        assertThat(accepted.get("status").asText()).isEqualTo("ACCEPTED");
+        assertThat(accepted.get("expectedDeliveryDate").asText()).isEqualTo(deliveryDate);
+        assertThat(accepted.get("supplierNote").asText()).isEqualTo("50 L HDPE drums");
+        error(perform(post(API + "/supplier-portal/purchase-orders/" + poA + "/reject"), supplierToken,
+                Map.of("reason", "changed our mind")).andExpect(status().isConflict()));
+        JsonNode shipped = data(perform(post(API + "/supplier-portal/purchase-orders/" + poA + "/ship"), supplierToken,
+                Map.of("reference", "KA-01-AB-1234")).andExpect(status().isOk()));
+        assertThat(shipped.get("status").asText()).isEqualTo("SHIPPED");
+        assertThat(shipped.get("shipmentReference").asText()).isEqualTo("KA-01-AB-1234");
+        error(perform(post(API + "/purchase-orders/" + poA + "/cancel"), adminToken, Map.of("reason", "late"))
+                .andExpect(status().isConflict()));
+
+        // Partial deliveries: 100 of 250 L now, the rest later; each delivery is its own lot.
+        JsonNode part1 = data(adminPost("/inventory/receive", Map.of("purchaseOrderId", poA, "quantity", 100), 201));
+        assertMoney(part1, "quantity", "100");
+        error(adminPostRaw("/inventory/receive", Map.of("purchaseOrderId", poA, "quantity", 151)).andExpect(status().isConflict()));
+        JsonNode partly = data(perform(get(API + "/supplier-portal/purchase-orders/" + poA), supplierToken, null)
+                .andExpect(status().isOk()));
+        assertThat(partly.get("status").asText()).isEqualTo("PARTIALLY_RECEIVED");
+        assertMoney(partly.get("lines").get(0), "outstandingQuantity", "150");
+        JsonNode part2 = data(adminPost("/inventory/receive", Map.of("purchaseOrderId", poA), 201));
+        assertMoney(part2, "quantity", "150");
+        assertThat(part2.get("lotNumber").asText()).isEqualTo(part1.get("lotNumber").asText() + "-2");
+
         // Receiving is reflected for the supplier.
-        adminPost("/inventory/receive", Map.of("purchaseOrderId", poA), 201);
         JsonNode received = data(perform(get(API + "/supplier-portal/purchase-orders/" + poA), supplierToken, null)
                 .andExpect(status().isOk()));
         assertThat(received.get("status").asText()).isEqualTo("RECEIVED");
@@ -516,6 +552,7 @@ class ApiEndToEndContractTest {
 
         long receivedPo = id(adminPost("/purchase-orders", Map.of("supplierId", supplierId, "productId", productId,
                 "orderedQuantity", 50, "unitPrice", 5), 201));
+        accept(receivedPo);
         adminPost("/inventory/receive", Map.of("purchaseOrderId", receivedPo), 201);
         error(perform(post(API + "/purchase-orders/" + receivedPo + "/cancel"), adminToken, Map.of("reason", "late"))
                 .andExpect(status().isConflict()));
@@ -562,6 +599,9 @@ class ApiEndToEndContractTest {
         assertThat(po.get("lineCount").asInt()).isEqualTo(2);
         assertMoney(po, "totalAmount", "1550");   // 100 x 8 + 50 x 15
         long poId = po.get("id").asLong();
+        assertThat(po.get("status").asText()).isEqualTo("SENT");
+        assertThat(po.get("sourceSalesOrderId").asLong()).isEqualTo(soId);
+        accept(poId);
 
         // Duplicate chemicals are rejected; a multi-line PO must be received line by line.
         perform(post(API + "/sales-orders"), adminToken, Map.of("customerId", customerId, "lines", List.of(
@@ -687,6 +727,7 @@ class ApiEndToEndContractTest {
         // An expired quarantine lot cannot be released by QC.
         long po3 = id(adminPost("/purchase-orders", Map.of("supplierId", supplierId, "productId", productId,
                 "orderedQuantity", 5, "unitPrice", 18), 201));
+        accept(po3);
         long quarantined = id(adminPost("/inventory/receive", Map.of("purchaseOrderId", po3,
                 "expiryDate", today.plusDays(5).toString()), 201));
         setExpiry(quarantined, today.minusDays(1));
@@ -698,6 +739,7 @@ class ApiEndToEndContractTest {
     private long receiveAndRelease(long supplierId, long productId, int quantity, LocalDate expiry) throws Exception {
         long po = id(adminPost("/purchase-orders", Map.of("supplierId", supplierId, "productId", productId,
                 "orderedQuantity", quantity, "unitPrice", 18), 201));
+        accept(po);
         long lot = id(adminPost("/inventory/receive", Map.of("purchaseOrderId", po, "expiryDate", expiry.toString()), 201));
         adminPost("/qc-inspections", Map.of("materialLotId", lot, "status", "PASSED"), 201);
         return lot;
@@ -721,7 +763,70 @@ class ApiEndToEndContractTest {
         }
     }
 
+    @Test
+    @DisplayName("Supplier rejects an automatic PO: the shortage is re-ordered from the next supplier, never back to one that declined")
+    void supplierRejection_resourcesFromNextSupplier() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-RJ-" + runId, "name", "Rejected Reagent",
+                "rawMaterialCost", 10, "productionCost", 2), 201));
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-RJC-" + runId, "name", "Reject Buyer"), 201));
+        long cheap = supplier("RJ-CHEAP", "50");
+        long dear = supplier("RJ-DEAR", "10");
+        addToCatalog(cheap, productId, "10", "1000");
+        addToCatalog(dear, productId, "12", "1000");
+        String cheapToken = supplierLogin("rj-cheap", cheap);
+        String dearToken = supplierLogin("rj-dear", dear);
+
+        long soId = id(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 300, "unitPrice", 20), 201));
+        JsonNode first = po("PO-AUTO-" + soId + "-1");
+        assertThat(first.get("supplierId").asLong()).isEqualTo(cheap);
+        assertThat(first.get("status").asText()).isEqualTo("SENT");
+
+        // A reason is required.
+        perform(post(API + "/supplier-portal/purchase-orders/" + first.get("id").asLong() + "/reject"), cheapToken,
+                Map.of("reason", " ")).andExpect(status().isBadRequest());
+        JsonNode rejected = data(perform(post(API + "/supplier-portal/purchase-orders/" + first.get("id").asLong() + "/reject"),
+                cheapToken, Map.of("reason", "Plant maintenance this month")).andExpect(status().isOk()));
+        assertThat(rejected.get("status").asText()).isEqualTo("REJECTED");
+        assertThat(rejected.get("rejectionReason").asText()).isEqualTo("Plant maintenance this month");
+
+        // Re-ordered from the next supplier, same quantity, linked to the same sales order.
+        JsonNode second = po("PO-AUTO-" + soId + "-2");
+        assertThat(second.get("supplierId").asLong()).isEqualTo(dear);
+        assertThat(second.get("status").asText()).isEqualTo("SENT");
+        assertThat(second.get("sourceSalesOrderId").asLong()).isEqualTo(soId);
+        assertMoney(second.get("lines").get(0), "orderedQuantity", "300");
+        assertThat(data(adminGet("/material-requirements/" + soId, 200)).get(0).get("notes").asText())
+                .contains("PO-AUTO-" + soId + "-1 was rejected by E2E-RJ-CHEAP-" + runId)
+                .contains("PO-AUTO-" + soId + "-2");
+
+        // The second supplier declines too: nobody else is left (the first one is never asked again).
+        perform(post(API + "/supplier-portal/purchase-orders/" + second.get("id").asLong() + "/reject"), dearToken,
+                Map.of("reason", "Out of stock")).andExpect(status().isOk());
+        perform(get(API + "/purchase-orders/po-number/PO-AUTO-" + soId + "-3"), adminToken, null).andExpect(status().isNotFound());
+        assertThat(data(adminGet("/material-requirements/" + soId, 200)).get(0).get("notes").asText())
+                .contains("No other supplier in the catalog supplies this chemical")
+                .contains("SHORTAGE NOT COVERED: 300");
+
+        JsonNode audit = data(adminGet("/admin/audit-log?action=PURCHASE_ORDER_RESOURCED&size=200", 200));
+        assertThat(audit.get("content").findValuesAsText("entityId")).contains(String.valueOf(first.get("id").asLong()));
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** Records the supplier's acceptance (as staff would after a phone call) so goods can be received. */
+    private void accept(long purchaseOrderId) throws Exception {
+        adminPost("/purchase-orders/" + purchaseOrderId + "/accept",
+                Map.of("deliveryDate", LocalDate.now().plusDays(3).toString()), 200);
+    }
+
+    /** Creates a supplier portal login for a supplier and returns its access token. */
+    private String supplierLogin(String tag, long supplierId) throws Exception {
+        String email = tag + "-" + runId + "@supplier.test";
+        adminPost("/admin/users", Map.of("email", email, "password", "Supplier@1234",
+                "fullName", "Desk " + tag, "role", "ROLE_SUPPLIER", "supplierId", supplierId), 201);
+        return loginAs(email, "Supplier@1234");
+    }
 
     private long supplier(String name, String distanceKm) throws Exception {
         Map<String, Object> body = new java.util.HashMap<>(Map.of("supplierCode", "E2E-" + name + "-" + runId, "name", "Supplier " + name));

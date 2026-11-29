@@ -9,6 +9,7 @@ import com.zs.common.exception.InvalidRequestException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.procurement.dto.PurchaseOrderRequest;
 import com.zs.procurement.dto.PurchaseOrderResponse;
+import com.zs.procurement.event.PurchaseOrderEvent;
 import com.zs.procurement.model.PurchaseOrder;
 import com.zs.procurement.model.PurchaseOrderLine;
 import com.zs.procurement.repository.PurchaseOrderRepository;
@@ -22,13 +23,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Sort;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -47,8 +50,12 @@ class PurchaseOrderServiceTest {
     private PurchaseOrderRepository purchaseOrderRepository;
     @Mock
     private SupplierService supplierService;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
-    @InjectMocks
+    private static final LocalDate TODAY = LocalDate.of(2026, 6, 1);
+    private static final Clock CLOCK = Clock.fixed(TODAY.atStartOfDay(ZoneId.systemDefault()).toInstant(), ZoneId.systemDefault());
+
     private PurchaseOrderService purchaseOrderService;
 
     private Supplier supplier;
@@ -58,6 +65,7 @@ class PurchaseOrderServiceTest {
 
     @BeforeEach
     void setUp() {
+        purchaseOrderService = new PurchaseOrderService(purchaseOrderRepository, supplierService, eventPublisher, CLOCK);
         supplier = Supplier.builder()
                 .supplierCode("SUPP-GLOBAL")
                 .name("Global Reagents Inc")
@@ -75,7 +83,7 @@ class PurchaseOrderServiceTest {
                 .poNumber("PO-2001")
                 .supplier(supplier)
                 .totalAmount(new BigDecimal("9600.00"))
-                .status(PurchaseOrderStatus.APPROVED)
+                .status(PurchaseOrderStatus.SENT)
                 .orderDate(LocalDate.now())
                 .expectedDeliveryDate(LocalDate.now().plusDays(7))
                 .build();
@@ -125,7 +133,7 @@ class PurchaseOrderServiceTest {
         assertThat(response.getProductCode()).isEqualTo("CHEM-HCL-37");
         assertThat(response.getOrderedQuantity()).isEqualByComparingTo(new BigDecimal("800.00"));
         assertThat(response.getTotalAmount()).isEqualByComparingTo(new BigDecimal("9600.00"));
-        assertThat(response.getStatus()).isEqualTo(PurchaseOrderStatus.APPROVED);
+        assertThat(response.getStatus()).isEqualTo(PurchaseOrderStatus.SENT);
         verify(purchaseOrderRepository).save(any(PurchaseOrder.class));
     }
 
@@ -189,6 +197,7 @@ class PurchaseOrderServiceTest {
     @DisplayName("Should mark a single-line purchase order RECEIVED once its line is received, and persist it")
     void recordLineReceived_singleLine_setsStatusAndSaves() {
         PurchaseOrderLine line = purchaseOrder.getLines().get(0);
+        accept(purchaseOrder);
 
         purchaseOrderService.recordLineReceived(purchaseOrder, line, new BigDecimal("800.00"));
 
@@ -198,16 +207,17 @@ class PurchaseOrderServiceTest {
     }
 
     @Test
-    @DisplayName("Should keep a two-line purchase order APPROVED until its last line is received")
+    @DisplayName("Should keep a two-line purchase order PARTIALLY_RECEIVED until its last line is received")
     void recordLineReceived_twoLines_receivedOnlyAfterLastLine() {
         Product naoh = Product.builder().code("CHEM-NAOH-50").unitOfMeasure(UnitOfMeasure.KG).build();
         naoh.setId(3L);
         PurchaseOrderLine second = poLine(naoh, "200.00", "30.00");
         purchaseOrder.addLine(second);
+        accept(purchaseOrder);
         PurchaseOrderLine first = purchaseOrder.getLines().get(0);
 
         purchaseOrderService.recordLineReceived(purchaseOrder, first, new BigDecimal("800.00"));
-        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.APPROVED);
+        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.PARTIALLY_RECEIVED);
 
         purchaseOrderService.recordLineReceived(purchaseOrder, second, new BigDecimal("200.00"));
         assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
@@ -257,13 +267,14 @@ class PurchaseOrderServiceTest {
         naoh.setId(3L);
         PurchaseOrderLine received = poLine(naoh, "200.00", "30.00");
         purchaseOrder.addLine(received);
+        accept(purchaseOrder);
         purchaseOrder.receive(received, new BigDecimal("200.00"));
         when(purchaseOrderRepository.findById(20L)).thenReturn(Optional.of(purchaseOrder));
 
         assertThatThrownBy(() -> purchaseOrderService.cancelPurchaseOrder(20L, "No longer needed"))
                 .isInstanceOf(BusinessRuleViolationException.class)
-                .hasMessageContaining("partly received");
-        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.APPROVED);
+                .hasMessageContaining("PARTIALLY_RECEIVED");
+        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.PARTIALLY_RECEIVED);
         verify(purchaseOrderRepository, never()).save(any());
     }
 
@@ -274,14 +285,82 @@ class PurchaseOrderServiceTest {
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
         PurchaseOrder po = purchaseOrderService.createFromOffers(supplier,
-                List.of(new SourcingPlanner.Allocation(offer, new BigDecimal("900"))), "PO-AUTO-1-1", "auto");
+                List.of(new SourcingPlanner.Allocation(offer, new BigDecimal("900"))), "PO-AUTO-1-1", "auto", 1L);
 
         assertThat(po.getPoNumber()).isEqualTo("PO-AUTO-1-1");
         assertThat(po.getLines()).hasSize(1);
         assertThat(po.getLines().get(0).getUnitPrice()).isEqualByComparingTo("8.00");
         assertThat(po.getLines().get(0).getProduct()).isSameAs(product);
         assertThat(po.getTotalAmount()).isEqualByComparingTo("7200");
-        assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.APPROVED);
+        assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.SENT);
+        assertThat(po.getSourceSalesOrderId()).isEqualTo(1L);
         assertThat(po.getSupplier()).isSameAs(supplier);
+        verify(eventPublisher).publishEvent(new PurchaseOrderEvent(po.getId(), PurchaseOrderEvent.Type.PLACED));
+    }
+
+    // ------------------------------------------------------------------ supplier answers
+
+    @Test
+    @DisplayName("Supplier accepts its own order with a delivery date; the purchasing team is notified")
+    void acceptBySupplier_setsDateAndPublishes() {
+        when(purchaseOrderRepository.findByIdAndSupplierId(20L, 1L)).thenReturn(Optional.of(purchaseOrder));
+        when(purchaseOrderRepository.save(purchaseOrder)).thenReturn(purchaseOrder);
+
+        PurchaseOrderResponse response = purchaseOrderService.acceptBySupplier(20L, 1L, TODAY.plusDays(4), "Drums of 200 L");
+
+        assertThat(response.getStatus()).isEqualTo(PurchaseOrderStatus.ACCEPTED);
+        assertThat(response.getExpectedDeliveryDate()).isEqualTo(TODAY.plusDays(4));
+        assertThat(response.getSupplierNote()).isEqualTo("Drums of 200 L");
+        assertThat(response.getAcceptedAt()).isEqualTo(TODAY.atStartOfDay());
+        verify(eventPublisher).publishEvent(new PurchaseOrderEvent(20L, PurchaseOrderEvent.Type.ACCEPTED));
+    }
+
+    @Test
+    @DisplayName("A supplier cannot answer another supplier's order (reported as not found)")
+    void acceptBySupplier_otherSuppliersOrder_notFound() {
+        when(purchaseOrderRepository.findByIdAndSupplierId(20L, 99L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> purchaseOrderService.acceptBySupplier(20L, 99L, TODAY, null))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    @DisplayName("Supplier rejects with a reason; ships only after accepting")
+    void rejectAndShip() {
+        when(purchaseOrderRepository.findByIdAndSupplierId(20L, 1L)).thenReturn(Optional.of(purchaseOrder));
+
+        assertThatThrownBy(() -> purchaseOrderService.markShippedBySupplier(20L, 1L, "KA-01-1234", null))
+                .hasMessageContaining("only a ACCEPTED order can be marked as shipped");
+
+        when(purchaseOrderRepository.save(purchaseOrder)).thenReturn(purchaseOrder);
+        PurchaseOrderResponse rejected = purchaseOrderService.rejectBySupplier(20L, 1L, "Plant shutdown this month");
+        assertThat(rejected.getStatus()).isEqualTo(PurchaseOrderStatus.REJECTED);
+        assertThat(rejected.getRejectionReason()).isEqualTo("Plant shutdown this month");
+        verify(eventPublisher).publishEvent(new PurchaseOrderEvent(20L, PurchaseOrderEvent.Type.REJECTED));
+    }
+
+    @Test
+    @DisplayName("Open orders in every state still awaiting goods count as 'on order'")
+    void openOrderedQuantity_countsAllOpenStatuses() {
+        when(purchaseOrderRepository.sumOutstandingQuantity(2L, PurchaseOrderStatus.OPEN)).thenReturn(new BigDecimal("300"));
+
+        assertThat(purchaseOrderService.getOpenOrderedQuantity(2L)).isEqualByComparingTo("300");
+        assertThat(PurchaseOrderStatus.OPEN).containsExactlyInAnyOrder(PurchaseOrderStatus.SENT,
+                PurchaseOrderStatus.ACCEPTED, PurchaseOrderStatus.SHIPPED, PurchaseOrderStatus.PARTIALLY_RECEIVED);
+    }
+
+    @Test
+    @DisplayName("Automatic order numbers continue after the ones a sales order already has")
+    void nextAutoPoNumber_skipsUsedNumbers() {
+        when(purchaseOrderRepository.existsByPoNumber("PO-AUTO-7-1")).thenReturn(true);
+        when(purchaseOrderRepository.existsByPoNumber("PO-AUTO-7-2")).thenReturn(true);
+        when(purchaseOrderRepository.existsByPoNumber("PO-AUTO-7-3")).thenReturn(false);
+
+        assertThat(purchaseOrderService.nextAutoPoNumber(7L)).isEqualTo("PO-AUTO-7-3");
+    }
+
+    private static void accept(PurchaseOrder po) {
+        po.accept(TODAY.plusDays(3), null, TODAY, TODAY.atStartOfDay());
     }
 }

@@ -74,6 +74,8 @@ class ChemicalFactoryApp {
         // Multi-line purchase order shown in the per-line receive modal
         this.receivingPoId = null;
         this.receiveInFlight = false;
+        // SENT purchase order targeted by the "Accept for Supplier" modal
+        this.acceptTargetPoId = null;
 
         // Administration tab
         this.adminUsers = [];
@@ -220,6 +222,7 @@ class ChemicalFactoryApp {
         document.getElementById('formPurchaseOrder')?.addEventListener('submit', (e) => this.handlePoSubmit(e));
         document.getElementById('formQcInspection')?.addEventListener('submit', (e) => this.handleQcSubmit(e));
         document.getElementById('formCancelOrder')?.addEventListener('submit', (e) => this.handleCancelOrderSubmit(e));
+        document.getElementById('formAcceptPo')?.addEventListener('submit', (e) => this.handleAcceptPoSubmit(e));
         document.getElementById('cancelReason')?.addEventListener('input', (e) => {
             const counter = document.getElementById('cancelReasonCount');
             if (counter) counter.innerText = e.target.value.length;
@@ -507,7 +510,7 @@ class ChemicalFactoryApp {
         if (soEl) soEl.innerText = this.salesOrders.length;
 
         const poEl = document.getElementById('kpiOpenPo') || document.getElementById('kpiPurchaseOrders');
-        if (poEl) poEl.innerText = this.purchaseOrders.filter(p => p.status !== 'RECEIVED' && p.status !== 'CANCELLED').length;
+        if (poEl) poEl.innerText = this.purchaseOrders.filter(p => this.isPoOpen(p)).length;
 
         const mrpEl = document.getElementById('kpiMrpShortages');
         if (mrpEl) {
@@ -520,7 +523,7 @@ class ChemicalFactoryApp {
                 if (order && (order.status === 'DELIVERED' || order.status === 'CANCELLED')) return false;
 
                 const hasInFlightPo = this.purchaseOrders.some(po =>
-                    (po.status === 'APPROVED' || po.status === 'PENDING' || po.status === 'CREATED') &&
+                    this.isPoOpen(po) &&
                     this.orderLines(po).some(l => l.productCode === m.productCode && !this.isLineReceived(l))
                 );
                 const product = this.products.find(p => p.code === m.productCode);
@@ -838,7 +841,7 @@ class ChemicalFactoryApp {
 
         // 3. Check for in-flight Purchase Orders placed specifically for this requirement or sales order
         const inFlightPos = this.purchaseOrders.filter(po => {
-            if (po.status === 'RECEIVED' || po.status === 'CANCELLED') return false;
+            if (!this.isPoOpen(po)) return false;
             if (po.notes && (
                 (m.requirementNumber && po.notes.includes(m.requirementNumber)) ||
                 (m.salesOrderNumber && po.notes.includes(m.salesOrderNumber))
@@ -850,6 +853,14 @@ class ChemicalFactoryApp {
 
         if (inFlightPos.length > 0) {
             const firstPo = inFlightPos[0];
+            // Goods can only be received once the supplier has accepted the order.
+            const nextStep = this.isPoReceivable(firstPo)
+                ? `<button class="btn btn-primary btn-sm" onclick="app.receivePo(${Number(firstPo.id)})" title="Receive shipment at factory dock into Quarantine Bay">
+                            Receive Stock
+                        </button>`
+                : `<button class="btn btn-outline btn-sm" onclick="app.openPoDetail(${Number(firstPo.id)})" title="Waiting for the supplier to accept this purchase order">
+                            Awaiting Supplier
+                        </button>`;
             return {
                 statusBadge: '<span class="badge badge-warning">PO ISSUED</span>',
                 actionHtml: `
@@ -857,9 +868,7 @@ class ChemicalFactoryApp {
                         <span class="badge badge-warning" style="display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; font-size: 0.75rem;">
                             PO Placed (${this.esc(firstPo.poNumber)})
                         </span>
-                        <button class="btn btn-primary btn-sm" onclick="app.receivePo(${Number(firstPo.id)})" title="Receive shipment at factory dock into Quarantine Bay">
-                            Receive Stock
-                        </button>
+                        ${nextStep}
                     </div>
                 `
             };
@@ -933,6 +942,7 @@ class ChemicalFactoryApp {
                 filtered = filtered.filter(po =>
                     (po.poNumber || '').toLowerCase().includes(term) ||
                     (po.supplierCode || '').toLowerCase().includes(term) ||
+                    (po.supplierName || '').toLowerCase().includes(term) ||
                     this.orderLines(po).some(l => (l.productCode || '').toLowerCase().includes(term))
                 );
             }
@@ -943,12 +953,12 @@ class ChemicalFactoryApp {
                 poTbody.innerHTML = filtered.map(po => `
                     <tr>
                         <td class="mono"><strong>${this.esc(po.poNumber)}</strong></td>
-                        <td>${this.esc(po.supplierCode)}</td>
+                        <td>${this.esc(po.supplierCode)}${po.supplierName ? `<small class="line-codes">${this.esc(po.supplierName)}</small>` : ''}</td>
                         <td>${this.orderChemicalCell(po)}</td>
                         <td>${this.orderQuantityCell(po)}</td>
                         <td>${this.orderUnitPriceCell(po)}</td>
                         <td><strong>${this.fmtMoney(po.totalAmount)}</strong></td>
-                        <td>${this.statusCell(po)}${this.poReceiptProgress(po)}</td>
+                        <td>${this.poStatusCell(po)}${this.poReceiptProgress(po)}</td>
                         <td>${this.formatDateTime(po.createdAt)}</td>
                         <td>${this.purchaseOrderActions(po)}</td>
                     </tr>
@@ -957,37 +967,216 @@ class ChemicalFactoryApp {
         }
     }
 
-    /** "2 / 3 lines received" caption for a partly received multi-line purchase order. */
+    /**
+     * Receipt caption for a partly received purchase order: "2 / 3 lines received" for multi-line
+     * orders, "40 / 100 L received" for a single line delivered in parts.
+     */
     poReceiptProgress(po) {
         const lines = this.orderLines(po);
-        if (lines.length <= 1 || po.status === 'RECEIVED' || po.status === 'CANCELLED') return '';
+        if (lines.length === 0 || !this.isPoOpen(po)) return '';
+        if (lines.length === 1) {
+            const l = lines[0];
+            const got = parseFloat(l.receivedQuantity || 0);
+            return got > 0 && !this.isLineReceived(l)
+                ? `<small class="cancel-reason">${this.fmtQty(got)} / ${this.fmtQty(l.orderedQuantity)} ${this.esc(l.unit || '')} received</small>`
+                : '';
+        }
         const received = lines.filter(l => this.isLineReceived(l)).length;
-        return received > 0 ? `<small class="cancel-reason">${received} / ${lines.length} lines received</small>` : '';
+        const started = lines.some(l => parseFloat(l.receivedQuantity || 0) > 0);
+        return started ? `<small class="cancel-reason">${received} / ${lines.length} lines fully received</small>` : '';
     }
 
     purchaseOrderActions(po) {
-        if (po.status === 'RECEIVED') return '<span class="text-muted">Received</span>';
-        if (po.status === 'CANCELLED') return '<span class="text-muted">Cancelled</span>';
-        const lines = this.orderLines(po);
-        const pending = lines.filter(l => !this.isLineReceived(l)).length;
-        const anyReceived = pending < lines.length;
-        const receiveBtn = lines.length > 1
-            ? `<button class="btn btn-primary btn-sm" onclick="app.openPoReceiveModal(${Number(po.id)})" title="Receive each chemical of this PO separately">
+        const detailsBtn = `<button class="btn btn-outline btn-sm" onclick="app.openPoDetail(${Number(po.id)})" title="Supplier response, shipment and per-line receipts">Details</button>`;
+        let receiveBtn = '';
+        if (this.isPoReceivable(po)) {
+            const lines = this.orderLines(po);
+            const pending = lines.filter(l => !this.isLineReceived(l)).length;
+            receiveBtn = lines.length > 1
+                ? `<button class="btn btn-primary btn-sm" onclick="app.openPoReceiveModal(${Number(po.id)})" title="Receive each chemical of this PO separately">
                     Receive Lines (${pending} open)
                </button>`
-            : `<button class="btn btn-primary btn-sm" onclick="app.receiveLot(${Number(po.id)})">
+                : `<button class="btn btn-primary btn-sm" onclick="app.receiveLot(${Number(po.id)})">
                     Receive into Quarantine
                </button>`;
-        // A purchase order can only be cancelled while none of its lines has been received.
+        }
+        // Staff can record a supplier's acceptance (e.g. agreed by phone) while the order is still SENT.
+        const acceptBtn = po.status === 'SENT'
+            ? `<button class="btn btn-outline btn-sm" onclick="app.openAcceptPoModal(${Number(po.id)})" title="Record the supplier's acceptance on its behalf">
+                    Accept for Supplier
+               </button>`
+            : '';
+        // A purchase order can only be cancelled before the supplier ships it (SENT or ACCEPTED).
+        const cancelBtn = this.isPoCancellable(po)
+            ? `<button class="btn btn-outline btn-sm" onclick="app.openCancelOrderModal('po', ${Number(po.id)})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
+                    Cancel
+               </button>`
+            : '';
         return `
             <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
                 ${receiveBtn}
-                ${po.status === 'APPROVED' && !anyReceived ? `
-                    <button class="btn btn-outline btn-sm" onclick="app.openCancelOrderModal('po', ${Number(po.id)})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
-                        Cancel
-                    </button>` : ''}
+                ${acceptBtn}
+                ${cancelBtn}
+                ${detailsBtn}
             </div>
         `;
+    }
+
+    // --- Purchase order life cycle: SENT -> ACCEPTED / REJECTED -> SHIPPED -> PARTIALLY_RECEIVED -> RECEIVED (or CANCELLED) ---
+    /** Goods can be received once the supplier has accepted the order. */
+    isPoReceivable(po) {
+        return !!po && ['ACCEPTED', 'SHIPPED', 'PARTIALLY_RECEIVED'].includes(po.status);
+    }
+
+    /** Still on order: placed and not yet fully received, rejected or cancelled. */
+    isPoOpen(po) {
+        return !!po && ['SENT', 'ACCEPTED', 'SHIPPED', 'PARTIALLY_RECEIVED'].includes(po.status);
+    }
+
+    isPoCancellable(po) {
+        return !!po && (po.status === 'SENT' || po.status === 'ACCEPTED');
+    }
+
+    /** Badge for a purchase order status, with a plain-language label. */
+    poStatusBadge(status) {
+        const styles = {
+            SENT: ['badge-warning', 'Awaiting supplier'],
+            ACCEPTED: ['badge-info', 'Accepted'],
+            SHIPPED: ['badge-info', 'Shipped'],
+            PARTIALLY_RECEIVED: ['badge-warning', 'Partly received'],
+            RECEIVED: ['badge-success', 'Received'],
+            REJECTED: ['badge-danger', 'Rejected by supplier'],
+            CANCELLED: ['badge-danger', 'Cancelled']
+        };
+        const style = styles[status];
+        if (!style) return this.getStatusBadge(status);
+        return `<span class="badge ${style[0]}" title="${this.esc(status)}">${style[1]}</span>`;
+    }
+
+    /** PO status badge plus the most useful caption: delivery date, shipment, rejection or cancellation reason. */
+    poStatusCell(po) {
+        const badge = this.poStatusBadge(po.status);
+        let caption = '';
+        if (po.status === 'REJECTED' && po.rejectionReason) {
+            caption = `Reason: ${this.esc(po.rejectionReason)}`;
+        } else if (po.status === 'CANCELLED' && po.cancellationReason) {
+            caption = `Reason: ${this.esc(po.cancellationReason)}`;
+        } else if (po.status === 'SHIPPED' && po.shipmentReference) {
+            caption = `Ref: ${this.esc(po.shipmentReference)}`;
+        } else if (['ACCEPTED', 'SHIPPED'].includes(po.status) && po.expectedDeliveryDate) {
+            caption = `Due ${this.esc(po.expectedDeliveryDate)}`;
+        }
+        return caption ? `${badge}<small class="cancel-reason">${caption}</small>` : badge;
+    }
+
+    /** Quantity still to be delivered on a purchase order line. */
+    lineOutstanding(line) {
+        if (line.outstandingQuantity != null) return Math.max(0, parseFloat(line.outstandingQuantity) || 0);
+        if (line.fullyReceived === true) return 0;
+        return Math.max(0, parseFloat(line.orderedQuantity || 0) - parseFloat(line.receivedQuantity || 0));
+    }
+
+    /** Read-only view of a purchase order: supplier response, shipment and per-line receipts. */
+    openPoDetail(purchaseOrderId) {
+        const po = this.purchaseOrders.find(p => p.id === purchaseOrderId);
+        if (!po) return;
+        document.getElementById('poDetailTitle').innerText = `Purchase Order ${po.poNumber}`;
+
+        const row = (label, value) => value == null || value === '' ? '' : `
+            <tr><th style="width: 34%;">${label}</th><td>${value}</td></tr>`;
+        const order = po.sourceSalesOrderId != null ? this.salesOrders.find(so => so.id === po.sourceSalesOrderId) : null;
+        const salesRef = po.sourceSalesOrderId != null
+            ? `For sales order ${order ? `<strong class="mono">${this.esc(order.orderNumber)}</strong> (#${Number(po.sourceSalesOrderId)})` : `#${Number(po.sourceSalesOrderId)}`}`
+            : null;
+        document.querySelector('#poDetailTable tbody').innerHTML = [
+            row('Status', this.poStatusBadge(po.status)),
+            row('Supplier', `<span class="mono">${this.esc(po.supplierCode)}</span>${po.supplierName ? ` — ${this.esc(po.supplierName)}` : ''}`),
+            row('Ordered', po.createdAt ? this.formatDateTime(po.createdAt) : (po.orderDate ? this.esc(po.orderDate) : null)),
+            row('Total', this.fmtMoney(po.totalAmount)),
+            row('Source', salesRef),
+            row('Delivery date', po.expectedDeliveryDate ? this.esc(po.expectedDeliveryDate) : null),
+            row('Accepted at', po.acceptedAt ? this.formatDateTime(po.acceptedAt) : null),
+            row('Supplier note', po.supplierNote ? this.esc(po.supplierNote) : null),
+            row('Rejected at', po.rejectedAt ? this.formatDateTime(po.rejectedAt) : null),
+            row('Rejection reason', po.status === 'REJECTED' || po.rejectionReason
+                ? (po.rejectionReason ? `<span style="color: var(--danger);">${this.esc(po.rejectionReason)}</span>` : null) : null),
+            row('Shipped at', po.shippedAt ? this.formatDateTime(po.shippedAt) : null),
+            row('Shipment reference', po.shipmentReference ? `<span class="mono">${this.esc(po.shipmentReference)}</span>` : null),
+            row('Cancellation reason', po.status === 'CANCELLED' && po.cancellationReason ? this.esc(po.cancellationReason) : null),
+            row('Notes', po.notes ? this.esc(po.notes) : null)
+        ].join('');
+
+        const lines = this.orderLines(po);
+        document.querySelector('#poDetailLinesTable tbody').innerHTML = lines.length === 0
+            ? '<tr><td colspan="6" class="text-center text-muted">No lines.</td></tr>'
+            : lines.map(l => {
+                const unit = this.esc(l.unit || '');
+                const outstanding = this.lineOutstanding(l);
+                return `
+                <tr>
+                    <td class="mono">${this.esc(l.lineNumber)}</td>
+                    <td><span class="badge badge-info">${this.esc(l.productCode)}</span> ${this.esc(l.productName || '')}</td>
+                    <td>${this.fmtQty(l.orderedQuantity)} ${unit}</td>
+                    <td>${this.fmtQty(l.receivedQuantity)} ${unit}</td>
+                    <td><strong${outstanding > 0 ? ' class="text-warning"' : ''}>${this.fmtQty(outstanding)} ${unit}</strong></td>
+                    <td>${this.fmtMoney(l.lineAmount)}</td>
+                </tr>`;
+            }).join('');
+        this.openModal('modalPoDetail');
+    }
+
+    /** Staff record the supplier's acceptance (with its delivery date) for a SENT purchase order. */
+    openAcceptPoModal(purchaseOrderId) {
+        const po = this.purchaseOrders.find(p => p.id === purchaseOrderId);
+        if (!po || po.status !== 'SENT') return;
+        this.acceptTargetPoId = purchaseOrderId;
+        document.getElementById('acceptPoTitle').innerText = `Accept ${po.poNumber} for Supplier`;
+        document.getElementById('acceptPoDescription').innerText =
+            `Record that ${po.supplierName || po.supplierCode} accepted the order for ${this.orderSummaryText(po)} (e.g. agreed by phone). ` +
+            'Goods can be received once it is accepted.';
+        document.getElementById('formAcceptPo').reset();
+        const dateInput = document.getElementById('acceptDeliveryDate');
+        dateInput.min = this.todayIso();
+        if (po.expectedDeliveryDate && po.expectedDeliveryDate >= dateInput.min) dateInput.value = po.expectedDeliveryDate;
+        this.openModal('modalAcceptPo');
+        dateInput.focus();
+    }
+
+    async handleAcceptPoSubmit(e) {
+        e.preventDefault();
+        if (this.acceptTargetPoId == null) return;
+        const deliveryDate = document.getElementById('acceptDeliveryDate').value;
+        const note = document.getElementById('acceptNote').value.trim();
+        if (!deliveryDate) {
+            this.showToast('Please enter the delivery date agreed with the supplier.', 'error');
+            return;
+        }
+        if (deliveryDate < this.todayIso()) {
+            this.showToast('The delivery date cannot be in the past.', 'error');
+            return;
+        }
+        const id = this.acceptTargetPoId;
+        const body = { deliveryDate };
+        if (note) body.note = note;
+        const btn = document.getElementById('btnAcceptPoSubmit');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await this.api(`/purchase-orders/${Number(id)}/accept`, { method: 'POST', body: JSON.stringify(body) });
+            this.showToast(`Purchase order ${res.poNumber} accepted for delivery on ${res.expectedDeliveryDate || deliveryDate}.`, 'success');
+            this.logActivity(`Recorded supplier acceptance of ${res.poNumber} (delivery ${res.expectedDeliveryDate || deliveryDate}).`, 'info');
+            this.closeModal('modalAcceptPo');
+            this.acceptTargetPoId = null;
+            await this.loadAllData();
+        } catch (err) {
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    /** Today's date as YYYY-MM-DD in the browser's local time zone. */
+    todayIso() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
     renderInventory() {
@@ -2119,7 +2308,7 @@ class ChemicalFactoryApp {
             res => `supplier ${res.supplierCode} (${res.name})`);
     }
 
-    // --- Cancel a sales order (CONFIRMED) or purchase order (APPROVED) with a reason ---
+    // --- Cancel a sales order (CONFIRMED) or purchase order (SENT or ACCEPTED, i.e. not yet shipped) with a reason ---
     openCancelOrderModal(kind, id) {
         const isSales = kind === 'sales';
         const order = (isSales ? this.salesOrders : this.purchaseOrders).find(o => o.id === id);
@@ -2638,29 +2827,38 @@ class ChemicalFactoryApp {
         if (!po || !tbody) return;
         const lines = this.orderLines(po);
         const received = lines.filter(l => this.isLineReceived(l)).length;
-        const open = po.status !== 'RECEIVED' && po.status !== 'CANCELLED';
+        const receivable = this.isPoReceivable(po);
 
         document.getElementById('poReceiveTitle').innerText = `Receive Purchase Order ${po.poNumber}`;
         document.getElementById('poReceiveSummary').innerText =
             `${po.supplierCode} · ${lines.length} lines · ${received} received · PO total ${this.fmtMoney(po.totalAmount)}. ` +
-            'Each line is received into its own QUARANTINE lot.';
+            (receivable
+                ? 'Each delivery is received into its own QUARANTINE lot; a line can arrive in several deliveries.'
+                : `This order is ${po.status} and cannot be received.`);
 
         tbody.innerHTML = lines.map(l => {
             const done = this.isLineReceived(l);
+            const outstanding = this.lineOutstanding(l);
+            const got = parseFloat(l.receivedQuantity || 0);
+            const unit = this.esc(l.unit || '');
             let action;
             if (done) action = '<span class="text-muted">Received</span>';
-            else if (!open || l.id == null) action = '<span class="text-muted">—</span>';
+            else if (!receivable || l.id == null || outstanding <= 0) action = '<span class="text-muted">—</span>';
             else action = `<button class="btn btn-primary btn-sm" onclick="app.receiveLot(${Number(po.id)}, ${Number(l.id)})">Receive</button>`;
+            let status;
+            if (done) status = '<span class="badge badge-success">RECEIVED</span>';
+            else if (!receivable) status = this.poStatusBadge(po.status);
+            else if (got > 0) status = '<span class="badge badge-warning">PARTLY RECEIVED</span>';
+            else status = '<span class="badge badge-warning">AWAITING</span>';
             return `
                 <tr>
                     <td class="mono">${this.esc(l.lineNumber)}</td>
                     <td><span class="badge badge-info">${this.esc(l.productCode)}</span> ${this.esc(l.productName || '')}</td>
-                    <td><strong>${this.fmtQty(l.orderedQuantity)} ${this.esc(l.unit || '')}</strong></td>
+                    <td><strong>${this.fmtQty(l.orderedQuantity)} ${unit}</strong></td>
+                    <td>${this.fmtQty(got)} ${unit}</td>
+                    <td><strong${outstanding > 0 ? ' class="text-warning"' : ''}>${this.fmtQty(outstanding)} ${unit}</strong></td>
                     <td>₹${parseFloat(l.unitPrice || 0).toFixed(2)}</td>
-                    <td>${this.fmtMoney(l.lineAmount)}</td>
-                    <td>${done
-                        ? `<span class="badge badge-success">RECEIVED</span>${l.receivedQuantity != null ? `<small class="line-codes">${this.fmtQty(l.receivedQuantity)} ${this.esc(l.unit || '')}</small>` : ''}`
-                        : `<span class="badge badge-warning">${open ? 'AWAITING' : this.esc(po.status)}</span>`}</td>
+                    <td>${status}</td>
                     <td>${action}</td>
                 </tr>`;
         }).join('');
@@ -2680,14 +2878,38 @@ class ChemicalFactoryApp {
 
     /** Asks for the optional manufacturing / expiry dates, then receives the PO (line) into quarantine. */
     receiveLot(purchaseOrderId, purchaseOrderLineId = null) {
-        this.pendingReceipt = { purchaseOrderId, purchaseOrderLineId };
         const po = this.purchaseOrders.find(p => p.id === purchaseOrderId);
-        const line = po && purchaseOrderLineId != null ? this.orderLines(po).find(l => l.id === purchaseOrderLineId) : null;
-        const what = line ? `${line.productCode} (${line.orderedQuantity} ${line.unit || ''})` : (po ? this.orderSummaryText(po) : '');
+        if (po && !this.isPoReceivable(po)) {
+            this.showToast(po.status === 'SENT'
+                ? `${po.poNumber} is waiting for the supplier to accept it and cannot be received yet.`
+                : `${po.poNumber} is ${po.status} and cannot be received.`, 'error');
+            return;
+        }
+        const lines = po ? this.orderLines(po) : [];
+        // A single-line PO is received against its only line; a multi-line PO against the chosen line.
+        const line = po && purchaseOrderLineId != null
+            ? lines.find(l => l.id === purchaseOrderLineId)
+            : (lines.length === 1 ? lines[0] : null);
+        const outstanding = line ? this.lineOutstanding(line) : null;
+        this.pendingReceipt = { purchaseOrderId, purchaseOrderLineId, outstanding };
+        const what = line
+            ? `${line.productCode} (${this.fmtQty(line.orderedQuantity)} ${line.unit || ''} ordered)`
+            : (po ? this.orderSummaryText(po) : '');
         document.getElementById('receiveDetailsSummary').innerText =
             `${po ? po.poNumber : 'Purchase order'}: ${what}. Enter the dates from the supplier's certificate if known.`;
         document.getElementById('formReceiveDetails').reset();
-        document.getElementById('receiveExpiryDate').min = new Date().toISOString().slice(0, 10);
+        document.getElementById('receiveExpiryDate').min = this.todayIso();
+        const qtyInput = document.getElementById('receiveQuantity');
+        const qtyHint = document.getElementById('receiveOutstandingHint');
+        if (qtyInput) {
+            qtyInput.placeholder = outstanding != null ? String(outstanding) : 'All outstanding';
+            if (outstanding != null) qtyInput.max = String(outstanding); else qtyInput.removeAttribute('max');
+        }
+        if (qtyHint) {
+            qtyHint.innerText = outstanding != null
+                ? `Outstanding: ${this.fmtQty(outstanding)} ${line.unit || ''}. Leave empty to receive all of it; enter less for a partial delivery.`
+                : 'Leave empty to receive everything still outstanding.';
+        }
         this.openModal('modalReceiveDetails');
     }
 
@@ -2700,10 +2922,23 @@ class ChemicalFactoryApp {
             this.showToast('Expiry date must be after the manufacturing date.', 'error');
             return;
         }
-        const { purchaseOrderId, purchaseOrderLineId } = this.pendingReceipt;
+        const { purchaseOrderId, purchaseOrderLineId, outstanding } = this.pendingReceipt;
+        const qtyRaw = document.getElementById('receiveQuantity')?.value.trim() || '';
+        let quantity = null;
+        if (qtyRaw !== '') {
+            quantity = parseFloat(qtyRaw);
+            if (!(quantity > 0)) {
+                this.showToast('Quantity received must be a positive number.', 'error');
+                return;
+            }
+            if (outstanding != null && quantity > outstanding) {
+                this.showToast(`Only ${this.fmtQty(outstanding)} is still outstanding on this line.`, 'error');
+                return;
+            }
+        }
         this.closeModal('modalReceiveDetails');
         this.pendingReceipt = null;
-        await this.submitReceipt(purchaseOrderId, purchaseOrderLineId, { manufacturingDate, expiryDate });
+        await this.submitReceipt(purchaseOrderId, purchaseOrderLineId, { manufacturingDate, expiryDate, quantity });
     }
 
     async submitReceipt(purchaseOrderId, purchaseOrderLineId, dates) {
@@ -2713,13 +2948,16 @@ class ChemicalFactoryApp {
         if (purchaseOrderLineId != null) body.purchaseOrderLineId = purchaseOrderLineId;
         if (dates.manufacturingDate) body.manufacturingDate = dates.manufacturingDate;
         if (dates.expiryDate) body.expiryDate = dates.expiryDate;
+        // Omitted quantity = everything still outstanding on the line.
+        if (dates.quantity != null) body.quantity = dates.quantity;
         try {
             const res = await this.api('/inventory/receive', {
                 method: 'POST',
                 body: JSON.stringify(body)
             });
             const poLabel = res.poNumber || `PO #${purchaseOrderId}`;
-            this.showToast(`Shipment received! Lot ${res.lotNumber} (${res.productCode || 'chemical'}) placed in QUARANTINE`, 'warning');
+            const qtyText = res.quantity != null ? `${this.fmtQty(res.quantity)} ${res.unit || ''} of `.replace(/\s+of/, ' of') : '';
+            this.showToast(`Shipment received! Lot ${res.lotNumber} (${qtyText}${res.productCode || 'chemical'}) placed in QUARANTINE`, 'warning');
             this.logActivity(`Dock received ${poLabel}${purchaseOrderLineId != null ? ` line ${res.productCode || purchaseOrderLineId}` : ''}. Generated internal lot: ${res.lotNumber} in QUARANTINE_BAY.`, 'warning');
             await this.loadAllData();
 
@@ -2815,9 +3053,12 @@ class ChemicalFactoryApp {
         }];
     }
 
-    /** A purchase order line is received once (into one lot). */
+    /** A purchase order line is fully received once nothing is outstanding (it may arrive in several deliveries / lots). */
     isLineReceived(line) {
-        return line.fullyReceived === true || parseFloat(line.receivedQuantity || 0) > 0;
+        if (line.fullyReceived === true) return true;
+        if (line.outstandingQuantity != null) return parseFloat(line.outstandingQuantity) <= 0;
+        return parseFloat(line.orderedQuantity || 0) > 0
+            && parseFloat(line.receivedQuantity || 0) >= parseFloat(line.orderedQuantity || 0);
     }
 
     /** Chemical column: the product code, or "N chemicals" with the codes in a tooltip. */
