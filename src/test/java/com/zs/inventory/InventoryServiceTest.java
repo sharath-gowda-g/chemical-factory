@@ -1,5 +1,6 @@
 package com.zs.inventory;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
@@ -142,7 +143,7 @@ class InventoryServiceTest {
     @Test
     @DisplayName("Should list all chemical lots across warehouse")
     void getAllLots_success() {
-        when(materialLotRepository.findAll()).thenReturn(List.of(materialLot));
+        when(materialLotRepository.findAll(any(Sort.class))).thenReturn(List.of(materialLot));
 
         List<MaterialLotResponse> responses = inventoryService.getAllLots();
 

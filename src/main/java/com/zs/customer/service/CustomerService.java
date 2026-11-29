@@ -7,6 +7,7 @@ import com.zs.customer.dto.CustomerResponse;
 import com.zs.customer.model.Customer;
 import com.zs.customer.repository.CustomerRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +20,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class CustomerService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final CustomerRepository customerRepository;
 
@@ -84,7 +88,7 @@ public class CustomerService {
      */
     @Transactional(readOnly = true)
     public List<CustomerResponse> getAllCustomers() {
-        return customerRepository.findAll().stream()
+        return customerRepository.findAll(OLDEST_FIRST).stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }

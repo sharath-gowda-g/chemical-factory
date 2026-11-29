@@ -21,6 +21,7 @@ import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
 import com.zs.sales.repository.SalesOrderRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,6 +40,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class SalesOrderService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final SalesOrderRepository salesOrderRepository;
     private final CustomerService customerService;
@@ -133,7 +137,7 @@ public class SalesOrderService {
      */
     @Transactional(readOnly = true)
     public List<SalesOrderResponse> getAllSalesOrders() {
-        List<SalesOrder> orders = salesOrderRepository.findAll();
+        List<SalesOrder> orders = salesOrderRepository.findAll(OLDEST_FIRST);
         Set<Long> openProductIds = orders.stream()
                 .filter(o -> o.getStatus() != SalesOrderStatus.DELIVERED)
                 .map(o -> o.getProduct().getId())
@@ -218,7 +222,7 @@ public class SalesOrderService {
     /** All sales order entities with customer and product loaded, for other modules' reporting. */
     @Transactional(readOnly = true)
     public List<SalesOrder> getAllSalesOrderEntities() {
-        return salesOrderRepository.findAll();
+        return salesOrderRepository.findAll(OLDEST_FIRST);
     }
 
     // ------------------------------------------------------------------ mapping

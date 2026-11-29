@@ -1,5 +1,6 @@
 package com.zs.quality;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.InspectionStatus;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
@@ -185,7 +186,7 @@ class QualityInspectionServiceTest {
     @Test
     @DisplayName("Should list all quality inspections")
     void getAllInspections_success() {
-        when(qualityInspectionRepository.findAll()).thenReturn(List.of(qualityInspection));
+        when(qualityInspectionRepository.findAll(any(Sort.class))).thenReturn(List.of(qualityInspection));
 
         List<QualityInspectionResponse> responses = qualityInspectionService.getAllInspections();
 

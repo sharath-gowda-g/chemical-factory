@@ -1,5 +1,6 @@
 package com.zs.procurement;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.RequirementStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -141,7 +142,7 @@ class MaterialRequirementServiceTest {
     @Test
     @DisplayName("Should list all material requirements")
     void getAllRequirements_success() {
-        when(materialRequirementRepository.findAll()).thenReturn(List.of(requirement));
+        when(materialRequirementRepository.findAll(any(Sort.class))).thenReturn(List.of(requirement));
 
         List<MaterialRequirementResponse> responses = materialRequirementService.getAllRequirements();
 

@@ -1,5 +1,6 @@
 package com.zs.product;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -136,7 +137,7 @@ class ProductServiceTest {
     void getAllProducts_success() {
         Product noStock = Product.builder().code("CHEM-NAOH-48").name("Caustic Soda").build();
         noStock.setId(2L);
-        when(productRepository.findAll()).thenReturn(List.of(product, noStock));
+        when(productRepository.findAll(any(Sort.class))).thenReturn(List.of(product, noStock));
         when(inventoryStockService.getStockLevelsForAllProducts())
                 .thenReturn(Map.of(1L, new StockLevel(new BigDecimal("120.00"), new BigDecimal("30.00"))));
 
@@ -153,7 +154,7 @@ class ProductServiceTest {
     @Test
     @DisplayName("Should return only active products for the portal catalog with stock levels")
     void getActiveCatalog_success() {
-        when(productRepository.findByIsActiveTrue()).thenReturn(List.of(product));
+        when(productRepository.findByIsActiveTrueOrderByIdAsc()).thenReturn(List.of(product));
         when(inventoryStockService.getStockLevelsForAllProducts()).thenReturn(Map.of());
 
         List<ProductResponse> catalog = productService.getActiveCatalog();

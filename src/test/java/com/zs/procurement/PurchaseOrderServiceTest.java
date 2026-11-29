@@ -1,5 +1,6 @@
 package com.zs.procurement;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
@@ -155,7 +156,7 @@ class PurchaseOrderServiceTest {
     @Test
     @DisplayName("Should list all purchase orders")
     void getAllPurchaseOrders_success() {
-        when(purchaseOrderRepository.findAll()).thenReturn(List.of(purchaseOrder));
+        when(purchaseOrderRepository.findAll(any(Sort.class))).thenReturn(List.of(purchaseOrder));
 
         List<PurchaseOrderResponse> responses = purchaseOrderService.getAllPurchaseOrders();
 

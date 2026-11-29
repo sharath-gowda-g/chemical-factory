@@ -12,6 +12,7 @@ import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
 import com.zs.sales.service.SalesOrderService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class MaterialRequirementService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final MaterialRequirementRepository materialRequirementRepository;
     private final SalesOrderService salesOrderService;
@@ -116,7 +120,7 @@ public class MaterialRequirementService {
      */
     @Transactional(readOnly = true)
     public List<MaterialRequirementResponse> getAllRequirements() {
-        return materialRequirementRepository.findAll().stream()
+        return materialRequirementRepository.findAll(OLDEST_FIRST).stream()
                 .filter(r -> r.getSalesOrder() == null || r.getSalesOrder().getStatus() == SalesOrderStatus.CONFIRMED)
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());

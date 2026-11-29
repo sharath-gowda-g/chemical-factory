@@ -28,5 +28,5 @@ public interface ProductRepository extends JpaRepository<Product, Long> {
      */
     Optional<Product> findByCode(String code);
 
-    java.util.List<Product> findByIsActiveTrue();
+    java.util.List<Product> findByIsActiveTrueOrderByIdAsc();
 }

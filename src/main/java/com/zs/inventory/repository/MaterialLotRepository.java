@@ -3,6 +3,7 @@ package com.zs.inventory.repository;
 import com.zs.common.enums.LotStatus;
 import com.zs.inventory.model.MaterialLot;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -22,10 +23,10 @@ import java.util.Optional;
 @Repository
 public interface MaterialLotRepository extends JpaRepository<MaterialLot, Long> {
 
-    /** All lots with product and purchase order fetched in the same query (avoids N+1 on listing). */
+    /** All lots with product and purchase order fetched in the same query (avoids N+1 on listing), in the given order. */
     @Override
     @EntityGraph(attributePaths = {"product", "purchaseOrder"})
-    List<MaterialLot> findAll();
+    List<MaterialLot> findAll(Sort sort);
 
     /** Lots of one product in one status, oldest first (FIFO). */
     @Query("select l from MaterialLot l where l.product.id = :productId and l.status = :status "

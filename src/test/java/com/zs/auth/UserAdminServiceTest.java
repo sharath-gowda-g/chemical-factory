@@ -1,5 +1,6 @@
 package com.zs.auth;
 
+import org.springframework.data.domain.Sort;
 import com.zs.auth.dto.CreateUserRequest;
 import com.zs.auth.dto.UserSummaryResponse;
 import com.zs.auth.enums.Role;
@@ -93,7 +94,7 @@ class UserAdminServiceTest {
                 .isActive(true)
                 .isEmailVerified(true)
                 .build();
-        when(userRepository.findAll()).thenReturn(List.of(admin));
+        when(userRepository.findAll(any(Sort.class))).thenReturn(List.of(admin));
 
         List<UserSummaryResponse> users = userAdminService.listUsers();
 

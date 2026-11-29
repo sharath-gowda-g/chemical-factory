@@ -1,5 +1,6 @@
 package com.zs.customer;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.customer.dto.CustomerRequest;
@@ -119,7 +120,7 @@ class CustomerServiceTest {
     @Test
     @DisplayName("Should return all registered customers")
     void getAllCustomers_success() {
-        when(customerRepository.findAll()).thenReturn(List.of(customer));
+        when(customerRepository.findAll(any(Sort.class))).thenReturn(List.of(customer));
 
         List<CustomerResponse> responses = customerService.getAllCustomers();
 

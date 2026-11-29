@@ -10,6 +10,7 @@ import com.zs.product.dto.ProductResponse;
 import com.zs.product.model.Product;
 import com.zs.product.repository.ProductRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +25,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ProductService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final ProductRepository productRepository;
     private final InventoryStockService inventoryStockService;
@@ -203,7 +207,7 @@ public class ProductService {
     @Transactional(readOnly = true)
     public List<ProductResponse> getAllProducts() {
         Map<Long, StockLevel> stock = inventoryStockService.getStockLevelsForAllProducts();
-        return productRepository.findAll().stream()
+        return productRepository.findAll(OLDEST_FIRST).stream()
                 .map(p -> mapToResponse(p, stock.getOrDefault(p.getId(), StockLevel.EMPTY)))
                 .collect(Collectors.toList());
     }
@@ -216,7 +220,7 @@ public class ProductService {
     @Transactional(readOnly = true)
     public List<ProductResponse> getActiveCatalog() {
         Map<Long, StockLevel> stock = inventoryStockService.getStockLevelsForAllProducts();
-        return productRepository.findByIsActiveTrue().stream()
+        return productRepository.findByIsActiveTrueOrderByIdAsc().stream()
                 .map(p -> mapToResponse(p, stock.getOrDefault(p.getId(), StockLevel.EMPTY)))
                 .collect(Collectors.toList());
     }

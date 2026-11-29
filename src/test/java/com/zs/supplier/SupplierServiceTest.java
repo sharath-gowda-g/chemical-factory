@@ -1,5 +1,6 @@
 package com.zs.supplier;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.supplier.dto.SupplierRequest;
@@ -116,7 +117,7 @@ class SupplierServiceTest {
     @Test
     @DisplayName("Should list all suppliers")
     void getAllSuppliers_success() {
-        when(supplierRepository.findAll()).thenReturn(List.of(supplier));
+        when(supplierRepository.findAll(any(Sort.class))).thenReturn(List.of(supplier));
 
         List<SupplierResponse> responses = supplierService.getAllSuppliers();
 

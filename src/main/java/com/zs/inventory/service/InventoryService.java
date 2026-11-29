@@ -9,6 +9,7 @@ import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.procurement.model.PurchaseOrder;
 import com.zs.procurement.service.PurchaseOrderService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class InventoryService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final MaterialLotRepository materialLotRepository;
     private final PurchaseOrderService purchaseOrderService;
@@ -80,7 +84,7 @@ public class InventoryService {
      */
     @Transactional(readOnly = true)
     public List<MaterialLotResponse> getAllLots() {
-        return materialLotRepository.findAll().stream()
+        return materialLotRepository.findAll(OLDEST_FIRST).stream()
                 .map(this::mapLotToResponse)
                 .collect(Collectors.toList());
     }

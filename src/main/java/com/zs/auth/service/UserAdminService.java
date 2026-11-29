@@ -7,6 +7,7 @@ import com.zs.auth.repository.UserRepository;
 import com.zs.common.exception.DuplicateResourceException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +22,9 @@ import java.util.List;
 @RequiredArgsConstructor
 @Slf4j
 public class UserAdminService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
@@ -55,7 +59,7 @@ public class UserAdminService {
 
     @Transactional(readOnly = true)
     public List<UserSummaryResponse> listUsers() {
-        return userRepository.findAll().stream()
+        return userRepository.findAll(OLDEST_FIRST).stream()
                 .map(UserSummaryResponse::from)
                 .toList();
     }

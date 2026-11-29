@@ -11,6 +11,7 @@ import com.zs.quality.dto.QualityInspectionResponse;
 import com.zs.quality.model.QualityInspection;
 import com.zs.quality.repository.QualityInspectionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +25,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class QualityInspectionService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final QualityInspectionRepository qualityInspectionRepository;
     private final InventoryStockService inventoryStockService;
@@ -102,7 +106,7 @@ public class QualityInspectionService {
      */
     @Transactional(readOnly = true)
     public List<QualityInspectionResponse> getAllInspections() {
-        return qualityInspectionRepository.findAll().stream()
+        return qualityInspectionRepository.findAll(OLDEST_FIRST).stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
