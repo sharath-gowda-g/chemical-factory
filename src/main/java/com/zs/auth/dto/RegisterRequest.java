@@ -1,6 +1,5 @@
 package com.zs.auth.dto;
 
-import com.zs.auth.enums.Role;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -9,6 +8,12 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/**
+ * Public self-registration payload.
+ * <p>
+ * Deliberately carries no role: every self-registered account is a customer.
+ * Staff accounts are provisioned by an administrator via {@code /api/v1/admin/users}.
+ */
 @Data
 @Builder
 @NoArgsConstructor
@@ -25,8 +30,6 @@ public class RegisterRequest {
 
     @NotBlank(message = "Full name is required")
     private String fullName;
-
-    private Role role;
 
     private String companyName;
 }

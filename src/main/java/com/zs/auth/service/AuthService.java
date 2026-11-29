@@ -23,6 +23,9 @@ import java.util.Optional;
 @Slf4j
 public class AuthService {
 
+    /** The only role a user can obtain through public self-registration. */
+    static final Role SELF_REGISTRATION_ROLE = Role.ROLE_CUSTOMER;
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
@@ -42,17 +45,16 @@ public class AuthService {
             // If previous registration was unverified, update details and re-send OTP
             existing.setPasswordHash(passwordEncoder.encode(request.getPassword()));
             existing.setFullName(request.getFullName().trim());
-            existing.setRole(request.getRole() != null ? request.getRole() : Role.ROLE_CUSTOMER);
+            existing.setRole(SELF_REGISTRATION_ROLE);
             existing.setCompanyName(request.getCompanyName() != null ? request.getCompanyName().trim() : null);
             existing.setIsActive(true);
             userRepository.save(existing);
         } else {
-            Role role = request.getRole() != null ? request.getRole() : Role.ROLE_CUSTOMER;
             User user = User.builder()
                     .email(email)
                     .passwordHash(passwordEncoder.encode(request.getPassword()))
                     .fullName(request.getFullName().trim())
-                    .role(role)
+                    .role(SELF_REGISTRATION_ROLE)
                     .companyName(request.getCompanyName() != null ? request.getCompanyName().trim() : null)
                     .isActive(true)
                     .isEmailVerified(false)

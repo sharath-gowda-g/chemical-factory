@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -68,7 +69,6 @@ class AuthServiceTest {
                 .email("newuser@chemicalfactory.com")
                 .password("User@1234")
                 .fullName("New User")
-                .role(Role.ROLE_CUSTOMER)
                 .build();
 
         loginRequest = LoginRequest.builder()
@@ -90,6 +90,39 @@ class AuthServiceTest {
         assertThat(response.getEmail()).isEqualTo("newuser@chemicalfactory.com");
         assertThat(response.isOtpSent()).isTrue();
         verify(otpService, times(1)).generateAndSendOtp("newuser@chemicalfactory.com", "REGISTRATION");
+    }
+
+    @Test
+    @DisplayName("Self-registration always creates a CUSTOMER account")
+    void register_newUser_isAlwaysCustomer() {
+        when(userRepository.findByEmailIgnoreCase("newuser@chemicalfactory.com")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode("User@1234")).thenReturn("encodedPassword123");
+
+        authService.register(registerRequest);
+
+        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(saved.capture());
+        assertThat(saved.getValue().getRole()).isEqualTo(Role.ROLE_CUSTOMER);
+        assertThat(saved.getValue().getIsEmailVerified()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Re-registering an unverified account cannot change it to a staff role")
+    void register_existingUnverifiedStaffAccount_isResetToCustomer() {
+        User unverified = User.builder()
+                .email("newuser@chemicalfactory.com")
+                .passwordHash("old")
+                .fullName("Old Name")
+                .role(Role.ROLE_MANUFACTURER)
+                .isActive(true)
+                .isEmailVerified(false)
+                .build();
+        when(userRepository.findByEmailIgnoreCase("newuser@chemicalfactory.com")).thenReturn(Optional.of(unverified));
+        when(passwordEncoder.encode("User@1234")).thenReturn("encodedPassword123");
+
+        authService.register(registerRequest);
+
+        assertThat(unverified.getRole()).isEqualTo(Role.ROLE_CUSTOMER);
     }
 
     @Test
