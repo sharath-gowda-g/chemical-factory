@@ -1,0 +1,18 @@
+# Test profile: isolates Spring Boot tests from the developer database.
+# Activated with @ActiveProfiles("test") on every @SpringBootTest.
+spring:
+  datasource:
+    url: ${TEST_DATASOURCE_URL:jdbc:postgresql://localhost:5434/chemical_factory_test}
+    username: ${TEST_DATASOURCE_USERNAME:postgres}
+    password: ${TEST_DATASOURCE_PASSWORD:postgres}
+  mail:
+    # Never send real email from tests.
+    host: localhost
+    port: 2525
+    username: test@example.invalid
+    password: unused
+
+app:
+  jwt:
+    # Test-only signing key (>= 32 bytes). Never used outside tests.
+    secret: test-only-jwt-secret-key-at-least-32-bytes-long
