@@ -191,10 +191,12 @@ class InventoryServiceTest {
     @Test
     @DisplayName("Should refuse to receive a line that has already been received")
     void receiveLot_lineAlreadyReceived_throwsBusinessRuleViolation() {
-        poLine.setReceivedQuantity(new BigDecimal("800.00"));
+        addSecondLine(); // keeps the order open after the first line is received
+        purchaseOrder.receive(poLine, new BigDecimal("800.00"));
         when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
 
-        assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(10L).build()))
+        assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder()
+                .purchaseOrderId(10L).purchaseOrderLineId(poLine.getId()).build()))
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("already been received");
         verify(materialLotRepository, never()).save(any());
@@ -204,7 +206,7 @@ class InventoryServiceTest {
     @Test
     @DisplayName("Should refuse to receive against a purchase order that is not APPROVED")
     void receiveLot_poNotApproved_throwsBusinessRuleViolation() {
-        purchaseOrder.setStatus(PurchaseOrderStatus.CANCELLED);
+        purchaseOrder.cancel("Supplier withdrew the offer");
         when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
 
         assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(10L).build()))

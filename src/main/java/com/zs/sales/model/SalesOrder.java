@@ -1,5 +1,7 @@
 package com.zs.sales.model;
 
+import com.zs.common.money.Money;
+import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.model.BaseEntity;
 import com.zs.customer.model.Customer;
@@ -18,7 +20,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -28,10 +29,9 @@ import java.util.List;
 @Entity
 @Table(name = "sales_orders")
 @Getter
-@Setter
 @NoArgsConstructor
 @AllArgsConstructor
-@Builder(toBuilder = true)
+@Builder
 public class SalesOrder extends BaseEntity {
 
     @Column(name = "order_number", nullable = false, unique = true, length = 50)
@@ -85,8 +85,53 @@ public class SalesOrder extends BaseEntity {
     private List<SalesOrderLine> lines = new ArrayList<>();
 
     public void addLine(SalesOrderLine line) {
-        line.setSalesOrder(this);
-        line.setLineNumber(lines.size() + 1);
+        if (status != SalesOrderStatus.CONFIRMED) {
+            throw new BusinessRuleViolationException("Lines can only be added to a confirmed order.");
+        }
+        boolean duplicate = lines.stream().anyMatch(l -> l.getProduct().getId() != null
+                && l.getProduct().getId().equals(line.getProduct().getId()));
+        if (duplicate) {
+            throw new BusinessRuleViolationException("Each chemical may appear only once per order.");
+        }
+        line.attachTo(this, lines.size() + 1);
         lines.add(line);
+    }
+
+    /** Header totals = the sum of the lines; margin on revenue. */
+    public void recalculateTotals() {
+        BigDecimal revenue = BigDecimal.ZERO;
+        BigDecimal cost = BigDecimal.ZERO;
+        for (SalesOrderLine line : lines) {
+            revenue = revenue.add(line.getLineAmount());
+            cost = cost.add(line.getLineCost() != null ? line.getLineCost() : BigDecimal.ZERO);
+        }
+        totalAmount = revenue;
+        totalCost = cost;
+        grossProfit = revenue.subtract(cost);
+        profitMarginPercentage = Money.marginPercent(grossProfit, revenue);
+    }
+
+    /** Dispatched to the customer. Only a confirmed order can be delivered, once. */
+    public void markDelivered() {
+        if (status == SalesOrderStatus.DELIVERED) {
+            throw new BusinessRuleViolationException("Sales order " + orderNumber + " is already delivered.");
+        }
+        if (status == SalesOrderStatus.CANCELLED) {
+            throw new BusinessRuleViolationException("Cannot deliver cancelled sales order " + orderNumber);
+        }
+        recalculateTotals();
+        status = SalesOrderStatus.DELIVERED;
+    }
+
+    /** Cancels a confirmed order with a reason. */
+    public void cancel(String reason) {
+        if (status != SalesOrderStatus.CONFIRMED) {
+            throw new BusinessRuleViolationException("Only confirmed orders can be cancelled; " + orderNumber + " is " + status + ".");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw new BusinessRuleViolationException("A cancellation reason is required.");
+        }
+        status = SalesOrderStatus.CANCELLED;
+        cancellationReason = reason.trim();
     }
 }

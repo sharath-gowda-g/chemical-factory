@@ -111,8 +111,7 @@ class SalesOrderServiceTest {
                 .build();
         salesOrder.setId(10L);
         salesOrderLine = line(100L, product, "500.00", "25.00");
-        salesOrderLine.setUnitCost(new BigDecimal("12.50"));
-        salesOrderLine.setLineCost(new BigDecimal("6250.00"));
+        salesOrderLine.recordCost(new BigDecimal("12.50"), new BigDecimal("6250.00"));
         salesOrder.addLine(salesOrderLine);
 
         salesOrderRequest = SalesOrderRequest.builder()
@@ -431,7 +430,7 @@ class SalesOrderServiceTest {
     @Test
     @DisplayName("Should refuse to deliver an order that is already delivered")
     void deliverSalesOrder_alreadyDelivered_throws() {
-        salesOrder.setStatus(SalesOrderStatus.DELIVERED);
+        salesOrder.markDelivered();
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
 
         assertThatThrownBy(() -> salesOrderService.deliverSalesOrder(10L))

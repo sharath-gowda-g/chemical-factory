@@ -1,5 +1,6 @@
 package com.zs.costing;
 
+import org.springframework.test.util.ReflectionTestUtils;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
@@ -166,7 +167,8 @@ class OrderProfitAnalysisServiceTest {
     @Test
     @DisplayName("Delivered order: uses stored realized totals and builds tiers only from lots allocated to this order's line")
     void getProfitAnalysisBySalesOrder_deliveredOrder_usesStoredTotalsAndMatchingLots() {
-        order.setStatus(SalesOrderStatus.DELIVERED);
+        // As loaded from the database: delivered, with its stored realized totals.
+        ReflectionTestUtils.setField(order, "status", SalesOrderStatus.DELIVERED);
 
         LotAllocationEntry consumedA = allocation("LOT-A", 551L, "300", "3.00");
         LotAllocationEntry consumedB = allocation("LOT-B", 551L, "200", "4.00");

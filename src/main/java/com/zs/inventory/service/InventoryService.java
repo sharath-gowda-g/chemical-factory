@@ -1,7 +1,6 @@
 package com.zs.inventory.service;
 
 import com.zs.audit.Audited;
-import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.exception.InvalidRequestException;
@@ -63,18 +62,9 @@ public class InventoryService {
                 line.getProduct().getCode().replace(" ", "-"),
                 po.getPoNumber().replace(" ", "-"));
 
-        MaterialLot lot = materialLotRepository.save(MaterialLot.builder()
-                .lotNumber(lotNumber)
-                .product(line.getProduct())
-                .purchaseOrderLine(line)
-                .quantity(line.getOrderedQuantity())
-                .unitCost(line.getUnitPrice())
-                .unit(line.getUnit())
-                .status(LotStatus.QUARANTINE)
-                .location("Quarantine Warehouse Zone")
-                .manufacturingDate(request.getManufacturingDate())
-                .expiryDate(request.getExpiryDate())
-                .build());
+        MaterialLot lot = materialLotRepository.save(MaterialLot.receive(lotNumber, line.getProduct(), line,
+                line.getOrderedQuantity(), line.getUnitPrice(), line.getUnit(),
+                request.getManufacturingDate(), request.getExpiryDate()));
 
         purchaseOrderService.recordLineReceived(po, line, line.getOrderedQuantity());
         inventoryStockService.recordMovement(lot, StockMovement.Type.RECEIVED, lot.getQuantity(),

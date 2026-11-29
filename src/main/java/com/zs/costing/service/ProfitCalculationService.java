@@ -1,5 +1,6 @@
 package com.zs.costing.service;
 
+import com.zs.common.money.Money;
 import com.zs.costing.dto.ProfitCalculationResponse;
 import com.zs.costing.dto.ProfitCalculationResponse.ProfitTier;
 import com.zs.costing.dto.RealizedProfit;
@@ -31,7 +32,6 @@ import java.util.List;
 public class ProfitCalculationService {
 
     static final String DEFAULT_CURRENCY = "INR";
-    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
     private final InventoryStockService inventoryStockService;
 
@@ -146,15 +146,11 @@ public class ProfitCalculationService {
     }
 
     public static BigDecimal perUnit(BigDecimal total, BigDecimal quantity) {
-        return quantity.compareTo(BigDecimal.ZERO) > 0
-                ? total.divide(quantity, 4, RoundingMode.HALF_UP)
-                : BigDecimal.ZERO;
+        return Money.perUnit(total, quantity);
     }
 
     public static BigDecimal marginPercent(BigDecimal grossProfit, BigDecimal revenue) {
-        return revenue.compareTo(BigDecimal.ZERO) > 0
-                ? grossProfit.divide(revenue, 4, RoundingMode.HALF_UP).multiply(HUNDRED)
-                : BigDecimal.ZERO;
+        return Money.marginPercent(grossProfit, revenue);
     }
 
     private BigDecimal processLots(List<MaterialLot> lots, BigDecimal remaining, BigDecimal unitSellPrice,

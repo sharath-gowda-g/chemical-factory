@@ -256,8 +256,8 @@ class PurchaseOrderServiceTest {
         Product naoh = Product.builder().code("CHEM-NAOH-50").unitOfMeasure(UnitOfMeasure.KG).build();
         naoh.setId(3L);
         PurchaseOrderLine received = poLine(naoh, "200.00", "30.00");
-        received.setReceivedQuantity(new BigDecimal("200.00"));
         purchaseOrder.addLine(received);
+        purchaseOrder.receive(received, new BigDecimal("200.00"));
         when(purchaseOrderRepository.findById(20L)).thenReturn(Optional.of(purchaseOrder));
 
         assertThatThrownBy(() -> purchaseOrderService.cancelPurchaseOrder(20L, "No longer needed"))

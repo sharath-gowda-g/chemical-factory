@@ -1,5 +1,6 @@
 package com.zs.inventory;
 
+import org.springframework.test.util.ReflectionTestUtils;
 import static org.mockito.ArgumentMatchers.eq;
 import java.time.ZoneOffset;
 import java.time.LocalDate;
@@ -138,9 +139,9 @@ class InventoryStockServiceTest {
     @DisplayName("QC release moves the lot to RELEASED in the main warehouse; QC rejection to the hazmat vault")
     void releaseAndRejectAfterQc_updateStatusAndLocation() {
         MaterialLot passed = lot("LOT-P", "800.00");
-        passed.setStatus(LotStatus.QUARANTINE);
+        ReflectionTestUtils.setField(passed, "status", LotStatus.QUARANTINE);
         MaterialLot failed = lot("LOT-F", "800.00");
-        failed.setStatus(LotStatus.QUARANTINE);
+        ReflectionTestUtils.setField(failed, "status", LotStatus.QUARANTINE);
 
         inventoryStockService.releaseAfterQc(passed, "QC-1");
         inventoryStockService.rejectAfterQc(failed, "QC-2");
@@ -169,9 +170,9 @@ class InventoryStockServiceTest {
     @DisplayName("consumeFifo records one lot allocation per lot taken from and a negative CONSUMED movement for each")
     void consumeFifo_recordsAllocationsAndConsumedMovements() {
         MaterialLot first = lot("LOT-1", "300.00");
-        first.setUnitCost(new BigDecimal("10.00"));
+        ReflectionTestUtils.setField(first, "unitCost", new BigDecimal("10.00"));
         MaterialLot second = lot("LOT-2", "400.00");
-        second.setUnitCost(new BigDecimal("11.00"));
+        ReflectionTestUtils.setField(second, "unitCost", new BigDecimal("11.00"));
         MaterialLot untouched = lot("LOT-3", "100.00");
 
         inventoryStockService.consumeFifo(List.of(first, second, untouched), new BigDecimal("500.00"), 77L, "SO-1001");

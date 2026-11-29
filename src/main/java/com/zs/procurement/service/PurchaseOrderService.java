@@ -138,13 +138,7 @@ public class PurchaseOrderService {
             details = "#result.poNumber + ': ' + #reason")
     public PurchaseOrderResponse cancelPurchaseOrder(Long id, String reason) {
         PurchaseOrder po = getPurchaseOrderEntity(id);
-        if (po.getStatus() != PurchaseOrderStatus.APPROVED || po.hasReceipts()) {
-            String state = po.getStatus() == PurchaseOrderStatus.APPROVED ? "partly received" : po.getStatus().name();
-            throw new BusinessRuleViolationException("Only purchase orders not yet received can be cancelled; "
-                    + po.getPoNumber() + " is " + state + ".");
-        }
-        po.setStatus(PurchaseOrderStatus.CANCELLED);
-        po.setCancellationReason(reason.trim());
+        po.cancel(reason);
         return mapToResponse(purchaseOrderRepository.save(po));
     }
 
@@ -165,10 +159,7 @@ public class PurchaseOrderService {
     /** Records goods received against a line; the order becomes RECEIVED once every line is. */
     @Transactional
     public void recordLineReceived(PurchaseOrder po, PurchaseOrderLine line, BigDecimal quantity) {
-        line.setReceivedQuantity(line.getReceivedQuantity().add(quantity));
-        if (po.isFullyReceived()) {
-            po.setStatus(PurchaseOrderStatus.RECEIVED);
-        }
+        po.receive(line, quantity);
         purchaseOrderRepository.save(po);
     }
 
@@ -205,7 +196,7 @@ public class PurchaseOrderService {
     }
 
     private PurchaseOrder saveWithTotal(PurchaseOrder po) {
-        po.setTotalAmount(po.getLines().stream().map(PurchaseOrderLine::getLineAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
+        po.recalculateTotal();
         return purchaseOrderRepository.save(po);
     }
 

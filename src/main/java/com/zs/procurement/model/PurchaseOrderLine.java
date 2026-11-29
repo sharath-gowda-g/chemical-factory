@@ -1,5 +1,6 @@
 package com.zs.procurement.model;
 
+import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
 import com.zs.product.model.Product;
@@ -15,7 +16,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
 
@@ -26,10 +26,9 @@ import java.math.BigDecimal;
 @Entity
 @Table(name = "purchase_order_lines")
 @Getter
-@Setter
 @NoArgsConstructor
 @AllArgsConstructor
-@Builder(toBuilder = true)
+@Builder
 public class PurchaseOrderLine extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -63,5 +62,29 @@ public class PurchaseOrderLine extends BaseEntity {
 
     public boolean isFullyReceived() {
         return receivedQuantity.compareTo(orderedQuantity) >= 0;
+    }
+
+    /** Quantity still to be delivered. */
+    public BigDecimal outstandingQuantity() {
+        return orderedQuantity.subtract(receivedQuantity).max(BigDecimal.ZERO);
+    }
+
+    /** Links the line to its order with the next line number (called by {@link PurchaseOrder#addLine}). */
+    void attachTo(PurchaseOrder order, int number) {
+        this.purchaseOrder = order;
+        this.lineNumber = number;
+    }
+
+    /** Records goods received; never more than is still outstanding (called by {@link PurchaseOrder#receive}). */
+    void receive(BigDecimal quantity) {
+        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleViolationException("Received quantity must be positive.");
+        }
+        if (quantity.compareTo(outstandingQuantity()) > 0) {
+            throw new BusinessRuleViolationException("Cannot receive " + quantity.stripTrailingZeros().toPlainString()
+                    + " on line " + lineNumber + ": only " + outstandingQuantity().stripTrailingZeros().toPlainString()
+                    + " is outstanding.");
+        }
+        receivedQuantity = receivedQuantity.add(quantity);
     }
 }
