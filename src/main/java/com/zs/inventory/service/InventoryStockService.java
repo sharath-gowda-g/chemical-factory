@@ -39,9 +39,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class InventoryStockService {
 
-    static final String QC_RELEASED_LOCATION = "Main Chemical Warehouse Bay-1";
-    static final String QC_REJECTED_LOCATION = "Hazmat Quarantine Rejection Vault";
-    static final String DISPATCHED_LOCATION_PREFIX = "Dispatched / Consumed for ";
 
     private static final Set<LotStatus> STOCK_STATUSES = EnumSet.of(LotStatus.RELEASED, LotStatus.QUARANTINE);
 
@@ -148,19 +145,9 @@ public class InventoryStockService {
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
                 break;
             }
-            BigDecimal lotQty = lot.getQuantity();
-            BigDecimal taken = lotQty.min(remaining);
+            BigDecimal taken = lot.consume(remaining, consumerReference);
+            remaining = remaining.subtract(taken);
             allocations.add(new LotAllocation(lot, taken));
-
-            if (lotQty.compareTo(remaining) <= 0) {
-                remaining = remaining.subtract(lotQty);
-                lot.setQuantity(BigDecimal.ZERO);
-                lot.setStatus(LotStatus.CONSUMED);
-                lot.setLocation(DISPATCHED_LOCATION_PREFIX + consumerReference);
-            } else {
-                lot.setQuantity(lotQty.subtract(remaining));
-                remaining = BigDecimal.ZERO;
-            }
             materialLotRepository.save(lot);
 
             lotAllocationRepository.save(LotAllocationEntry.builder()
@@ -187,8 +174,7 @@ public class InventoryStockService {
 
     @Transactional
     public void releaseAfterQc(MaterialLot lot, String inspectionNumber) {
-        lot.setStatus(LotStatus.RELEASED);
-        lot.setLocation(QC_RELEASED_LOCATION);
+        lot.release(today());
         materialLotRepository.save(lot);
         recordMovement(lot, StockMovement.Type.RELEASED, BigDecimal.ZERO, "QUALITY_INSPECTION", null,
                 "QC passed (" + inspectionNumber + "): available for dispatch");
@@ -196,8 +182,7 @@ public class InventoryStockService {
 
     @Transactional
     public void rejectAfterQc(MaterialLot lot, String inspectionNumber) {
-        lot.setStatus(LotStatus.REJECTED);
-        lot.setLocation(QC_REJECTED_LOCATION);
+        lot.reject();
         materialLotRepository.save(lot);
         recordMovement(lot, StockMovement.Type.REJECTED, BigDecimal.ZERO, "QUALITY_INSPECTION", null,
                 "QC failed (" + inspectionNumber + "): isolated");
@@ -205,7 +190,6 @@ public class InventoryStockService {
 
     // ------------------------------------------------------------------ shelf life
 
-    static final String EXPIRED_LOCATION = "Expired Stock Hold (awaiting disposal)";
     private static final Set<LotStatus> EXPIRABLE = EnumSet.of(LotStatus.QUARANTINE, LotStatus.RELEASED);
 
     /**
@@ -224,8 +208,7 @@ public class InventoryStockService {
             if (lot == null || !EXPIRABLE.contains(lot.getStatus()) || !lot.isExpiredOn(today)) {
                 continue; // already handled by a concurrent run
             }
-            lot.setStatus(LotStatus.EXPIRED);
-            lot.setLocation(EXPIRED_LOCATION);
+            lot.expire(today);
             materialLotRepository.save(lot);
             recordMovement(lot, StockMovement.Type.EXPIRED, BigDecimal.ZERO, null, null,
                     "Expired on " + lot.getExpiryDate() + ": blocked from dispatch");

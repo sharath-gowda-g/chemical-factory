@@ -15,7 +15,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
 
@@ -26,10 +25,9 @@ import java.math.BigDecimal;
 @Entity
 @Table(name = "sales_order_lines")
 @Getter
-@Setter
 @NoArgsConstructor
 @AllArgsConstructor
-@Builder(toBuilder = true)
+@Builder
 public class SalesOrderLine extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -62,4 +60,16 @@ public class SalesOrderLine extends BaseEntity {
 
     @Column(name = "line_cost", precision = 15, scale = 2)
     private BigDecimal lineCost;
+
+    /** Links the line to its order with the next line number (called by {@link SalesOrder#addLine}). */
+    void attachTo(SalesOrder order, int number) {
+        this.salesOrder = order;
+        this.lineNumber = number;
+    }
+
+    /** Records the line's cost: projected at order time, realized at dispatch. */
+    public void recordCost(BigDecimal unitCost, BigDecimal lineCost) {
+        this.unitCost = unitCost;
+        this.lineCost = lineCost;
+    }
 }

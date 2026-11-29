@@ -239,7 +239,7 @@ More examples:
 | `MaterialLot.isExpiredOn(today)` | What "expired" means |
 | `MaterialLot.resolveRawMaterialUnitCost(fallback)` | Which cost to use for a lot: its own, else its PO line price, else a fallback |
 | `Product.fallbackRawMaterialCost()` | The product's default raw material cost |
-| `PurchaseOrder.addLine(line)` | Numbers lines and links them to the order |
+| `PurchaseOrder.addLine(line)` | Numbers lines, links them to the order, refuses duplicates, keeps the total in step |
 | `PurchaseOrder.isFullyReceived()` | "Received" means every line received in full |
 
 ### 4.2 Private fields
@@ -279,43 +279,46 @@ encapsulation at the level of whole modules, checked automatically by `Architect
 
 ---
 
-## 5. Where the code could follow OOP better
+## 5. Rich domain model: entities guard their own state
 
-The project uses all four ideas, but encapsulation of the entities is only **partly** done.
-
-**The issue:** entities still have public setters (Lombok `@Setter`). So a service *can* write, for
-example:
+Earlier, the core entities had public setters (Lombok `@Setter`), so a service *could* write:
 
 ```java
-lot.setStatus(LotStatus.RELEASED);   // nothing stops this, even if the lot is CONSUMED or EXPIRED
+lot.setStatus(LotStatus.RELEASED);   // nothing stopped this, even if the lot was CONSUMED or EXPIRED
 ```
 
-Today the services check the rules before doing this, so it works. But the protection lives in the
-services, not in the object, and a future developer could skip a check by mistake.
+The rules lived in the services, and a future developer could skip a check by mistake.
 
-**The stricter design** removes most setters and gives each entity meaningful actions that check
-their own rules:
+**Now** `MaterialLot`, `SalesOrder`, `SalesOrderLine`, `PurchaseOrder` and `PurchaseOrderLine` have
+**no setters**. Their state changes only through actions that check their own rules:
 
 ```java
 // MaterialLot
 public void release(LocalDate today) {
-    if (status != LotStatus.QUARANTINE) throw new BusinessRuleViolationException("Only quarantined lots can be released.");
-    if (isExpiredOn(today))            throw new BusinessRuleViolationException("Lot expired on " + expiryDate + ".");
+    requireStatus(LotStatus.QUARANTINE, "released");
+    if (isExpiredOn(today)) throw new BusinessRuleViolationException("Lot ... expired ... and cannot be released.");
     status = LotStatus.RELEASED;
-}
-
-// SalesOrder
-public void cancel(String reason) {
-    if (status != SalesOrderStatus.CONFIRMED) throw new BusinessRuleViolationException("Only confirmed orders can be cancelled.");
-    status = SalesOrderStatus.CANCELLED;
-    cancellationReason = reason;
+    location = RELEASED_LOCATION;
 }
 ```
 
-Other candidates: `lot.consume(quantity)`, `lot.expire()`, `purchaseOrder.receiveLine(...)` and
-`purchaseOrder.cancel(reason)`. With these, an invalid change of state becomes impossible anywhere in
-the code, not just avoided by careful services. This is often called a **rich domain model**, and it
-is the recommended next step.
+| Entity | Actions | Rule each one guarantees |
+| :--- | :--- | :--- |
+| `MaterialLot` | `receive(...)` (factory), `release(today)`, `reject()`, `consume(qty, ref)`, `expire(today)` | Allowed moves only: QUARANTINE → RELEASED / REJECTED / EXPIRED, RELEASED → CONSUMED / EXPIRED; never released once expired; never consumed below zero |
+| `SalesOrder` | `addLine`, `recalculateTotals()`, `markDelivered()`, `cancel(reason)` | Totals always equal the lines; delivered only once; only confirmed orders cancelled, with a reason |
+| `SalesOrderLine` | `recordCost(unitCost, lineCost)` | Cost is recorded as one step |
+| `PurchaseOrder` | `addLine`, `recalculateTotal()`, `receive(line, qty)`, `cancel(reason)` | Never receives more than ordered; becomes RECEIVED only when every line is; no cancelling after goods arrive |
+
+Services now just *ask* the entity (`order.cancel(reason)`) instead of setting fields. An invalid
+change of state is impossible anywhere in the code, not just avoided by careful services. The rules
+are tested directly, without Spring or a database, in `DomainModelTest`.
+
+Margin maths moved to a tiny helper, `common/money/Money`, so entities can compute totals without
+depending on a service.
+
+**Still open:** other entities (`Product`, `Customer`, `Supplier`, `User`) keep setters, because
+they are mostly edited as plain records from admin forms. They can follow the same pattern when
+they gain real rules.
 
 ---
 

@@ -1,6 +1,7 @@
 package com.zs.inventory.model;
 
 import com.zs.common.enums.LotStatus;
+import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
 import com.zs.procurement.model.PurchaseOrderLine;
@@ -17,7 +18,6 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -25,11 +25,16 @@ import java.time.LocalDate;
 @Entity
 @Table(name = "material_lots")
 @Getter
-@Setter
 @NoArgsConstructor
 @AllArgsConstructor
-@Builder(toBuilder = true)
+@Builder
 public class MaterialLot extends BaseEntity {
+
+    public static final String QUARANTINE_LOCATION = "Quarantine Warehouse Zone";
+    public static final String RELEASED_LOCATION = "Main Chemical Warehouse Bay-1";
+    public static final String REJECTED_LOCATION = "Hazmat Quarantine Rejection Vault";
+    public static final String EXPIRED_LOCATION = "Expired Stock Hold (awaiting disposal)";
+    public static final String DISPATCHED_LOCATION_PREFIX = "Dispatched / Consumed for ";
 
     @Column(name = "lot_number", nullable = false, unique = true, length = 60)
     private String lotNumber;
@@ -60,12 +65,12 @@ public class MaterialLot extends BaseEntity {
 
     @Builder.Default
     @Column(name = "location", length = 100)
-    private String location = "Quarantine Warehouse Zone";
+    private String location = QUARANTINE_LOCATION;
 
     @Column(name = "manufacturing_date")
     private LocalDate manufacturingDate;
 
-    /** Shelf-life end; recorded now, enforced by a future shelf-life control. */
+    /** Shelf-life end: past it the lot is excluded from stock, release and dispatch. */
     @Column(name = "expiry_date")
     private LocalDate expiryDate;
 
@@ -86,5 +91,84 @@ public class MaterialLot extends BaseEntity {
             return purchaseOrderLine.getUnitPrice();
         }
         return fallback;
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+    // A lot changes state only through these actions, each of which checks its own rule:
+    // QUARANTINE -> RELEASED | REJECTED | EXPIRED,  RELEASED -> CONSUMED | EXPIRED.
+
+    /** A new lot received from a purchase order line: starts in quarantine, awaiting QC. */
+    public static MaterialLot receive(String lotNumber, Product product, PurchaseOrderLine line, BigDecimal quantity,
+                                      BigDecimal unitCost, UnitOfMeasure unit, LocalDate manufacturingDate, LocalDate expiryDate) {
+        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleViolationException("A received lot must have a positive quantity.");
+        }
+        return MaterialLot.builder()
+                .lotNumber(lotNumber)
+                .product(product)
+                .purchaseOrderLine(line)
+                .quantity(quantity)
+                .unitCost(unitCost)
+                .unit(unit)
+                .status(LotStatus.QUARANTINE)
+                .location(QUARANTINE_LOCATION)
+                .manufacturingDate(manufacturingDate)
+                .expiryDate(expiryDate)
+                .build();
+    }
+
+    /** QC passed: the lot becomes available for dispatch. Only an unexpired quarantined lot can be released. */
+    public void release(LocalDate today) {
+        requireStatus(LotStatus.QUARANTINE, "released");
+        if (isExpiredOn(today)) {
+            throw new BusinessRuleViolationException("Lot " + lotNumber + " expired on " + expiryDate + " and cannot be released.");
+        }
+        status = LotStatus.RELEASED;
+        location = RELEASED_LOCATION;
+    }
+
+    /** QC failed: the lot is isolated and never used. */
+    public void reject() {
+        requireStatus(LotStatus.QUARANTINE, "rejected");
+        status = LotStatus.REJECTED;
+        location = REJECTED_LOCATION;
+    }
+
+    /**
+     * Takes stock from a released lot for a customer order. When nothing is left the lot becomes
+     * CONSUMED and is tagged with the order reference.
+     *
+     * @return the quantity actually taken (at most what the lot holds)
+     */
+    public BigDecimal consume(BigDecimal requested, String consumerReference) {
+        requireStatus(LotStatus.RELEASED, "dispatched");
+        if (requested == null || requested.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleViolationException("Quantity to take from lot " + lotNumber + " must be positive.");
+        }
+        BigDecimal taken = quantity.min(requested);
+        quantity = quantity.subtract(taken);
+        if (quantity.compareTo(BigDecimal.ZERO) == 0) {
+            status = LotStatus.CONSUMED;
+            location = DISPATCHED_LOCATION_PREFIX + consumerReference;
+        }
+        return taken;
+    }
+
+    /** Past its expiry date: blocked from dispatch and held for disposal. */
+    public void expire(LocalDate today) {
+        if (status != LotStatus.QUARANTINE && status != LotStatus.RELEASED) {
+            throw new BusinessRuleViolationException("Lot " + lotNumber + " is " + status + " and cannot expire.");
+        }
+        if (!isExpiredOn(today)) {
+            throw new BusinessRuleViolationException("Lot " + lotNumber + " has not reached its expiry date.");
+        }
+        status = LotStatus.EXPIRED;
+        location = EXPIRED_LOCATION;
+    }
+
+    private void requireStatus(LotStatus required, String action) {
+        if (status != required) {
+            throw new BusinessRuleViolationException("Lot " + lotNumber + " is " + status + " and cannot be " + action + ".");
+        }
     }
 }

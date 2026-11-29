@@ -117,7 +117,7 @@ public class SalesOrderService {
                     .lineCost(projection.getTotalCogs())
                     .build());
         }
-        applyTotals(order);
+        order.recalculateTotals();
         return mapToResponse(salesOrderRepository.save(order), null);
     }
 
@@ -193,12 +193,10 @@ public class SalesOrderService {
                     released, line.getOrderedQuantity(), line.getId(), salesOrder.getOrderNumber());
             RealizedProfit realized = profitCalculationService.computeRealizedProfit(
                     line.getProduct(), line.getOrderedQuantity(), line.getLineAmount(), allocations);
-            line.setUnitCost(realized.unitCost());
-            line.setLineCost(realized.totalCost());
+            line.recordCost(realized.unitCost(), realized.totalCost());
         });
 
-        applyTotals(salesOrder);
-        salesOrder.setStatus(SalesOrderStatus.DELIVERED);
+        salesOrder.markDelivered();
         SalesOrder saved = salesOrderRepository.save(salesOrder);
         eventPublisher.publishEvent(new SalesOrderDeliveredEvent(saved.getId(), saved.getOrderNumber()));
         return mapToResponse(saved, null);
@@ -215,12 +213,7 @@ public class SalesOrderService {
             details = "#result.orderNumber + ': ' + #reason")
     public SalesOrderResponse cancelSalesOrder(Long id, String reason) {
         SalesOrder order = getSalesOrderEntity(id);
-        if (order.getStatus() != SalesOrderStatus.CONFIRMED) {
-            throw new BusinessRuleViolationException("Only confirmed orders can be cancelled; "
-                    + order.getOrderNumber() + " is " + order.getStatus() + ".");
-        }
-        order.setStatus(SalesOrderStatus.CANCELLED);
-        order.setCancellationReason(reason.trim());
+        order.cancel(reason);
         SalesOrder saved = salesOrderRepository.save(order);
         eventPublisher.publishEvent(new SalesOrderCancelledEvent(saved.getId(), saved.getOrderNumber(), saved.getCancellationReason()));
         return mapToResponse(saved, null);
@@ -273,21 +266,6 @@ public class SalesOrderService {
     /** Open orders (confirmed, not delivered or cancelled) show a live cost projection. */
     private static boolean isOpen(SalesOrder order) {
         return order.getStatus() == SalesOrderStatus.CONFIRMED;
-    }
-
-    /** Header totals = sum of the lines; margin on revenue. */
-    private static void applyTotals(SalesOrder order) {
-        BigDecimal revenue = BigDecimal.ZERO;
-        BigDecimal cost = BigDecimal.ZERO;
-        for (SalesOrderLine line : order.getLines()) {
-            revenue = revenue.add(line.getLineAmount());
-            cost = cost.add(line.getLineCost() != null ? line.getLineCost() : BigDecimal.ZERO);
-        }
-        BigDecimal profit = revenue.subtract(cost);
-        order.setTotalAmount(revenue);
-        order.setTotalCost(cost);
-        order.setGrossProfit(profit);
-        order.setProfitMarginPercentage(ProfitCalculationService.marginPercent(profit, revenue));
     }
 
     private SalesOrderResponse mapWithLiveProjection(SalesOrder order) {
