@@ -1,24 +1,38 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
+  # Finish in-flight requests before stopping (rolling deploys / scale-in).
+  shutdown: graceful
 
 spring:
   application:
     name: chemical-factory
+  config:
+    # Machine-specific secrets for local development (git-ignored).
+    # Copy config/application-local.example.yml to config/application-local.yml.
+    import: optional:file:./config/application-local.yml
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5434/chemical_factory_db}
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
     password: ${SPRING_DATASOURCE_PASSWORD:postgres}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: 10000
   jpa:
     hibernate:
       ddl-auto: update
     show-sql: false
     open-in-view: false
   mail:
-    host: smtp.gmail.com
-    port: 587
-    username: ${MAIL_USERNAME:sharathg2272005@gmail.com}
-    password: ${MAIL_PASSWORD:qvavoioteciccvja}
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    # Credentials are never committed: set MAIL_USERNAME / MAIL_PASSWORD or use config/application-local.yml.
+    # Without them, OTP emails fail gracefully (see app.otp.log-codes for local development).
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
     properties:
       mail:
         smtp:
@@ -29,6 +43,14 @@ spring:
           connectiontimeout: 5000
           timeout: 5000
           writetimeout: 5000
+  task:
+    execution:
+      # Bounded pool for @Async work such as email dispatch.
+      pool:
+        core-size: 2
+        max-size: 8
+        queue-capacity: 500
+      thread-name-prefix: async-
   web:
     resources:
       cache:
@@ -37,6 +59,15 @@ spring:
           no-cache: true
           no-store: true
           must-revalidate: true
+
+app:
+  jwt:
+    # Required, no default: set JWT_SECRET (>= 32 chars) or use config/application-local.yml.
+    secret: ${JWT_SECRET:}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  otp:
+    # Print OTP codes to the log. Local development only.
+    log-codes: ${OTP_LOG_CODES:false}
 
 springdoc:
   api-docs:

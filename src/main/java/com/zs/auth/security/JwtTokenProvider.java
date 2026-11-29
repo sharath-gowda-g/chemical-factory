@@ -2,9 +2,10 @@ package com.zs.auth.security;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
@@ -13,19 +14,22 @@ import java.util.Date;
 
 /**
  * Utility for generating, signing, parsing, and validating JSON Web Tokens (JWT).
+ * <p>
+ * The signing key and parser are built once at startup and are thread-safe, so validating a
+ * token on every request does not re-derive the key.
  */
 @Component
+@EnableConfigurationProperties(JwtProperties.class)
 public class JwtTokenProvider {
 
-    @Value("${app.jwt.secret:ChemicalFactorySecretKeyMustBe32BytesLongForHmacSha256Security}")
-    private String jwtSecret;
+    private final SecretKey signingKey;
+    private final JwtParser parser;
+    private final long jwtExpirationMs;
 
-    @Value("${app.jwt.expiration-ms:86400000}") // 24 hours default
-    private long jwtExpirationMs;
-
-    private SecretKey getSigningKey() {
-        byte[] keyBytes = jwtSecret.getBytes(StandardCharsets.UTF_8);
-        return Keys.hmacShaKeyFor(keyBytes);
+    public JwtTokenProvider(JwtProperties properties) {
+        this.signingKey = Keys.hmacShaKeyFor(properties.secret().getBytes(StandardCharsets.UTF_8));
+        this.parser = Jwts.parser().verifyWith(signingKey).build();
+        this.jwtExpirationMs = properties.expirationMs();
     }
 
     /**
@@ -41,7 +45,7 @@ public class JwtTokenProvider {
                 .claim("fullName", fullName)
                 .issuedAt(now)
                 .expiration(expiryDate)
-                .signWith(getSigningKey())
+                .signWith(signingKey)
                 .compact();
     }
 
@@ -49,11 +53,7 @@ public class JwtTokenProvider {
      * Extracts the subject (email) from a validated token.
      */
     public String getEmailFromToken(String token) {
-        Claims claims = Jwts.parser()
-                .verifyWith(getSigningKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+        Claims claims = parser.parseSignedClaims(token).getPayload();
         return claims.getSubject();
     }
 
@@ -62,10 +62,7 @@ public class JwtTokenProvider {
      */
     public boolean validateToken(String token) {
         try {
-            Jwts.parser()
-                    .verifyWith(getSigningKey())
-                    .build()
-                    .parseSignedClaims(token);
+            parser.parseSignedClaims(token);
             return true;
         } catch (JwtException | IllegalArgumentException e) {
             return false;

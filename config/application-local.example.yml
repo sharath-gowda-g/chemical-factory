@@ -1,0 +1,16 @@
+# Template for local development secrets.
+#   cp config/application-local.example.yml config/application-local.yml
+# config/application-local.yml is git-ignored. In deployed environments use environment
+# variables instead (JWT_SECRET, MAIL_USERNAME, MAIL_PASSWORD, OTP_LOG_CODES).
+spring:
+  mail:
+    username: your-sender@gmail.com
+    password: your-gmail-app-password
+
+app:
+  jwt:
+    # At least 32 characters. Generate one with: openssl rand -base64 48
+    secret: change-me-to-a-random-string-of-at-least-32-characters
+  otp:
+    # Print OTP codes to the console so sign-up works without SMTP. Never enable in production.
+    log-codes: true
