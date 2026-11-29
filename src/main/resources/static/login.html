@@ -223,13 +223,9 @@
                 <input type="text" id="regCompanyName" placeholder="e.g. Apex Pharma Labs">
             </div>
 
-            <div class="form-group">
-                <label for="regRole">Account Type</label>
-                <select id="regRole" required>
-                    <option value="ROLE_CUSTOMER">B2B Customer (Place & Track Chemical Demands)</option>
-                    <option value="ROLE_MANUFACTURER">Factory Operations (Production, MRP, QC & Costing)</option>
-                </select>
-            </div>
+            <p style="color: var(--text-secondary); font-size: 0.8rem; margin: 0 0 16px 0;">
+                Self-registration creates a B2B customer account. Factory staff accounts are created by an administrator.
+            </p>
 
             <button type="submit" id="btnRegisterSubmit" class="btn-submit">Send Verification Code</button>
         </form>
@@ -415,7 +411,6 @@
             const email = document.getElementById('regEmail').value.trim();
             const password = document.getElementById('regPassword').value;
             const companyName = document.getElementById('regCompanyName').value.trim();
-            const role = document.getElementById('regRole').value;
             const btn = document.getElementById('btnRegisterSubmit');
 
             btn.disabled = true;
@@ -425,7 +420,7 @@
                 const res = await fetch('/api/v1/auth/register', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ fullName, email, password, companyName, role })
+                    body: JSON.stringify({ fullName, email, password, companyName })
                 });
 
                 const json = await res.json();

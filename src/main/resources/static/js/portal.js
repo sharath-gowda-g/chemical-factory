@@ -232,6 +232,12 @@ class CustomerPortalApp {
                 body: JSON.stringify(payload)
             });
 
+            if (res.status === 401) {
+                // Session expired or missing: placing an order requires a signed-in customer.
+                this.logout();
+                return;
+            }
+
             const data = await res.json();
             if (!res.ok) {
                 throw new Error(data.message || 'Failed to place order.');

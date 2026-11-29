@@ -2,7 +2,6 @@ package com.zs.auth;
 
 import com.zs.auth.controller.AuthController;
 import com.zs.auth.dto.*;
-import com.zs.auth.enums.Role;
 import com.zs.auth.service.AuthService;
 import com.zs.common.response.ApiResponse;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,7 +59,6 @@ class AuthControllerTest {
                 .email("admin@chemicalfactory.com")
                 .password("Admin@1234")
                 .fullName("Factory Admin")
-                .role(Role.ROLE_MANUFACTURER)
                 .build();
 
         verifyOtpRequest = VerifyOtpRequest.builder()

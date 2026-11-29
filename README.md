@@ -153,7 +153,7 @@ com.zs
 │   ├── config                        # DataInitializer (Default Seed Credentials)
 │   ├── controller                    # AuthController (/api/v1/auth)
 │   ├── dto                           # Login, Register, VerifyOtp, AuthResponse
-│   ├── enums                         # Role (ROLE_MANUFACTURER, ROLE_CUSTOMER)
+│   ├── enums                         # Role (ROLE_ADMIN, ROLE_MANUFACTURER, ROLE_CUSTOMER)
 │   ├── model                         # User, OtpVerification
 │   ├── repository                    # UserRepository, OtpVerificationRepository
 │   ├── security                      # SecurityConfig, JwtTokenProvider, JwtAuthenticationFilter
@@ -217,7 +217,19 @@ A dedicated customer ordering portal:
 ### 3. Authentication & OTP Verification Screen (`/login.html`)
 Minimalist authentication portal:
 * **Sign In Tab**: Email and password authentication with automatic role-based redirection (Manufacturers $\rightarrow$ `/index.html`, Customers $\rightarrow$ `/customer-portal.html`).
-* **Create Account Tab**: Self-registration with 6-digit email OTP verification backed by a 5-minute security countdown timer.
+* **Create Account Tab**: Self-registration with 6-digit email OTP verification backed by a 5-minute security countdown timer. Self-registration always creates a **customer** account; factory staff accounts are created by an administrator.
+
+### Roles & Access Control
+
+All rules are declared centrally in `SecurityConfig` and enforced on the server (the UI only hides controls a role cannot use).
+
+| Role | How it is obtained | Can access |
+| :--- | :--- | :--- |
+| `ROLE_CUSTOMER` | Public self-registration (`/login.html`) | Product catalog, placing orders via the customer portal |
+| `ROLE_MANUFACTURER` | Created by an admin (`POST /api/v1/admin/users`) | All factory operations APIs |
+| `ROLE_ADMIN` | Seeded bootstrap account, or created by another admin | Everything a manufacturer can do (role hierarchy), plus user management and system reset |
+
+Unauthenticated calls to protected endpoints return **401**; authenticated calls without the required role return **403**. Both use the standard `ErrorResponse` JSON body.
 
 ---
 
@@ -238,7 +250,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | Method | Endpoint | Description | Access |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/customer-portal/catalog` | Get active chemical catalog for customer ordering. | Public |
-| `POST` | `/api/v1/customer-portal/orders` | Submit customer chemical demand (auto-matches GSTIN). | Public |
+| `POST` | `/api/v1/customer-portal/orders` | Submit customer chemical demand (auto-matches GSTIN). | Customer |
 
 ### 8.3. Product Master Catalog (`/api/v1/products`)
 | Method | Endpoint | Description | Access |
@@ -308,7 +320,13 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 ### 8.12. System Diagnostic & Reset (`/api/v1/system`)
 | Method | Endpoint | Description | Access |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/system/reset` | Cleans factory operational records and resets sequences. | Manufacturer |
+| `POST` | `/api/v1/system/reset` | Cleans factory operational records and resets sequences. | Admin |
+
+### 8.13. User Administration (`/api/v1/admin/users`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/admin/users` | Create an account with an explicit role (e.g. a factory operator). Body: `email`, `password` (min 8), `fullName`, `role`, optional `companyName`. | Admin |
+| `GET` | `/api/v1/admin/users` | List all user accounts (password hashes are never returned). | Admin |
 
 ---
 
@@ -348,7 +366,7 @@ The application starts at `http://localhost:8080`.
 | Portal | URL | Default Credentials | Role |
 | :--- | :--- | :--- | :--- |
 | **Authentication Screen** | `http://localhost:8080/login.html` | — | Login & Registration |
-| **Plant Operations Console** | `http://localhost:8080/index.html` | `admin@chemicalfactory.com` / `Admin@1234` | `ROLE_MANUFACTURER` |
+| **Plant Operations Console** | `http://localhost:8080/index.html` | `admin@chemicalfactory.com` / `Admin@1234` | `ROLE_ADMIN` |
 | **B2B Customer Portal** | `http://localhost:8080/customer-portal.html` | `customer@apexpharma.com` / `Customer@1234` | `ROLE_CUSTOMER` |
 | **OpenAPI / Swagger UI** | `http://localhost:8080/swagger-ui.html` | Bearer Token from `/api/v1/auth/login` | API Explorer |
 | **OpenAPI JSON Docs** | `http://localhost:8080/v3/api-docs` | — | Raw JSON Spec |

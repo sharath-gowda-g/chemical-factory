@@ -3,9 +3,11 @@ package com.zs.auth.security;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
+import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
-import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -16,15 +18,31 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 /**
- * Spring Security 6 / Spring Boot 3 configuration for stateless JWT-based authentication.
+ * Spring Security 6 configuration: stateless JWT authentication plus role-based authorization.
+ *
+ * <h2>Access policy</h2>
+ * All authorization rules live in {@link #filterChain} so the whole policy can be reviewed in one place.
+ * <table>
+ *   <tr><th>Area</th><th>Who</th></tr>
+ *   <tr><td>Static UI, Swagger, auth endpoints, product catalog</td><td>Public</td></tr>
+ *   <tr><td>{@code POST /api/v1/customer-portal/orders}</td><td>CUSTOMER</td></tr>
+ *   <tr><td>{@code /api/v1/admin/**}, {@code /api/v1/system/**}</td><td>ADMIN</td></tr>
+ *   <tr><td>Every other {@code /api/**} endpoint (factory operations)</td><td>MANUFACTURER</td></tr>
+ * </table>
+ * {@link #roleHierarchy()} makes ADMIN inherit everything MANUFACTURER can do.
+ * Any request not matched above is denied by default.
  */
 @Configuration
 @EnableWebSecurity
-@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
+    static final String ADMIN = "ADMIN";
+    static final String MANUFACTURER = "MANUFACTURER";
+    static final String CUSTOMER = "CUSTOMER";
+
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final JsonSecurityErrorHandler securityErrorHandler;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -36,34 +54,49 @@ public class SecurityConfig {
         return authConfig.getAuthenticationManager();
     }
 
+    /**
+     * An administrator can do everything a manufacturer (factory operator) can.
+     * Customers are deliberately outside the hierarchy.
+     */
+    @Bean
+    public RoleHierarchy roleHierarchy() {
+        return RoleHierarchyImpl.withDefaultRolePrefix()
+                .role(ADMIN).implies(MANUFACTURER)
+                .build();
+    }
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-                .csrf(AbstractHttpConfigurer::disable)
+                .csrf(AbstractHttpConfigurer::disable) // stateless JWT API, no cookies
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(securityErrorHandler)
+                        .accessDeniedHandler(securityErrorHandler))
                 .authorizeHttpRequests(auth -> auth
-                        // Static UI files and Swagger documentation
+                        // --- Public: static UI and API documentation ---
                         .requestMatchers(
-                                "/",
-                                "/login.html",
-                                "/index.html",
-                                "/customer-portal.html",
-                                "/css/**",
-                                "/js/**",
-                                "/favicon.ico",
-                                "/swagger-ui/**",
-                                "/swagger-ui.html",
-                                "/v3/api-docs/**"
+                                "/", "/login.html", "/index.html", "/customer-portal.html",
+                                "/css/**", "/js/**", "/favicon.ico",
+                                "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**",
+                                "/error"
                         ).permitAll()
 
-                        // Public Authentication & Customer Portal Endpoints
-                        .requestMatchers(
-                                "/api/v1/auth/**",
-                                "/api/v1/customer-portal/**"
-                        ).permitAll()
+                        // --- Public: authentication flow (register / OTP / login / me) ---
+                        .requestMatchers("/api/v1/auth/**").permitAll()
 
-                        // All internal Factory ERP Operations require valid authentication
-                        .anyRequest().authenticated()
+                        // --- Customer portal ---
+                        .requestMatchers(HttpMethod.GET, "/api/v1/customer-portal/catalog").permitAll()
+                        .requestMatchers("/api/v1/customer-portal/**").hasRole(CUSTOMER)
+
+                        // --- Administration: user management and destructive system operations ---
+                        .requestMatchers("/api/v1/admin/**", "/api/v1/system/**").hasRole(ADMIN)
+
+                        // --- Factory operations (ADMIN inherits via role hierarchy) ---
+                        .requestMatchers("/api/**").hasRole(MANUFACTURER)
+
+                        // --- Default deny ---
+                        .anyRequest().denyAll()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

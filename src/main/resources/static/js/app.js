@@ -347,6 +347,13 @@ class ChemicalFactoryApp {
                 roleEl.className = user.role === 'ROLE_CUSTOMER' ? 'badge badge-warning' : 'badge badge-info';
             }
         }
+
+        // Admin-only controls (e.g. factory data reset). The server enforces this too;
+        // hiding them just avoids offering actions that would be rejected with 403.
+        const isAdmin = user && user.role === 'ROLE_ADMIN';
+        document.querySelectorAll('.admin-only').forEach(el => {
+            el.style.display = isAdmin ? '' : 'none';
+        });
     }
 
     // --- API Fetch Helper ---
@@ -363,9 +370,14 @@ class ChemicalFactoryApp {
                 ...options
             });
 
-            if (res.status === 401 || res.status === 403) {
+            if (res.status === 401) {
+                // Missing, invalid or expired token: the session is over.
                 this.logout();
                 throw new Error('Authentication required. Please sign in.');
+            }
+            if (res.status === 403) {
+                // Signed in, but this role may not perform the action: keep the session.
+                throw new Error('You do not have permission to perform this action.');
             }
 
             const json = await res.json();
