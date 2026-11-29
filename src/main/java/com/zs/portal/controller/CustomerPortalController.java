@@ -3,7 +3,7 @@ package com.zs.portal.controller;
 import com.zs.common.response.ApiResponse;
 import com.zs.portal.dto.CustomerOrderPortalRequest;
 import com.zs.portal.service.CustomerPortalService;
-import com.zs.product.model.Product;
+import com.zs.product.dto.ProductResponse;
 import com.zs.sales.dto.SalesOrderResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -48,8 +48,8 @@ public class CustomerPortalController {
      */
     @GetMapping("/catalog")
     @Operation(summary = "Get available chemical catalog for customer ordering")
-    public ResponseEntity<ApiResponse<List<Product>>> getCustomerCatalog() {
-        List<Product> catalog = customerPortalService.getAvailableCatalog();
+    public ResponseEntity<ApiResponse<List<ProductResponse>>> getCustomerCatalog() {
+        List<ProductResponse> catalog = customerPortalService.getAvailableCatalog();
         return ResponseEntity.ok(ApiResponse.ok(catalog));
     }
 }

@@ -100,8 +100,8 @@ class ChemicalFactoryApp {
             if (logs) logs.innerHTML = '<div class="log-entry log-info"><span class="log-time">Now</span><span class="log-msg">Logs cleared.</span></div>';
         });
 
-        // Reset Factory Data
-        document.getElementById('btnResetData')?.addEventListener('click', () => this.resetSystemData());
+        // Reset Factory Data: the button's inline onclick opens the confirmation modal
+        // (binding a second listener here opened it twice).
 
         // Inventory Lot Filter Buttons
         document.querySelectorAll('.lot-filter').forEach(btn => {

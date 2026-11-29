@@ -8,9 +8,9 @@ import com.zs.procurement.dto.PurchaseOrderResponse;
 import com.zs.procurement.model.PurchaseOrder;
 import com.zs.procurement.repository.PurchaseOrderRepository;
 import com.zs.product.model.Product;
-import com.zs.product.repository.ProductRepository;
+import com.zs.product.service.ProductService;
 import com.zs.supplier.model.Supplier;
-import com.zs.supplier.repository.SupplierRepository;
+import com.zs.supplier.service.SupplierService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,8 +28,8 @@ import java.util.stream.Collectors;
 public class PurchaseOrderService {
 
     private final PurchaseOrderRepository purchaseOrderRepository;
-    private final SupplierRepository supplierRepository;
-    private final ProductRepository productRepository;
+    private final SupplierService supplierService;
+    private final ProductService productService;
 
     /**
      * Creates and saves a new Purchase Order with calculated totals and APPROVED status.
@@ -49,11 +49,9 @@ public class PurchaseOrderService {
             throw new DuplicateResourceException("PurchaseOrder", "poNumber", poNumber);
         }
 
-        Supplier supplier = supplierRepository.findById(request.getSupplierId())
-                .orElseThrow(() -> new ResourceNotFoundException("Supplier", "id", request.getSupplierId()));
+        Supplier supplier = supplierService.getSupplierEntity(request.getSupplierId());
 
-        Product product = productRepository.findById(request.getProductId())
-                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", request.getProductId()));
+        Product product = productService.getProductEntity(request.getProductId());
 
         LocalDate orderDate = request.getOrderDate() != null ? request.getOrderDate() : LocalDate.now();
         LocalDate expectedDeliveryDate = request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7);
@@ -117,6 +115,26 @@ public class PurchaseOrderService {
         return purchaseOrderRepository.findAll().stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
+    }
+
+    // ------------------------------------------------------------------ module API for other modules
+
+    /**
+     * Loads a purchase order entity for use by other modules (e.g. inventory receiving).
+     *
+     * @throws ResourceNotFoundException If purchase order not found.
+     */
+    @Transactional(readOnly = true)
+    public PurchaseOrder getPurchaseOrderEntity(Long id) {
+        return purchaseOrderRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", "id", id));
+    }
+
+    /** Marks a purchase order as received once its shipment has been booked into inventory. */
+    @Transactional
+    public void markReceived(PurchaseOrder po) {
+        po.setStatus(PurchaseOrderStatus.RECEIVED);
+        purchaseOrderRepository.save(po);
     }
 
     /**

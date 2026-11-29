@@ -1,11 +1,10 @@
 package com.zs.product.service;
 
-import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
-import com.zs.inventory.model.MaterialLot;
-import com.zs.inventory.repository.MaterialLotRepository;
+import com.zs.inventory.service.InventoryStockService;
+import com.zs.inventory.service.StockLevel;
 import com.zs.product.dto.ProductRequest;
 import com.zs.product.dto.ProductResponse;
 import com.zs.product.model.Product;
@@ -16,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
 public class ProductService {
 
     private final ProductRepository productRepository;
-    private final MaterialLotRepository materialLotRepository;
+    private final InventoryStockService inventoryStockService;
 
     /**
      * Creates and persists a new product record after uniqueness checks and applying smart defaults.
@@ -202,27 +202,60 @@ public class ProductService {
      */
     @Transactional(readOnly = true)
     public List<ProductResponse> getAllProducts() {
+        Map<Long, StockLevel> stock = inventoryStockService.getStockLevelsForAllProducts();
         return productRepository.findAll().stream()
-                .map(this::mapToResponse)
+                .map(p -> mapToResponse(p, stock.getOrDefault(p.getId(), StockLevel.EMPTY)))
                 .collect(Collectors.toList());
     }
 
     /**
-     * Helper method to map a Product entity to a ProductResponse DTO with physical warehouse lot totals.
+     * Active products offered in the customer portal catalog.
+     *
+     * @return List of active ProductResponses.
+     */
+    @Transactional(readOnly = true)
+    public List<ProductResponse> getActiveCatalog() {
+        Map<Long, StockLevel> stock = inventoryStockService.getStockLevelsForAllProducts();
+        return productRepository.findByIsActiveTrue().stream()
+                .map(p -> mapToResponse(p, stock.getOrDefault(p.getId(), StockLevel.EMPTY)))
+                .collect(Collectors.toList());
+    }
+
+    // ------------------------------------------------------------------ module API for other modules
+
+    /**
+     * Loads a product entity for use by other modules (e.g. to reference it from an order).
+     *
+     * @throws ResourceNotFoundException If product is not found.
+     */
+    @Transactional(readOnly = true)
+    public Product getProductEntity(Long id) {
+        return productRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", id));
+    }
+
+    /**
+     * Records quantity released by QC against the product's cumulative safety stock figure.
+     */
+    @Transactional
+    public void recordQcReleasedQuantity(Product product, BigDecimal releasedQuantity) {
+        product.setSafetyStockQuantity(product.getSafetyStockQuantity().add(releasedQuantity));
+        productRepository.save(product);
+    }
+
+    /**
+     * Maps a Product entity to a ProductResponse DTO with physical warehouse lot totals.
      *
      * @param p The Product entity.
      * @return Mapped ProductResponse.
      */
     private ProductResponse mapToResponse(Product p) {
-        List<MaterialLot> lots = materialLotRepository.findByProductId(p.getId());
-        BigDecimal availableStock = lots.stream()
-                .filter(l -> l.getStatus() == LotStatus.RELEASED)
-                .map(MaterialLot::getQuantity)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal quarantineStock = lots.stream()
-                .filter(l -> l.getStatus() == LotStatus.QUARANTINE)
-                .map(MaterialLot::getQuantity)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return mapToResponse(p, inventoryStockService.getStockLevel(p.getId()));
+    }
+
+    private ProductResponse mapToResponse(Product p, StockLevel stock) {
+        BigDecimal availableStock = stock.released();
+        BigDecimal quarantineStock = stock.quarantine();
 
         return ProductResponse.builder()
                 .id(p.getId())

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -21,6 +22,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -123,5 +125,60 @@ class CustomerServiceTest {
 
         assertThat(responses).hasSize(1);
         assertThat(responses.get(0).getCustomerCode()).isEqualTo("CUST-APEX");
+    }
+
+    @Test
+    @DisplayName("resolvePortalCustomer should match an existing customer by GSTIN first")
+    void resolvePortalCustomer_matchesByGstin() {
+        customer.setGstNumber("29ABCDE1234F1Z5");
+        when(customerRepository.findByGstNumber("29ABCDE1234F1Z5")).thenReturn(Optional.of(customer));
+
+        Customer resolved = customerService.resolvePortalCustomer(
+                "Apex Pharma Ltd", "29ABCDE1234F1Z5", "orders@apexpharma.com", null, null);
+
+        assertThat(resolved).isSameAs(customer);
+        verify(customerRepository, never()).findFirstByEmailIgnoreCaseOrderByIdAsc(any());
+        // Same name and no new address: nothing to refresh, nothing saved
+        verify(customerRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("resolvePortalCustomer should fall back to email and refresh company details")
+    void resolvePortalCustomer_fallsBackToEmail() {
+        when(customerRepository.findByGstNumber("29ABCDE1234F1Z5")).thenReturn(Optional.empty());
+        when(customerRepository.findFirstByEmailIgnoreCaseOrderByIdAsc("orders@apexpharma.com"))
+                .thenReturn(Optional.of(customer));
+
+        Customer resolved = customerService.resolvePortalCustomer(
+                "Apex Pharma Labs", "29ABCDE1234F1Z5", "orders@apexpharma.com", " +91-99 ", " Plot 10, SEZ ");
+
+        assertThat(resolved).isSameAs(customer);
+        assertThat(customer.getName()).isEqualTo("Apex Pharma Labs");
+        assertThat(customer.getGstNumber()).isEqualTo("29ABCDE1234F1Z5");
+        assertThat(customer.getAddress()).isEqualTo("Plot 10, SEZ");
+        assertThat(customer.getPhone()).isEqualTo("+91-99");
+        verify(customerRepository).save(customer);
+    }
+
+    @Test
+    @DisplayName("resolvePortalCustomer should register a new customer coded from the GSTIN when nothing matches")
+    void resolvePortalCustomer_registersNewCustomer() {
+        when(customerRepository.findByGstNumber("29ABCDE1234F1Z5")).thenReturn(Optional.empty());
+        when(customerRepository.findFirstByEmailIgnoreCaseOrderByIdAsc("buyer@novachem.com")).thenReturn(Optional.empty());
+        when(customerRepository.save(any(Customer.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Customer resolved = customerService.resolvePortalCustomer(
+                "Nova Chem", "29ABCDE1234F1Z5", "buyer@novachem.com", "+91-98", null);
+
+        ArgumentCaptor<Customer> captor = ArgumentCaptor.forClass(Customer.class);
+        verify(customerRepository).save(captor.capture());
+        Customer registered = captor.getValue();
+        assertThat(resolved).isSameAs(registered);
+        assertThat(registered.getCustomerCode()).startsWith("CUST-29ABCD-");
+        assertThat(registered.getName()).isEqualTo("Nova Chem");
+        assertThat(registered.getGstNumber()).isEqualTo("29ABCDE1234F1Z5");
+        assertThat(registered.getEmail()).isEqualTo("buyer@novachem.com");
+        assertThat(registered.getPhone()).isEqualTo("+91-98");
+        assertThat(registered.getIsActive()).isTrue();
     }
 }

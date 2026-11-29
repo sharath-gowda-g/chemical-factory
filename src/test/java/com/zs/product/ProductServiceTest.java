@@ -3,6 +3,8 @@ package com.zs.product;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.inventory.service.InventoryStockService;
+import com.zs.inventory.service.StockLevel;
 import com.zs.product.dto.ProductRequest;
 import com.zs.product.dto.ProductResponse;
 import com.zs.product.model.Product;
@@ -18,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,7 +35,7 @@ class ProductServiceTest {
     @Mock
     private ProductRepository productRepository;
     @Mock
-    private com.zs.inventory.repository.MaterialLotRepository materialLotRepository;
+    private InventoryStockService inventoryStockService;
 
     @InjectMocks
     private ProductService productService;
@@ -66,6 +69,7 @@ class ProductServiceTest {
     void createProduct_success() {
         when(productRepository.existsByCode("CHEM-HCL-37")).thenReturn(false);
         when(productRepository.save(any(Product.class))).thenReturn(product);
+        when(inventoryStockService.getStockLevel(1L)).thenReturn(StockLevel.EMPTY);
 
         ProductResponse response = productService.createProduct(productRequest);
 
@@ -74,6 +78,7 @@ class ProductServiceTest {
         assertThat(response.getCode()).isEqualTo("CHEM-HCL-37");
         assertThat(response.getName()).isEqualTo("Hydrochloric Acid 37%");
         assertThat(response.getUnitOfMeasure()).isEqualTo(UnitOfMeasure.LITER);
+        assertThat(response.getTotalStock()).isEqualByComparingTo(BigDecimal.ZERO);
         verify(productRepository).save(any(Product.class));
     }
 
@@ -91,12 +96,17 @@ class ProductServiceTest {
     @DisplayName("Should retrieve product by ID successfully")
     void getProductById_success() {
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
+        when(inventoryStockService.getStockLevel(1L))
+                .thenReturn(new StockLevel(new BigDecimal("300.00"), new BigDecimal("200.00")));
 
         ProductResponse response = productService.getProductById(1L);
 
         assertThat(response).isNotNull();
         assertThat(response.getId()).isEqualTo(1L);
         assertThat(response.getCode()).isEqualTo("CHEM-HCL-37");
+        assertThat(response.getAvailableStock()).isEqualByComparingTo("300.00");
+        assertThat(response.getQuarantineStock()).isEqualByComparingTo("200.00");
+        assertThat(response.getTotalStock()).isEqualByComparingTo("500.00");
     }
 
     @Test
@@ -113,6 +123,7 @@ class ProductServiceTest {
     @DisplayName("Should retrieve product by SKU code")
     void getProductByCode_success() {
         when(productRepository.findByCode("CHEM-HCL-37")).thenReturn(Optional.of(product));
+        when(inventoryStockService.getStockLevel(1L)).thenReturn(StockLevel.EMPTY);
 
         ProductResponse response = productService.getProductByCode("CHEM-HCL-37");
 
@@ -123,12 +134,41 @@ class ProductServiceTest {
     @Test
     @DisplayName("Should return all products in catalog")
     void getAllProducts_success() {
-        when(productRepository.findAll()).thenReturn(List.of(product));
+        Product noStock = Product.builder().code("CHEM-NAOH-48").name("Caustic Soda").build();
+        noStock.setId(2L);
+        when(productRepository.findAll()).thenReturn(List.of(product, noStock));
+        when(inventoryStockService.getStockLevelsForAllProducts())
+                .thenReturn(Map.of(1L, new StockLevel(new BigDecimal("120.00"), new BigDecimal("30.00"))));
 
         List<ProductResponse> responses = productService.getAllProducts();
 
-        assertThat(responses).hasSize(1);
+        assertThat(responses).hasSize(2);
         assertThat(responses.get(0).getCode()).isEqualTo("CHEM-HCL-37");
+        assertThat(responses.get(0).getAvailableStock()).isEqualByComparingTo("120.00");
+        assertThat(responses.get(0).getTotalStock()).isEqualByComparingTo("150.00");
+        // Products without lots fall back to zero stock
+        assertThat(responses.get(1).getTotalStock()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    @DisplayName("Should return only active products for the portal catalog with stock levels")
+    void getActiveCatalog_success() {
+        when(productRepository.findByIsActiveTrue()).thenReturn(List.of(product));
+        when(inventoryStockService.getStockLevelsForAllProducts()).thenReturn(Map.of());
+
+        List<ProductResponse> catalog = productService.getActiveCatalog();
+
+        assertThat(catalog).extracting(ProductResponse::getCode).containsExactly("CHEM-HCL-37");
+        assertThat(catalog.get(0).getAvailableStock()).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
+    @Test
+    @DisplayName("Should add QC released quantity to the product's cumulative safety stock")
+    void recordQcReleasedQuantity_addsAndSaves() {
+        productService.recordQcReleasedQuantity(product, new BigDecimal("250.00"));
+
+        assertThat(product.getSafetyStockQuantity()).isEqualByComparingTo("750.00");
+        verify(productRepository).save(product);
     }
 
     @Test

@@ -1,11 +1,11 @@
 package com.zs.portal.service;
 
-import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.customer.model.Customer;
-import com.zs.customer.repository.CustomerRepository;
+import com.zs.customer.service.CustomerService;
 import com.zs.portal.dto.CustomerOrderPortalRequest;
 import com.zs.product.model.Product;
-import com.zs.product.repository.ProductRepository;
+import com.zs.product.dto.ProductResponse;
+import com.zs.product.service.ProductService;
 import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
 import com.zs.sales.service.SalesOrderService;
@@ -15,7 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Service orchestrating customer self-service registration and chemical demand intake.
@@ -24,8 +23,8 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class CustomerPortalService {
 
-    private final CustomerRepository customerRepository;
-    private final ProductRepository productRepository;
+    private final CustomerService customerService;
+    private final ProductService productService;
     private final SalesOrderService salesOrderService;
 
     /**
@@ -37,44 +36,15 @@ public class CustomerPortalService {
      */
     @Transactional
     public SalesOrderResponse placePortalOrder(CustomerOrderPortalRequest request) {
-        Product product = productRepository.findById(request.getProductId())
-                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", request.getProductId()));
+        Product product = productService.getProductEntity(request.getProductId());
 
         String normGst = request.getGstNumber().trim().toUpperCase();
         String normEmail = request.getEmail().trim().toLowerCase();
         String companyName = request.getCompanyName().trim();
 
         // 1. Find or auto-register customer account
-        Customer customer = customerRepository.findByGstNumber(normGst)
-                .or(() -> customerRepository.findAll().stream()
-                        .filter(c -> c.getEmail() != null && c.getEmail().equalsIgnoreCase(normEmail))
-                        .findFirst())
-                .orElseGet(() -> {
-                    String cleanCode = "CUST-" + (normGst.length() >= 6 ? normGst.substring(0, 6) : normGst) + "-" + (System.currentTimeMillis() % 10000);
-                    Customer newCustomer = Customer.builder()
-                            .customerCode(cleanCode)
-                            .name(companyName)
-                            .gstNumber(normGst)
-                            .email(normEmail)
-                            .phone(request.getPhone())
-                            .address(request.getDeliveryAddress())
-                            .isActive(true)
-                            .build();
-                    return customerRepository.save(newCustomer);
-                });
-
-        // Update company name / contact details if modified
-        if (!companyName.equalsIgnoreCase(customer.getName()) || (request.getDeliveryAddress() != null && !request.getDeliveryAddress().isBlank())) {
-            customer.setName(companyName);
-            customer.setGstNumber(normGst);
-            if (request.getDeliveryAddress() != null && !request.getDeliveryAddress().isBlank()) {
-                customer.setAddress(request.getDeliveryAddress().trim());
-            }
-            if (request.getPhone() != null && !request.getPhone().isBlank()) {
-                customer.setPhone(request.getPhone().trim());
-            }
-            customerRepository.save(customer);
-        }
+        Customer customer = customerService.resolvePortalCustomer(
+                companyName, normGst, normEmail, request.getPhone(), request.getDeliveryAddress());
 
         // 2. Resolve selling price from chemical benchmark price
         BigDecimal unitPrice = product.getBenchmarkSellingPrice() != null && product.getBenchmarkSellingPrice().compareTo(BigDecimal.ZERO) > 0
@@ -98,10 +68,10 @@ public class CustomerPortalService {
     /**
      * Fetches all active products available for customer purchase with live catalog prices.
      *
-     * @return List of chemical products.
+     * @return List of chemical products (DTOs, never JPA entities).
      */
     @Transactional(readOnly = true)
-    public List<Product> getAvailableCatalog() {
-        return productRepository.findByIsActiveTrue();
+    public List<ProductResponse> getAvailableCatalog() {
+        return productService.getActiveCatalog();
     }
 }

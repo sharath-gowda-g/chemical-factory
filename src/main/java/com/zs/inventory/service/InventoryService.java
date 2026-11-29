@@ -1,20 +1,18 @@
 package com.zs.inventory.service;
 
 import com.zs.common.enums.LotStatus;
-import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.inventory.dto.MaterialLotResponse;
 import com.zs.inventory.dto.ReceiveLotRequest;
 import com.zs.inventory.model.MaterialLot;
 import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.procurement.model.PurchaseOrder;
-import com.zs.procurement.repository.PurchaseOrderRepository;
+import com.zs.procurement.service.PurchaseOrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -26,7 +24,7 @@ import java.util.stream.Collectors;
 public class InventoryService {
 
     private final MaterialLotRepository materialLotRepository;
-    private final PurchaseOrderRepository purchaseOrderRepository;
+    private final PurchaseOrderService purchaseOrderService;
 
     /**
      * Receives shipment against a purchase order and creates an internal chemical lot in QUARANTINE.
@@ -36,8 +34,7 @@ public class InventoryService {
      */
     @Transactional
     public MaterialLotResponse receiveLot(ReceiveLotRequest request) {
-        PurchaseOrder po = purchaseOrderRepository.findById(request.getPurchaseOrderId())
-                .orElseThrow(() -> new ResourceNotFoundException("PurchaseOrder", "id", request.getPurchaseOrderId()));
+        PurchaseOrder po = purchaseOrderService.getPurchaseOrderEntity(request.getPurchaseOrderId());
 
         String lotNumber = String.format("LOT-%s-%s",
                 po.getProduct().getCode().replace(" ", "-"),
@@ -58,8 +55,7 @@ public class InventoryService {
 
         MaterialLot saved = materialLotRepository.save(lot);
 
-        po.setStatus(PurchaseOrderStatus.RECEIVED);
-        purchaseOrderRepository.save(po);
+        purchaseOrderService.markReceived(po);
 
         return mapLotToResponse(saved);
     }

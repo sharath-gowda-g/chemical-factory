@@ -1,9 +1,11 @@
 package com.zs.procurement.repository;
 
 import com.zs.procurement.model.PurchaseOrder;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -11,6 +13,11 @@ import java.util.Optional;
  */
 @Repository
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
+
+    /** All purchase orders with supplier and product fetched in the same query (avoids N+1 on listing). */
+    @Override
+    @EntityGraph(attributePaths = {"supplier", "product"})
+    List<PurchaseOrder> findAll();
 
     /**
      * Checks if a PO number is already in use.

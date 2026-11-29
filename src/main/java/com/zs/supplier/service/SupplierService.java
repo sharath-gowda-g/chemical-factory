@@ -89,6 +89,17 @@ public class SupplierService {
     }
 
     /**
+     * Loads a supplier entity for use by other modules (e.g. to reference it from a purchase order).
+     *
+     * @throws ResourceNotFoundException If supplier is not found.
+     */
+    @Transactional(readOnly = true)
+    public Supplier getSupplierEntity(Long id) {
+        return supplierRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Supplier", "id", id));
+    }
+
+    /**
      * Maps Supplier entity to response DTO.
      *
      * @param s Supplier entity.

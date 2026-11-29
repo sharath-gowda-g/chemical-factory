@@ -89,6 +89,67 @@ public class CustomerService {
                 .collect(Collectors.toList());
     }
 
+    // ------------------------------------------------------------------ module API for other modules
+
+    /**
+     * Loads a customer entity for use by other modules (e.g. to reference it from an order).
+     *
+     * @throws ResourceNotFoundException If customer is not found.
+     */
+    @Transactional(readOnly = true)
+    public Customer getCustomerEntity(Long id) {
+        return customerRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer", "id", id));
+    }
+
+    /**
+     * Finds the customer placing a self-service portal order, or registers a new one.
+     * Matching is by GSTIN first, then by email. Company name, GSTIN, address and phone are
+     * refreshed from the latest order details.
+     *
+     * @param companyName     company name as entered (trimmed)
+     * @param normalizedGst   GSTIN, trimmed and upper-cased
+     * @param normalizedEmail email, trimmed and lower-cased
+     * @param phone           optional phone
+     * @param deliveryAddress optional delivery address
+     * @return the matched or newly registered customer
+     */
+    @Transactional
+    public Customer resolvePortalCustomer(String companyName, String normalizedGst, String normalizedEmail,
+                                          String phone, String deliveryAddress) {
+        Customer customer = customerRepository.findByGstNumber(normalizedGst)
+                .or(() -> customerRepository.findFirstByEmailIgnoreCaseOrderByIdAsc(normalizedEmail))
+                .orElseGet(() -> {
+                    String cleanCode = "CUST-" + (normalizedGst.length() >= 6 ? normalizedGst.substring(0, 6) : normalizedGst)
+                            + "-" + (System.currentTimeMillis() % 10000);
+                    Customer newCustomer = Customer.builder()
+                            .customerCode(cleanCode)
+                            .name(companyName)
+                            .gstNumber(normalizedGst)
+                            .email(normalizedEmail)
+                            .phone(phone)
+                            .address(deliveryAddress)
+                            .isActive(true)
+                            .build();
+                    return customerRepository.save(newCustomer);
+                });
+
+        // Update company name / contact details if modified
+        boolean hasAddress = deliveryAddress != null && !deliveryAddress.isBlank();
+        if (!companyName.equalsIgnoreCase(customer.getName()) || hasAddress) {
+            customer.setName(companyName);
+            customer.setGstNumber(normalizedGst);
+            if (hasAddress) {
+                customer.setAddress(deliveryAddress.trim());
+            }
+            if (phone != null && !phone.isBlank()) {
+                customer.setPhone(phone.trim());
+            }
+            customerRepository.save(customer);
+        }
+        return customer;
+    }
+
     /**
      * Helper to map Customer entity to CustomerResponse DTO.
      *

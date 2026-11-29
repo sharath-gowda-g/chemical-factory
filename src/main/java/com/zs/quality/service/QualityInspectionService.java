@@ -1,13 +1,11 @@
 package com.zs.quality.service;
 
 import com.zs.common.enums.InspectionStatus;
-import com.zs.common.enums.LotStatus;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.inventory.model.MaterialLot;
-import com.zs.inventory.repository.MaterialLotRepository;
-import com.zs.product.model.Product;
-import com.zs.product.repository.ProductRepository;
+import com.zs.inventory.service.InventoryStockService;
+import com.zs.product.service.ProductService;
 import com.zs.quality.dto.QualityInspectionRequest;
 import com.zs.quality.dto.QualityInspectionResponse;
 import com.zs.quality.model.QualityInspection;
@@ -28,8 +26,8 @@ import java.util.stream.Collectors;
 public class QualityInspectionService {
 
     private final QualityInspectionRepository qualityInspectionRepository;
-    private final MaterialLotRepository materialLotRepository;
-    private final ProductRepository productRepository;
+    private final InventoryStockService inventoryStockService;
+    private final ProductService productService;
 
     /**
      * Records a chemical test inspection. If PASSED:
@@ -46,8 +44,7 @@ public class QualityInspectionService {
      */
     @Transactional
     public QualityInspectionResponse createInspection(QualityInspectionRequest request) {
-        MaterialLot lot = materialLotRepository.findById(request.getMaterialLotId())
-                .orElseThrow(() -> new ResourceNotFoundException("MaterialLot", "id", request.getMaterialLotId()));
+        MaterialLot lot = inventoryStockService.getLotForUpdate(request.getMaterialLotId());
 
         String inspectionNumber = (request.getInspectionNumber() != null && !request.getInspectionNumber().isBlank())
                 ? request.getInspectionNumber().trim().toUpperCase()
@@ -61,18 +58,12 @@ public class QualityInspectionService {
 
         String coaNumber = null;
         if (inspectionStatus == InspectionStatus.PASSED) {
-            lot.setStatus(LotStatus.RELEASED);
-            lot.setLocation("Main Chemical Warehouse Bay-1");
             coaNumber = "COA-" + inspectionNumber;
-
-            Product product = lot.getProduct();
-            product.setSafetyStockQuantity(product.getSafetyStockQuantity().add(lot.getQuantity()));
-            productRepository.save(product);
+            productService.recordQcReleasedQuantity(lot.getProduct(), lot.getQuantity());
+            inventoryStockService.releaseAfterQc(lot);
         } else {
-            lot.setStatus(LotStatus.REJECTED);
-            lot.setLocation("Hazmat Quarantine Rejection Vault");
+            inventoryStockService.rejectAfterQc(lot);
         }
-        materialLotRepository.save(lot);
 
         QualityInspection inspection = QualityInspection.builder()
                 .inspectionNumber(inspectionNumber)

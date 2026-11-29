@@ -59,4 +59,18 @@ public class MaterialLot extends BaseEntity {
     @Builder.Default
     @Column(name = "location", length = 100)
     private String location = "Quarantine Warehouse Zone";
+
+    /**
+     * Landed raw material cost per unit for this lot: the lot's own cost, else its purchase order
+     * price, else the supplied fallback (normally {@link Product#fallbackRawMaterialCost()}).
+     */
+    public BigDecimal resolveRawMaterialUnitCost(BigDecimal fallback) {
+        if (unitCost != null) {
+            return unitCost;
+        }
+        if (purchaseOrder != null && purchaseOrder.getUnitPrice() != null) {
+            return purchaseOrder.getUnitPrice();
+        }
+        return fallback;
+    }
 }
