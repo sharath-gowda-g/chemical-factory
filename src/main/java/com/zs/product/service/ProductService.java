@@ -279,15 +279,6 @@ public class ProductService {
     }
 
     /**
-     * Records quantity released by QC against the product's cumulative safety stock figure.
-     */
-    @Transactional
-    public void recordQcReleasedQuantity(Product product, BigDecimal releasedQuantity) {
-        product.setSafetyStockQuantity(product.getSafetyStockQuantity().add(releasedQuantity));
-        productRepository.save(product);
-    }
-
-    /**
      * Maps a Product entity to a ProductResponse DTO with physical warehouse lot totals.
      *
      * @param p The Product entity.

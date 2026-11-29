@@ -51,6 +51,13 @@ public class User extends BaseEntity {
     @Column(name = "supplier_id")
     private Long supplierId;
 
+    /**
+     * Customer company this login belongs to; set only for {@code ROLE_CUSTOMER} accounts, on their
+     * first portal order. Stored as an id to keep the auth module independent of the customer module.
+     */
+    @Column(name = "customer_id")
+    private Long customerId;
+
     /** Consecutive failed sign-ins since the last success or lock. */
     @Builder.Default
     @Column(name = "failed_login_attempts", nullable = false)

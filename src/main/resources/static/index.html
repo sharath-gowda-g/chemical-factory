@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Chemical Factory — Operations & Manufacturing Console</title>
-    <link rel="stylesheet" href="css/style.css?v=41">
+    <link rel="stylesheet" href="css/style.css?v=42">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -904,7 +904,7 @@
 
     <!-- MODAL: CREATE SALES ORDER -->
     <div id="modalSalesOrder" class="modal-overlay">
-        <div class="modal-box">
+        <div class="modal-box modal-xl">
             <div class="modal-header">
                 <h3>Create Customer Sales Order</h3>
                 <button class="btn-close" onclick="app.closeModal('modalSalesOrder')">&times;</button>
@@ -916,39 +916,36 @@
                         <select id="soCustomerId" required></select>
                     </div>
                     <div class="form-group">
-                        <label>Select Chemical Product <span class="required">*</span></label>
-                        <select id="soProductId" required></select>
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group flex-1">
-                            <label>Ordered Quantity <span class="required">*</span></label>
-                            <input type="number" id="soQuantity" value="100" min="1" step="any" required>
+                        <label>Chemicals Ordered <span class="required">*</span> <span class="text-muted">(each chemical at most once per order)</span></label>
+                        <div class="order-lines-head">
+                            <span>Chemical</span><span>Quantity</span><span>Sell Price (₹)</span><span>Line Amount</span><span></span>
                         </div>
-                        <div class="form-group flex-1">
-                            <label>Agreed Selling Price (₹) <span class="required">*</span></label>
-                            <input type="number" id="soUnitPrice" value="18.00" min="0.01" step="0.01" required>
+                        <div id="soLinesContainer" class="order-lines"></div>
+                        <div class="order-lines-footer">
+                            <button type="button" class="btn btn-outline btn-sm" id="btnSoAddLine">+ Add chemical</button>
+                            <span class="order-lines-total">Order Total: <strong id="soOrderTotal" class="mono">₹0.00</strong></span>
                         </div>
                     </div>
                     <div class="order-summary-box">
                         <div class="summary-line">
                             <span>Deal Revenue:</span>
-                            <strong id="soCalculatedRevenue">₹1,800.00</strong>
+                            <strong id="soCalculatedRevenue">₹0.00</strong>
                         </div>
                         <div class="summary-line text-muted">
                             <span>Raw Material Cost:</span>
-                            <span id="soCalculatedMatCost">₹800.00 (₹8.00/unit)</span>
+                            <span id="soCalculatedMatCost">₹0.00</span>
                         </div>
                         <div class="summary-line text-muted">
                             <span>Reactor Production Cost:</span>
-                            <span id="soCalculatedProdCost">₹400.00 (₹4.00/unit)</span>
+                            <span id="soCalculatedProdCost">₹0.00</span>
                         </div>
                         <div class="summary-line text-muted">
                             <span>Total Cost of Goods (COGS):</span>
-                            <span id="soCalculatedCost">₹1,200.00 (₹12.00/unit)</span>
+                            <span id="soCalculatedCost">₹0.00</span>
                         </div>
                         <div class="summary-line summary-profit">
                             <span>Projected Gross Profit:</span>
-                            <strong id="soCalculatedProfit" style="color: #34d399;">+₹600.00 (+33.3% margin)</strong>
+                            <strong id="soCalculatedProfit" style="color: #94a3b8;">₹0.00</strong>
                         </div>
                     </div>
                 </div>
@@ -960,41 +957,120 @@
         </div>
     </div>
 
-    <!-- MODAL: CREATE PURCHASE ORDER -->
+    <!-- MODAL: CREATE PURCHASE ORDER (supplier first, then one line per chemical from its catalog) -->
     <div id="modalPurchaseOrder" class="modal-overlay">
-        <div class="modal-box">
+        <div class="modal-box modal-xl">
             <div class="modal-header">
                 <h3>Create Purchase Order (Procurement)</h3>
                 <button class="btn-close" onclick="app.closeModal('modalPurchaseOrder')">&times;</button>
             </div>
             <form id="formPurchaseOrder">
                 <div class="modal-body">
+                    <p id="poShortageBanner" class="order-lines-banner" style="display: none;"></p>
                     <div class="form-group">
-                        <label>Raw Material Chemical <span class="required">*</span></label>
-                        <select id="poProductId" required></select>
-                    </div>
-                    <div class="form-group">
-                        <label>Raw Material Supplier <span class="required">*</span> <span class="text-muted">(only suppliers who supply this chemical, cheapest first)</span></label>
+                        <label id="poSupplierLabel">Raw Material Supplier <span class="required">*</span></label>
                         <select id="poSupplierId" required></select>
                         <p id="poOfferHint" class="section-subtitle" style="margin: 6px 0 0 0;"></p>
                     </div>
-                    <div class="form-row">
-                        <div class="form-group flex-1">
-                            <label>Order Quantity <span class="required">*</span></label>
-                            <input type="number" id="poQuantity" value="100" min="1" step="any" required>
+                    <div class="form-group">
+                        <label>Chemicals to Purchase <span class="required">*</span> <span class="text-muted">(from this supplier's catalog; each chemical at most once)</span></label>
+                        <div class="order-lines-head">
+                            <span>Chemical</span><span>Quantity</span><span>Unit Price (₹)</span><span>Line Amount</span><span></span>
                         </div>
-                        <div class="form-group flex-1">
-                            <label>Unit Purchase Price (₹) <span class="required">*</span></label>
-                            <input type="number" id="poUnitPrice" value="8.00" min="0.01" step="0.01" required>
+                        <div id="poLinesContainer" class="order-lines"></div>
+                        <div class="order-lines-footer">
+                            <button type="button" class="btn btn-outline btn-sm" id="btnPoAddLine">+ Add chemical</button>
+                            <span class="order-lines-total">PO Total: <strong id="poOrderTotal" class="mono">₹0.00</strong></span>
                         </div>
                     </div>
                     <input type="hidden" id="poNotes" value="">
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalPurchaseOrder')">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Issue Approved PO</button>
+                    <button type="submit" class="btn btn-primary" id="btnPoSubmit">Issue Approved PO</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- MODAL: RECEIVE A MULTI-LINE PURCHASE ORDER, ONE LINE AT A TIME -->
+    <div id="modalPoReceive" class="modal-overlay">
+        <div class="modal-box modal-xl">
+            <div class="modal-header">
+                <h3 id="poReceiveTitle">Receive Purchase Order</h3>
+                <button class="btn-close" onclick="app.closeModal('modalPoReceive')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="poReceiveSummary" class="section-subtitle" style="margin: 0 0 12px 0;"></p>
+                <div class="table-responsive">
+                    <table class="data-table" id="poReceiveLinesTable">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Chemical</th>
+                                <th>Ordered Qty</th>
+                                <th>Unit Price (₹)</th>
+                                <th>Line Amount (₹)</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" onclick="app.closeModal('modalPoReceive')">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: LOT HISTORY (stock movements and order allocations) -->
+    <div id="modalLotHistory" class="modal-overlay">
+        <div class="modal-box modal-xl">
+            <div class="modal-header">
+                <h3 id="lotHistoryTitle">Lot History</h3>
+                <button class="btn-close" onclick="app.closeModal('modalLotHistory')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="lotHistorySummary" class="section-subtitle" style="margin: 0 0 12px 0;"></p>
+                <h4 class="modal-section-title">Stock Movements</h4>
+                <div class="table-responsive" style="margin-bottom: 18px;">
+                    <table class="data-table" id="lotMovementsTable">
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Movement</th>
+                                <th>Quantity</th>
+                                <th>Balance After</th>
+                                <th>Reference</th>
+                                <th>By</th>
+                                <th>Note</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <h4 class="modal-section-title">Consumed by Orders</h4>
+                <div class="table-responsive">
+                    <table class="data-table" id="lotAllocationsTable">
+                        <thead>
+                            <tr>
+                                <th>Sales Order</th>
+                                <th>Line</th>
+                                <th>Quantity</th>
+                                <th>Unit Cost (₹)</th>
+                                <th>Cost Value (₹)</th>
+                                <th>Allocated At</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" onclick="app.closeModal('modalLotHistory')">Close</button>
+            </div>
         </div>
     </div>
 
@@ -1128,7 +1204,7 @@
                         <strong id="modalCostingCogs" style="font-size: 0.95rem; font-weight: 700; color: var(--text-primary); font-family: 'JetBrains Mono', monospace; display: block; line-height: 1.3;">—</strong>
                     </div>
                     <div class="modal-metric-card" style="background: var(--bg-card); border: 1px solid var(--border-color); padding: 10px 14px; border-radius: var(--radius-md);">
-                        <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; display: block; margin-bottom: 4px;">Blended Unit Cost</span>
+                        <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; letter-spacing: 0.5px; display: block; margin-bottom: 4px;" id="modalCostingUnitCostLabel">Blended Unit Cost</span>
                         <strong id="modalCostingUnitCost" style="font-size: 0.95rem; font-weight: 700; color: var(--text-primary); font-family: 'JetBrains Mono', monospace; display: block; line-height: 1.3;">—</strong>
                     </div>
                     <div class="modal-metric-card" style="background: var(--bg-card); border: 1px solid rgba(52, 211, 153, 0.4); padding: 10px 14px; border-radius: var(--radius-md);">
@@ -1253,6 +1329,6 @@
     </div>
 
     <script src="js/account.js?v=1"></script>
-    <script src="js/app.js?v=28"></script>
+    <script src="js/app.js?v=29"></script>
 </body>
 </html>

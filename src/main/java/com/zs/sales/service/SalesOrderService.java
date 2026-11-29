@@ -1,11 +1,11 @@
 package com.zs.sales.service;
 
-import com.zs.sales.event.SalesOrderCancelledEvent;
-import com.zs.common.exception.InvalidRequestException;
 import com.zs.audit.Audited;
+import com.zs.common.dto.OrderLineRequest;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.exception.DuplicateResourceException;
+import com.zs.common.exception.InvalidRequestException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.costing.dto.ProfitCalculationResponse;
 import com.zs.costing.dto.RealizedProfit;
@@ -20,25 +20,33 @@ import com.zs.product.model.Product;
 import com.zs.product.service.ProductService;
 import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
+import com.zs.sales.event.SalesOrderCancelledEvent;
 import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
+import com.zs.sales.model.SalesOrderLine;
+import com.zs.sales.repository.SalesOrderLineRepository;
 import com.zs.sales.repository.SalesOrderRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Sort;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Service class implementing business logic for customer sales orders: intake with projected
- * costing, and FIFO dispatch with realized costing.
+ * Customer sales orders: a header with one line per chemical. Intake projects each line's cost from
+ * current stock; dispatch consumes released lots FIFO per line and records the realized cost.
  */
 @Service
 @RequiredArgsConstructor
@@ -46,8 +54,10 @@ public class SalesOrderService {
 
     /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
     private static final Sort OLDEST_FIRST = Sort.by("id");
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "id");
 
     private final SalesOrderRepository salesOrderRepository;
+    private final SalesOrderLineRepository salesOrderLineRepository;
     private final CustomerService customerService;
     private final ProductService productService;
     private final InventoryStockService inventoryStockService;
@@ -55,133 +65,104 @@ public class SalesOrderService {
     private final ApplicationEventPublisher eventPublisher;
 
     /**
-     * Creates and calculates a new Sales Order within a transaction.
+     * Creates a CONFIRMED sales order with one or more lines and projected costs.
      *
-     * @param request The sales order request payload.
-     * @return Created SalesOrderResponse.
      * @throws DuplicateResourceException If orderNumber is already registered.
-     * @throws ResourceNotFoundException  If customerId or productId is invalid.
+     * @throws ResourceNotFoundException  If the customer or a product does not exist.
+     * @throws InvalidRequestException    If the customer or a product is inactive.
      */
     @Transactional
     @Audited(action = "SALES_ORDER_CREATED", entityType = "SalesOrder",
-            details = "#result.orderNumber + ': ' + #result.orderedQuantity + ' ' + #result.unit + ' ' + #result.productCode"
-                    + " + ' for ' + #result.customerCode + ' @ ' + #result.unitPrice")
+            details = "#result.orderNumber + ' for ' + #result.customerCode + ': ' + #result.lineCount + ' line(s), total ' + #result.totalAmount")
     public SalesOrderResponse createSalesOrder(SalesOrderRequest request) {
         String orderNumber = (request.getOrderNumber() != null && !request.getOrderNumber().isBlank())
                 ? request.getOrderNumber().trim().toUpperCase()
-                : "SO-" + System.currentTimeMillis();
-
+                : nextOrderNumber();
         if (salesOrderRepository.existsByOrderNumber(orderNumber)) {
             throw new DuplicateResourceException("SalesOrder", "orderNumber", orderNumber);
         }
 
         Customer customer = customerService.getCustomerEntity(request.getCustomerId());
-        Product product = productService.getProductEntity(request.getProductId());
         if (!Boolean.TRUE.equals(customer.getIsActive())) {
             throw new InvalidRequestException("Customer " + customer.getCustomerCode() + " is inactive.");
         }
-        if (!Boolean.TRUE.equals(product.getIsActive())) {
-            throw new InvalidRequestException("Product " + product.getCode() + " is inactive and cannot be ordered.");
-        }
 
         LocalDate orderDate = request.getOrderDate() != null ? request.getOrderDate() : LocalDate.now();
-        LocalDate expectedDeliveryDate = request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7);
-
-        BigDecimal totalAmount = request.getOrderedQuantity().multiply(request.getUnitPrice());
-        ProfitCalculationResponse projection = profitCalculationService.computeProfit(
-                product, request.getOrderedQuantity(), request.getUnitPrice());
-
-        SalesOrder salesOrder = SalesOrder.builder()
+        SalesOrder order = SalesOrder.builder()
                 .orderNumber(orderNumber)
                 .customer(customer)
-                .product(product)
-                .orderedQuantity(request.getOrderedQuantity())
-                .unit(request.getUnit() != null ? request.getUnit() : product.getUnitOfMeasure())
-                .unitPrice(request.getUnitPrice())
-                .totalAmount(totalAmount)
-                .unitCost(projection.getBlendedUnitCost())
-                .totalCost(projection.getTotalCogs())
-                .grossProfit(projection.getTotalGrossProfit())
-                .profitMarginPercentage(projection.getProfitMarginPercentage())
                 .orderDate(orderDate)
-                .expectedDeliveryDate(expectedDeliveryDate)
+                .expectedDeliveryDate(request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7))
                 .status(SalesOrderStatus.CONFIRMED)
                 .currency("INR")
                 .shippingAddress(customer.getAddress())
                 .notes(request.getNotes())
+                .totalAmount(BigDecimal.ZERO)
                 .build();
 
-        SalesOrder saved = salesOrderRepository.save(salesOrder);
-        return mapToResponse(saved, projection);
+        for (OrderLineRequest lineRequest : request.normalizedLines()) {
+            Product product = productService.getProductEntity(lineRequest.getProductId());
+            if (!Boolean.TRUE.equals(product.getIsActive())) {
+                throw new InvalidRequestException("Product " + product.getCode() + " is inactive and cannot be ordered.");
+            }
+            ProfitCalculationResponse projection = profitCalculationService.computeProfit(
+                    product, lineRequest.getOrderedQuantity(), lineRequest.getUnitPrice());
+            order.addLine(SalesOrderLine.builder()
+                    .product(product)
+                    .orderedQuantity(lineRequest.getOrderedQuantity())
+                    .unit(lineRequest.getUnit() != null ? lineRequest.getUnit() : product.getUnitOfMeasure())
+                    .unitPrice(lineRequest.getUnitPrice())
+                    .lineAmount(lineRequest.getOrderedQuantity().multiply(lineRequest.getUnitPrice()))
+                    .unitCost(projection.getBlendedUnitCost())
+                    .lineCost(projection.getTotalCogs())
+                    .build());
+        }
+        applyTotals(order);
+        return mapToResponse(salesOrderRepository.save(order), null);
     }
 
-    /**
-     * Looks up a sales order by database ID.
-     *
-     * @param id The sales order database ID.
-     * @return SalesOrderResponse.
-     * @throws ResourceNotFoundException If sales order not found.
-     */
     @Transactional(readOnly = true)
     public SalesOrderResponse getSalesOrderById(Long id) {
-        return mapToResponse(getSalesOrderEntity(id));
+        return mapWithLiveProjection(getSalesOrderEntity(id));
     }
 
-    /**
-     * Looks up a sales order by order number.
-     *
-     * @param orderNumber The unique order number string.
-     * @return SalesOrderResponse.
-     * @throws ResourceNotFoundException If sales order not found.
-     */
     @Transactional(readOnly = true)
     public SalesOrderResponse getSalesOrderByOrderNumber(String orderNumber) {
         SalesOrder salesOrder = salesOrderRepository.findByOrderNumber(orderNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "orderNumber", orderNumber));
-        return mapToResponse(salesOrder);
+        return mapWithLiveProjection(salesOrder);
     }
 
     /**
-     * Returns all sales orders. Open orders show a live cost projection; stock is loaded once per
-     * product (not once per order) so the cost of this call grows with products, not orders.
-     *
-     * @return List of SalesOrderResponses.
+     * All sales orders. Open orders show a live cost projection; stock is loaded once per product
+     * (not once per order), so the cost of this call grows with products, not orders.
      */
     @Transactional(readOnly = true)
     public List<SalesOrderResponse> getAllSalesOrders() {
         List<SalesOrder> orders = salesOrderRepository.findAll(OLDEST_FIRST);
         Set<Long> openProductIds = orders.stream()
                 .filter(SalesOrderService::isOpen)
-                .map(o -> o.getProduct().getId())
+                .flatMap(o -> o.getLines().stream())
+                .map(l -> l.getProduct().getId())
                 .collect(Collectors.toSet());
         Map<Long, FifoLots> stock = inventoryStockService.getFifoLots(openProductIds);
-
         return orders.stream()
-                .map(o -> isOpen(o)
-                        ? mapToResponse(o, project(o, stock.getOrDefault(o.getProduct().getId(), FifoLots.EMPTY)))
-                        : mapToResponse(o, null))
+                .map(o -> mapToResponse(o, isOpen(o) ? projectLines(o, stock) : null))
                 .collect(Collectors.toList());
     }
 
     /**
-     * Fulfills and dispatches a sales order.
-     * Consumes physical inventory from released chemical lots using FIFO, and records the actual
-     * landed Cost of Goods Sold (COGS) and realized gross profit.
-     * <p>
-     * The product's released lots are row-locked for the duration of the transaction, so concurrent
-     * dispatches cannot consume the same stock.
+     * Dispatches every line of a confirmed order: consumes released lots FIFO per line (row-locked,
+     * so concurrent dispatches cannot use the same stock), records exact lot allocations and the
+     * realized cost.
      *
-     * @param id The sales order database ID.
-     * @return Updated SalesOrderResponse with DELIVERED status.
-     * @throws ResourceNotFoundException      If sales order is not found.
-     * @throws BusinessRuleViolationException If the order is delivered/cancelled or stock is insufficient.
+     * @throws BusinessRuleViolationException If the order is not CONFIRMED or any line lacks released stock.
      */
     @Transactional
     @Audited(action = "SALES_ORDER_DELIVERED", entityType = "SalesOrder",
             details = "#result.orderNumber + ': realized cost ' + #result.totalCost + ', profit ' + #result.grossProfit")
     public SalesOrderResponse deliverSalesOrder(Long id) {
         SalesOrder salesOrder = getSalesOrderEntity(id);
-
         if (salesOrder.getStatus() == SalesOrderStatus.DELIVERED) {
             throw new BusinessRuleViolationException("Sales order " + salesOrder.getOrderNumber() + " is already delivered.");
         }
@@ -189,34 +170,37 @@ public class SalesOrderService {
             throw new BusinessRuleViolationException("Cannot deliver cancelled sales order " + salesOrder.getOrderNumber());
         }
 
-        Product product = salesOrder.getProduct();
-        BigDecimal required = salesOrder.getOrderedQuantity();
-
-        List<MaterialLot> releasedLots = inventoryStockService.lockReleasedLotsFifo(product.getId());
-        BigDecimal totalAvailable = releasedLots.stream()
-                .map(MaterialLot::getQuantity)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        if (totalAvailable.compareTo(required) < 0) {
-            throw new BusinessRuleViolationException(String.format(
-                    "Insufficient released stock to dispatch order %s. Required: %s %s, Available: %s %s. Complete QC release first.",
-                    salesOrder.getOrderNumber(), required, salesOrder.getUnit(), totalAvailable, salesOrder.getUnit()
-            ));
+        // Lock every line's stock first (in product-id order, so two orders can never deadlock),
+        // and verify all lines can be fulfilled before consuming anything.
+        List<SalesOrderLine> lines = salesOrder.getLines().stream()
+                .sorted(Comparator.comparing(l -> l.getProduct().getId()))
+                .toList();
+        Map<SalesOrderLine, List<MaterialLot>> lockedLots = new LinkedHashMap<>();
+        for (SalesOrderLine line : lines) {
+            List<MaterialLot> released = inventoryStockService.lockReleasedLotsFifo(line.getProduct().getId());
+            BigDecimal available = released.stream().map(MaterialLot::getQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (available.compareTo(line.getOrderedQuantity()) < 0) {
+                throw new BusinessRuleViolationException(String.format(
+                        "Insufficient released stock to dispatch order %s (%s). Required: %s %s, Available: %s %s. Complete QC release first.",
+                        salesOrder.getOrderNumber(), line.getProduct().getCode(), line.getOrderedQuantity(), line.getUnit(),
+                        available, line.getUnit()));
+            }
+            lockedLots.put(line, released);
         }
 
-        List<LotAllocation> allocations = inventoryStockService.consumeFifo(releasedLots, required, salesOrder.getOrderNumber());
-        RealizedProfit realized = profitCalculationService.computeRealizedProfit(
-                product, required, salesOrder.getTotalAmount(), allocations);
+        lockedLots.forEach((line, released) -> {
+            List<LotAllocation> allocations = inventoryStockService.consumeFifo(
+                    released, line.getOrderedQuantity(), line.getId(), salesOrder.getOrderNumber());
+            RealizedProfit realized = profitCalculationService.computeRealizedProfit(
+                    line.getProduct(), line.getOrderedQuantity(), line.getLineAmount(), allocations);
+            line.setUnitCost(realized.unitCost());
+            line.setLineCost(realized.totalCost());
+        });
 
-        salesOrder.setTotalCost(realized.totalCost());
-        salesOrder.setUnitCost(realized.unitCost());
-        salesOrder.setGrossProfit(realized.grossProfit());
-        salesOrder.setProfitMarginPercentage(realized.profitMarginPercentage());
+        applyTotals(salesOrder);
         salesOrder.setStatus(SalesOrderStatus.DELIVERED);
         SalesOrder saved = salesOrderRepository.save(salesOrder);
-
         eventPublisher.publishEvent(new SalesOrderDeliveredEvent(saved.getId(), saved.getOrderNumber()));
-
         return mapToResponse(saved, null);
     }
 
@@ -244,15 +228,22 @@ public class SalesOrderService {
 
     // ------------------------------------------------------------------ module API for other modules
 
-    /**
-     * Loads a sales order entity for use by other modules (costing, MRP).
-     *
-     * @throws ResourceNotFoundException If sales order not found.
-     */
     @Transactional(readOnly = true)
     public SalesOrder getSalesOrderEntity(Long id) {
         return salesOrderRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", id));
+    }
+
+    /** All sales order entities with customer and lines loaded, for other modules' reporting. */
+    @Transactional(readOnly = true)
+    public List<SalesOrder> getAllSalesOrderEntities() {
+        return salesOrderRepository.findAll(OLDEST_FIRST);
+    }
+
+    /** One customer's orders, newest first (customer portal). */
+    @Transactional(readOnly = true)
+    public List<SalesOrder> getOrdersForCustomer(Long customerId) {
+        return salesOrderRepository.findByCustomerId(customerId, NEWEST_FIRST);
     }
 
     /** Quantity of a chemical demanded by confirmed (not yet delivered) sales orders. */
@@ -261,64 +252,115 @@ public class SalesOrderService {
         return salesOrderRepository.sumOrderedQuantity(productId, SalesOrderStatus.CONFIRMED);
     }
 
-    /** All sales order entities with customer and product loaded, for other modules' reporting. */
+    /** Order lines by id with their orders, for traceability views (e.g. which orders consumed a lot). */
     @Transactional(readOnly = true)
-    public List<SalesOrder> getAllSalesOrderEntities() {
-        return salesOrderRepository.findAll(OLDEST_FIRST);
+    public Map<Long, SalesOrderLine> getLinesById(Collection<Long> lineIds) {
+        if (lineIds.isEmpty()) {
+            return Map.of();
+        }
+        return salesOrderLineRepository.findByIdIn(lineIds).stream()
+                .collect(Collectors.toMap(SalesOrderLine::getId, l -> l));
     }
 
-    // ------------------------------------------------------------------ mapping
+    /** Next readable number for unnamed orders, e.g. SO-2026-000042. */
+    @Transactional
+    public String nextOrderNumber() {
+        return String.format("SO-%d-%06d", LocalDate.now().getYear(), salesOrderRepository.nextOrderNumberSequence());
+    }
+
+    // ------------------------------------------------------------------ internals
 
     /** Open orders (confirmed, not delivered or cancelled) show a live cost projection. */
     private static boolean isOpen(SalesOrder order) {
         return order.getStatus() == SalesOrderStatus.CONFIRMED;
     }
 
-    private ProfitCalculationResponse project(SalesOrder order, FifoLots stock) {
-        return profitCalculationService.computeProfit(order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice(), stock);
+    /** Header totals = sum of the lines; margin on revenue. */
+    private static void applyTotals(SalesOrder order) {
+        BigDecimal revenue = BigDecimal.ZERO;
+        BigDecimal cost = BigDecimal.ZERO;
+        for (SalesOrderLine line : order.getLines()) {
+            revenue = revenue.add(line.getLineAmount());
+            cost = cost.add(line.getLineCost() != null ? line.getLineCost() : BigDecimal.ZERO);
+        }
+        BigDecimal profit = revenue.subtract(cost);
+        order.setTotalAmount(revenue);
+        order.setTotalCost(cost);
+        order.setGrossProfit(profit);
+        order.setProfitMarginPercentage(ProfitCalculationService.marginPercent(profit, revenue));
     }
 
-    /** Maps an order; open orders get a live FIFO cost projection, delivered and cancelled orders keep stored figures. */
-    private SalesOrderResponse mapToResponse(SalesOrder order) {
-        ProfitCalculationResponse projection = isOpen(order)
-                ? profitCalculationService.computeProfit(order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice())
-                : null;
-        return mapToResponse(order, projection);
+    private SalesOrderResponse mapWithLiveProjection(SalesOrder order) {
+        if (!isOpen(order)) {
+            return mapToResponse(order, null);
+        }
+        Set<Long> productIds = order.getLines().stream().map(l -> l.getProduct().getId()).collect(Collectors.toSet());
+        return mapToResponse(order, projectLines(order, inventoryStockService.getFifoLots(productIds)));
+    }
+
+    private Map<Long, ProfitCalculationResponse> projectLines(SalesOrder order, Map<Long, FifoLots> stock) {
+        Map<Long, ProfitCalculationResponse> projections = new HashMap<>();
+        for (SalesOrderLine line : order.getLines()) {
+            projections.put(line.getId(), profitCalculationService.computeProfit(line.getProduct(), line.getOrderedQuantity(),
+                    line.getUnitPrice(), stock.getOrDefault(line.getProduct().getId(), FifoLots.EMPTY)));
+        }
+        return projections;
     }
 
     /**
-     * @param projection live cost projection for an open order, or {@code null} to use the stored
-     *                   (realized) figures of a delivered order
+     * @param projections live cost projection per line id for an open order, or {@code null} to use
+     *                    the stored figures (delivered or cancelled orders)
      */
-    private SalesOrderResponse mapToResponse(SalesOrder order, ProfitCalculationResponse projection) {
-        BigDecimal unitCost = order.getUnitCost();
-        BigDecimal totalCost = order.getTotalCost();
-        BigDecimal grossProfit = order.getGrossProfit();
-        BigDecimal profitMarginPercentage = order.getProfitMarginPercentage();
-
-        if (projection != null) {
-            unitCost = projection.getBlendedUnitCost();
-            totalCost = projection.getTotalCogs();
-            grossProfit = projection.getTotalGrossProfit();
-            profitMarginPercentage = projection.getProfitMarginPercentage();
+    private SalesOrderResponse mapToResponse(SalesOrder order, Map<Long, ProfitCalculationResponse> projections) {
+        BigDecimal totalCost = BigDecimal.ZERO;
+        List<SalesOrderResponse.Line> lines = new ArrayList<>();
+        for (SalesOrderLine l : order.getLines()) {
+            ProfitCalculationResponse p = projections != null ? projections.get(l.getId()) : null;
+            BigDecimal unitCost = p != null ? p.getBlendedUnitCost() : l.getUnitCost();
+            BigDecimal lineCost = p != null ? p.getTotalCogs() : l.getLineCost();
+            totalCost = totalCost.add(lineCost != null ? lineCost : BigDecimal.ZERO);
+            lines.add(SalesOrderResponse.Line.builder()
+                    .id(l.getId())
+                    .lineNumber(l.getLineNumber())
+                    .productId(l.getProduct().getId())
+                    .productCode(l.getProduct().getCode())
+                    .productName(l.getProduct().getName())
+                    .orderedQuantity(l.getOrderedQuantity())
+                    .unit(l.getUnit())
+                    .unitPrice(l.getUnitPrice())
+                    .lineAmount(l.getLineAmount())
+                    .unitCost(unitCost)
+                    .lineCost(lineCost)
+                    .grossProfit(lineCost != null ? l.getLineAmount().subtract(lineCost) : null)
+                    .build());
         }
+
+        BigDecimal revenue = order.getTotalAmount();
+        BigDecimal grossProfit = projections != null ? revenue.subtract(totalCost) : order.getGrossProfit();
+        BigDecimal margin = projections != null
+                ? ProfitCalculationService.marginPercent(grossProfit, revenue)
+                : order.getProfitMarginPercentage();
+        SalesOrderResponse.Line single = lines.size() == 1 ? lines.get(0) : null;
 
         return SalesOrderResponse.builder()
                 .id(order.getId())
                 .orderNumber(order.getOrderNumber())
                 .customerCode(order.getCustomer().getCustomerCode())
-                .productCode(order.getProduct().getCode())
-                .orderedQuantity(order.getOrderedQuantity())
-                .unit(order.getUnit())
-                .unitPrice(order.getUnitPrice())
-                .totalAmount(order.getTotalAmount())
-                .unitCost(unitCost)
-                .totalCost(totalCost)
-                .grossProfit(grossProfit)
-                .profitMarginPercentage(profitMarginPercentage)
                 .status(order.getStatus())
                 .createdAt(order.getCreatedAt())
                 .cancellationReason(order.getCancellationReason())
+                .totalAmount(revenue)
+                .totalCost(projections != null ? totalCost : order.getTotalCost())
+                .grossProfit(grossProfit)
+                .profitMarginPercentage(margin)
+                .lineCount(lines.size())
+                .lines(lines)
+                // Legacy single-product fields, kept for existing clients (single-line orders only).
+                .productCode(single != null ? single.getProductCode() : null)
+                .orderedQuantity(single != null ? single.getOrderedQuantity() : null)
+                .unit(single != null ? single.getUnit() : null)
+                .unitPrice(single != null ? single.getUnitPrice() : null)
+                .unitCost(single != null ? single.getUnitCost() : null)
                 .build();
     }
 }

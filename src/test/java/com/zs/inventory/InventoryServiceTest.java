@@ -4,13 +4,18 @@ import org.springframework.data.domain.Sort;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
+import com.zs.common.exception.BusinessRuleViolationException;
+import com.zs.common.exception.InvalidRequestException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.inventory.dto.MaterialLotResponse;
 import com.zs.inventory.dto.ReceiveLotRequest;
 import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.model.StockMovement;
 import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.inventory.service.InventoryService;
+import com.zs.inventory.service.InventoryStockService;
 import com.zs.procurement.model.PurchaseOrder;
+import com.zs.procurement.model.PurchaseOrderLine;
 import com.zs.procurement.service.PurchaseOrderService;
 import com.zs.product.model.Product;
 import com.zs.supplier.model.Supplier;
@@ -30,6 +35,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -41,6 +48,8 @@ class InventoryServiceTest {
     private MaterialLotRepository materialLotRepository;
     @Mock
     private PurchaseOrderService purchaseOrderService;
+    @Mock
+    private InventoryStockService inventoryStockService;
 
     @InjectMocks
     private InventoryService inventoryService;
@@ -48,6 +57,7 @@ class InventoryServiceTest {
     private Product product;
     private Supplier supplier;
     private PurchaseOrder purchaseOrder;
+    private PurchaseOrderLine poLine;
     private MaterialLot materialLot;
 
     @BeforeEach
@@ -68,17 +78,23 @@ class InventoryServiceTest {
         purchaseOrder = PurchaseOrder.builder()
                 .poNumber("PO-2001")
                 .supplier(supplier)
-                .product(product)
-                .orderedQuantity(new BigDecimal("800.00"))
-                .unit(UnitOfMeasure.LITER)
                 .status(PurchaseOrderStatus.APPROVED)
                 .build();
         purchaseOrder.setId(10L);
+        poLine = PurchaseOrderLine.builder()
+                .product(product)
+                .orderedQuantity(new BigDecimal("800.00"))
+                .unit(UnitOfMeasure.LITER)
+                .unitPrice(new BigDecimal("12.00"))
+                .lineAmount(new BigDecimal("9600.00"))
+                .build();
+        poLine.setId(11L);
+        purchaseOrder.addLine(poLine);
 
         materialLot = MaterialLot.builder()
                 .lotNumber("LOT-CHEM-HCL-37-PO-2001")
                 .product(product)
-                .purchaseOrder(purchaseOrder)
+                .purchaseOrderLine(poLine)
                 .quantity(new BigDecimal("800.00"))
                 .unit(UnitOfMeasure.LITER)
                 .status(LotStatus.QUARANTINE) // Verified Quarantine Status
@@ -87,8 +103,23 @@ class InventoryServiceTest {
         materialLot.setId(50L);
     }
 
+    private PurchaseOrderLine addSecondLine() {
+        Product naoh = Product.builder().code("CHEM-NAOH-50").unitOfMeasure(UnitOfMeasure.KG).build();
+        naoh.setId(3L);
+        PurchaseOrderLine second = PurchaseOrderLine.builder()
+                .product(naoh)
+                .orderedQuantity(new BigDecimal("200.00"))
+                .unit(UnitOfMeasure.KG)
+                .unitPrice(new BigDecimal("30.00"))
+                .lineAmount(new BigDecimal("6000.00"))
+                .build();
+        second.setId(12L);
+        purchaseOrder.addLine(second);
+        return second;
+    }
+
     @Test
-    @DisplayName("Should receive goods into QUARANTINE bay and update PO status to RECEIVED")
+    @DisplayName("Should receive goods into QUARANTINE bay and record the line as received on the PO")
     void receiveLot_success_placesInQuarantine() {
         ReceiveLotRequest request = ReceiveLotRequest.builder()
                 .purchaseOrderId(10L)
@@ -104,15 +135,82 @@ class InventoryServiceTest {
         assertThat(response.getLotNumber()).isEqualTo("LOT-CHEM-HCL-37-PO-2001");
         assertThat(response.getStatus()).isEqualTo(LotStatus.QUARANTINE);
         assertThat(response.getQuantity()).isEqualTo(new BigDecimal("800.00"));
-        // The PO is marked RECEIVED through the procurement module
-        verify(purchaseOrderService).markReceived(purchaseOrder);
+        assertThat(response.getPoNumber()).isEqualTo("PO-2001");
+        // The line is recorded as received through the procurement module (which marks the PO RECEIVED)
+        verify(purchaseOrderService).recordLineReceived(purchaseOrder, poLine, new BigDecimal("800.00"));
 
         ArgumentCaptor<MaterialLot> saved = ArgumentCaptor.forClass(MaterialLot.class);
         verify(materialLotRepository).save(saved.capture());
         assertThat(saved.getValue().getStatus()).isEqualTo(LotStatus.QUARANTINE);
         assertThat(saved.getValue().getLotNumber()).isEqualTo("LOT-CHEM-HCL-37-PO-2001");
         assertThat(saved.getValue().getQuantity()).isEqualByComparingTo("800.00");
-        assertThat(saved.getValue().getPurchaseOrder()).isSameAs(purchaseOrder);
+        assertThat(saved.getValue().getUnitCost()).isEqualByComparingTo("12.00");
+        assertThat(saved.getValue().getPurchaseOrderLine()).isSameAs(poLine);
+    }
+
+    @Test
+    @DisplayName("Should record a RECEIVED stock movement for the new lot")
+    void receiveLot_success_recordsReceivedMovement() {
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
+        when(materialLotRepository.save(any(MaterialLot.class))).thenReturn(materialLot);
+
+        inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(10L).purchaseOrderLineId(11L).build());
+
+        verify(inventoryStockService).recordMovement(eq(materialLot), eq(StockMovement.Type.RECEIVED),
+                eq(new BigDecimal("800.00")), eq("PURCHASE_ORDER_LINE"), eq(11L), anyString());
+    }
+
+    @Test
+    @DisplayName("Should require a line id when the purchase order has more than one line")
+    void receiveLot_multiLineWithoutLineId_throwsInvalidRequest() {
+        addSecondLine();
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
+
+        assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(10L).build()))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("purchaseOrderLineId");
+        verify(materialLotRepository, never()).save(any());
+        verify(purchaseOrderService, never()).recordLineReceived(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Should receive the named line of a multi-line purchase order")
+    void receiveLot_multiLineWithLineId_receivesThatLine() {
+        PurchaseOrderLine second = addSecondLine();
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
+        when(materialLotRepository.save(any(MaterialLot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MaterialLotResponse response = inventoryService.receiveLot(
+                ReceiveLotRequest.builder().purchaseOrderId(10L).purchaseOrderLineId(12L).build());
+
+        assertThat(response.getProductCode()).isEqualTo("CHEM-NAOH-50");
+        assertThat(response.getQuantity()).isEqualByComparingTo("200.00");
+        verify(purchaseOrderService).recordLineReceived(purchaseOrder, second, new BigDecimal("200.00"));
+    }
+
+    @Test
+    @DisplayName("Should refuse to receive a line that has already been received")
+    void receiveLot_lineAlreadyReceived_throwsBusinessRuleViolation() {
+        poLine.setReceivedQuantity(new BigDecimal("800.00"));
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
+
+        assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(10L).build()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("already been received");
+        verify(materialLotRepository, never()).save(any());
+        verify(inventoryStockService, never()).recordMovement(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Should refuse to receive against a purchase order that is not APPROVED")
+    void receiveLot_poNotApproved_throwsBusinessRuleViolation() {
+        purchaseOrder.setStatus(PurchaseOrderStatus.CANCELLED);
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
+
+        assertThatThrownBy(() -> inventoryService.receiveLot(ReceiveLotRequest.builder().purchaseOrderId(10L).build()))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("cannot be received");
+        verify(materialLotRepository, never()).save(any());
     }
 
     @Test

@@ -1,5 +1,11 @@
 package com.zs.portal.service;
 
+import java.util.Optional;
+import com.zs.sales.service.SalesOrderService;
+import com.zs.sales.model.SalesOrder;
+import com.zs.portal.dto.CustomerOrderView;
+import com.zs.common.exception.InvalidRequestException;
+import com.zs.auth.service.AuthService;
 import com.zs.customer.model.Customer;
 import com.zs.customer.service.CustomerService;
 import com.zs.portal.dto.CustomerOrderPortalRequest;
@@ -26,35 +32,51 @@ public class CustomerPortalService {
     private final CustomerService customerService;
     private final ProductService productService;
     private final SalesOrderPlacementService salesOrderPlacementService;
+    private final SalesOrderService salesOrderService;
+    private final AuthService authService;
 
     /**
-     * Places a customer order from the self-service B2B Customer Portal.
-     * Automatically identifies or registers the customer account using their GSTIN, Company Name, and Email.
+     * Places an order from the self-service portal for the signed-in customer.
+     * <ul>
+     *   <li>A login already linked to a customer always orders for that customer; the GSTIN entered
+     *       must match (so nobody can order in another company's name).</li>
+     *   <li>On a login's first order the customer is found by GSTIN, then email, or registered, and
+     *       the login is linked to it.</li>
+     * </ul>
+     * The response is customer-safe: no factory cost or profit figures.
      *
-     * @param request The portal order request payload.
-     * @return Created and calculated SalesOrderResponse.
+     * @throws InvalidRequestException If the GSTIN does not match the account's company.
      */
     @Transactional
-    public SalesOrderResponse placePortalOrder(CustomerOrderPortalRequest request) {
+    public CustomerOrderView placePortalOrder(String accountEmail, CustomerOrderPortalRequest request) {
         Product product = productService.getProductEntity(request.getProductId());
 
         String normGst = request.getGstNumber().trim().toUpperCase();
         String normEmail = request.getEmail().trim().toLowerCase();
         String companyName = request.getCompanyName().trim();
 
-        // 1. Find or auto-register customer account
+        Optional<Long> linkedCustomerId = authService.getLinkedCustomerId(accountEmail);
+        if (linkedCustomerId.isPresent()) {
+            Customer linked = customerService.getCustomerEntity(linkedCustomerId.get());
+            if (linked.getGstNumber() != null && !linked.getGstNumber().equalsIgnoreCase(normGst)) {
+                throw new InvalidRequestException("The GSTIN entered does not match your company account ("
+                        + linked.getCustomerCode() + ").");
+            }
+        }
         Customer customer = customerService.resolvePortalCustomer(
                 companyName, normGst, normEmail, request.getPhone(), request.getDeliveryAddress());
+        if (linkedCustomerId.isPresent() && !linkedCustomerId.get().equals(customer.getId())) {
+            throw new InvalidRequestException("The company details entered do not match your company account.");
+        }
+        if (linkedCustomerId.isEmpty()) {
+            authService.linkCustomer(accountEmail, customer.getId());
+        }
 
-        // 2. Resolve selling price from chemical benchmark price
         BigDecimal unitPrice = product.getBenchmarkSellingPrice() != null && product.getBenchmarkSellingPrice().compareTo(BigDecimal.ZERO) > 0
                 ? product.getBenchmarkSellingPrice()
                 : (product.getStandardCost() != null ? product.getStandardCost().multiply(BigDecimal.valueOf(1.3)) : BigDecimal.valueOf(35.00));
 
-        String orderNumber = "SO-" + System.currentTimeMillis();
-
         SalesOrderRequest soRequest = SalesOrderRequest.builder()
-                .orderNumber(orderNumber)
                 .customerId(customer.getId())
                 .productId(product.getId())
                 .orderedQuantity(request.getQuantity())
@@ -62,7 +84,19 @@ public class CustomerPortalService {
                 .notes(request.getNotes() != null ? request.getNotes() : "Customer Portal Web Order (" + normGst + ")")
                 .build();
 
-        return salesOrderPlacementService.placeCustomerOrder(soRequest);
+        SalesOrderResponse order = salesOrderPlacementService.placeCustomerOrder(soRequest);
+        SalesOrder saved = salesOrderService.getSalesOrderEntity(order.getId());
+        return CustomerOrderView.from(order, saved.getOrderDate(), saved.getExpectedDeliveryDate());
+    }
+
+    /** The signed-in customer's own orders, newest first (empty until the account is linked). */
+    @Transactional(readOnly = true)
+    public List<CustomerOrderView> getMyOrders(String accountEmail) {
+        return authService.getLinkedCustomerId(accountEmail)
+                .map(customerId -> salesOrderService.getOrdersForCustomer(customerId).stream()
+                        .map(CustomerOrderView::from)
+                        .toList())
+                .orElse(List.of());
     }
 
     /**

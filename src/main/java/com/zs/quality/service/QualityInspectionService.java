@@ -6,7 +6,6 @@ import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.inventory.model.MaterialLot;
 import com.zs.inventory.service.InventoryStockService;
-import com.zs.product.service.ProductService;
 import com.zs.quality.dto.QualityInspectionRequest;
 import com.zs.quality.dto.QualityInspectionResponse;
 import com.zs.quality.model.QualityInspection;
@@ -32,15 +31,13 @@ public class QualityInspectionService {
 
     private final QualityInspectionRepository qualityInspectionRepository;
     private final InventoryStockService inventoryStockService;
-    private final ProductService productService;
 
     /**
      * Records a chemical test inspection. If PASSED:
      * 1. Updates MaterialLot status to RELEASED.
      * 2. Moves lot location to Main Chemical Warehouse.
      * 3. Generates Certificate of Analysis (COA) number.
-     * 4. Increments available factory inventory stock.
-     * If FAILED: marks lot REJECTED and moves to hazardous quarantine isolation.
+         * If FAILED: marks lot REJECTED and moves to hazardous quarantine isolation.
      *
      * @param request Quality inspection request payload.
      * @return QualityInspectionResponse.
@@ -66,10 +63,9 @@ public class QualityInspectionService {
         String coaNumber = null;
         if (inspectionStatus == InspectionStatus.PASSED) {
             coaNumber = "COA-" + inspectionNumber;
-            productService.recordQcReleasedQuantity(lot.getProduct(), lot.getQuantity());
-            inventoryStockService.releaseAfterQc(lot);
+            inventoryStockService.releaseAfterQc(lot, inspectionNumber);
         } else {
-            inventoryStockService.rejectAfterQc(lot);
+            inventoryStockService.rejectAfterQc(lot, inspectionNumber);
         }
 
         QualityInspection inspection = QualityInspection.builder()

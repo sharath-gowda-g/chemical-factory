@@ -19,21 +19,26 @@ import java.util.Optional;
 @Repository
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
 
-    /** All purchase orders with supplier and product fetched in the same query (avoids N+1 on listing), in the given order. */
+    /** All purchase orders with supplier and lines fetched in the same query (avoids N+1 on listing), in the given order. */
     @Override
-    @EntityGraph(attributePaths = {"supplier", "product"})
+    @EntityGraph(attributePaths = {"supplier", "lines", "lines.product"})
     List<PurchaseOrder> findAll(Sort sort);
 
-    /** Purchase orders placed with one supplier, with product fetched. */
-    @EntityGraph(attributePaths = {"supplier", "product"})
+    /** Purchase orders placed with one supplier, with lines fetched. */
+    @EntityGraph(attributePaths = {"supplier", "lines", "lines.product"})
     List<PurchaseOrder> findBySupplierId(Long supplierId, Sort sort);
 
-    /** Total quantity on purchase orders of a chemical in the given status. */
-    @Query("select coalesce(sum(p.orderedQuantity), 0) from PurchaseOrder p where p.product.id = :productId and p.status = :status")
-    BigDecimal sumOrderedQuantity(@Param("productId") Long productId, @Param("status") PurchaseOrderStatus status);
+    /** Quantity of a chemical on purchase orders in the given status that has not been received yet. */
+    @Query("select coalesce(sum(l.orderedQuantity - l.receivedQuantity), 0) from PurchaseOrderLine l "
+            + "where l.product.id = :productId and l.purchaseOrder.status = :status")
+    BigDecimal sumOutstandingQuantity(@Param("productId") Long productId, @Param("status") PurchaseOrderStatus status);
+
+    /** Next value of the purchase order number sequence (see migration V6). */
+    @Query(value = "select nextval('purchase_order_number_seq')", nativeQuery = true)
+    long nextPoNumberSequence();
 
     /** A purchase order only if it belongs to the given supplier. */
-    @EntityGraph(attributePaths = {"supplier", "product"})
+    @EntityGraph(attributePaths = {"supplier", "lines", "lines.product"})
     Optional<PurchaseOrder> findByIdAndSupplierId(Long id, Long supplierId);
 
     /**

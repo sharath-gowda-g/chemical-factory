@@ -11,6 +11,7 @@ import com.zs.procurement.repository.MaterialRequirementRepository;
 import com.zs.product.model.Product;
 import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
+import com.zs.sales.model.SalesOrderLine;
 import com.zs.sales.service.SalesOrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
@@ -53,67 +54,63 @@ public class MaterialRequirementService {
     @Transactional
     public List<MaterialRequirementResponse> calculateAndGetRequirementsBySalesOrder(Long salesOrderId) {
         SalesOrder salesOrder = salesOrderService.getSalesOrderEntity(salesOrderId);
-
-        if (salesOrder.getStatus() == SalesOrderStatus.DELIVERED
-                || salesOrder.getStatus() == SalesOrderStatus.CANCELLED) {
-            Optional<MaterialRequirement> existingReq = materialRequirementRepository
-                    .findBySalesOrderIdAndProductId(salesOrderId, salesOrder.getProduct().getId());
-            if (existingReq.isPresent()) {
-                MaterialRequirement req = existingReq.get();
-                req.setShortageQuantity(BigDecimal.ZERO);
-                req.setStatus(RequirementStatus.STOCK_ALLOCATED);
-                MaterialRequirement saved = materialRequirementRepository.save(req);
-                return List.of(mapToResponse(saved));
-            }
-            return List.of();
-        }
+        boolean closed = salesOrder.getStatus() == SalesOrderStatus.DELIVERED
+                || salesOrder.getStatus() == SalesOrderStatus.CANCELLED;
 
         List<MaterialRequirementResponse> responses = new ArrayList<>();
-        Product product = salesOrder.getProduct();
-        BigDecimal requiredQty = salesOrder.getOrderedQuantity();
+        for (SalesOrderLine line : salesOrder.getLines()) {
+            Optional<MaterialRequirement> existingReq = materialRequirementRepository
+                    .findBySalesOrderIdAndProductId(salesOrderId, line.getProduct().getId());
+            if (closed) {
+                existingReq.ifPresent(req -> {
+                    req.setShortageQuantity(BigDecimal.ZERO);
+                    req.setStatus(RequirementStatus.STOCK_ALLOCATED);
+                    responses.add(mapToResponse(materialRequirementRepository.save(req)));
+                });
+                continue;
+            }
+            responses.add(mapToResponse(materialRequirementRepository.save(
+                    refreshRequirement(salesOrder, line, existingReq.orElse(null)))));
+        }
+        return responses;
+    }
 
+    /** Creates or updates the requirement of one order line: shortage = required - released stock. */
+    private MaterialRequirement refreshRequirement(SalesOrder salesOrder, SalesOrderLine line, MaterialRequirement existing) {
+        Product product = line.getProduct();
+        BigDecimal requiredQty = line.getOrderedQuantity();
         BigDecimal currentStock = inventoryStockService.getStockLevel(product.getId()).released();
-
         BigDecimal shortageQty = requiredQty.subtract(currentStock).max(BigDecimal.ZERO);
-
         RequirementStatus status = shortageQty.compareTo(BigDecimal.ZERO) > 0
                 ? RequirementStatus.PURCHASE_REQUISITION_RAISED
                 : RequirementStatus.STOCK_ALLOCATED;
 
-        String reqNumber = String.format("MR-%s", salesOrder.getOrderNumber());
-
-        Optional<MaterialRequirement> existingReq = materialRequirementRepository
-                .findBySalesOrderIdAndProductId(salesOrderId, product.getId());
-
-        MaterialRequirement req;
-        if (existingReq.isPresent()) {
-            req = existingReq.get();
-            req.setRequiredQuantity(requiredQty);
-            req.setCurrentStockQuantity(currentStock);
-            req.setShortageQuantity(shortageQty);
-            req.setStatus(status);
-        } else {
-            req = MaterialRequirement.builder()
-                    .requirementNumber(reqNumber)
-                    .product(product)
-                    .salesOrder(salesOrder)
-                    .requiredQuantity(requiredQty)
-                    .currentStockQuantity(currentStock)
-                    .shortageQuantity(shortageQty)
-                    .unit(salesOrder.getUnit())
-                    .requiredByDate(salesOrder.getExpectedDeliveryDate() != null
-                            ? salesOrder.getExpectedDeliveryDate()
-                            : LocalDate.now().plusDays(7))
-                    .status(status)
-                    .notes(String.format("Calculated for Sales Order %s (Ordered: %s %s, Shortage: %s %s)",
-                            salesOrder.getOrderNumber(), requiredQty, salesOrder.getUnit(), shortageQty, salesOrder.getUnit()))
-                    .build();
+        if (existing != null) {
+            existing.setRequiredQuantity(requiredQty);
+            existing.setCurrentStockQuantity(currentStock);
+            existing.setShortageQuantity(shortageQty);
+            existing.setStatus(status);
+            return existing;
         }
-
-        MaterialRequirement saved = materialRequirementRepository.save(req);
-        responses.add(mapToResponse(saved));
-
-        return responses;
+        // Line 1 keeps the historical "MR-<order>" number; further lines get a "-L<n>" suffix.
+        String reqNumber = line.getLineNumber() == 1
+                ? "MR-" + salesOrder.getOrderNumber()
+                : "MR-" + salesOrder.getOrderNumber() + "-L" + line.getLineNumber();
+        return MaterialRequirement.builder()
+                .requirementNumber(reqNumber)
+                .product(product)
+                .salesOrder(salesOrder)
+                .requiredQuantity(requiredQty)
+                .currentStockQuantity(currentStock)
+                .shortageQuantity(shortageQty)
+                .unit(line.getUnit())
+                .requiredByDate(salesOrder.getExpectedDeliveryDate() != null
+                        ? salesOrder.getExpectedDeliveryDate()
+                        : LocalDate.now().plusDays(7))
+                .status(status)
+                .notes(String.format("Calculated for Sales Order %s (Ordered: %s %s, Shortage: %s %s)",
+                        salesOrder.getOrderNumber(), requiredQty, line.getUnit(), shortageQty, line.getUnit()))
+                .build();
     }
 
     /**
@@ -154,12 +151,11 @@ public class MaterialRequirementService {
     @Transactional
     public void recordSourcingOutcome(Long salesOrderId, String outcome) {
         calculateAndGetRequirementsBySalesOrder(salesOrderId);
-        SalesOrder order = salesOrderService.getSalesOrderEntity(salesOrderId);
-        materialRequirementRepository.findBySalesOrderIdAndProductId(salesOrderId, order.getProduct().getId())
-                .ifPresent(req -> {
-                    req.setNotes(outcome.length() > NOTES_MAX_LENGTH ? outcome.substring(0, NOTES_MAX_LENGTH - 1) + "…" : outcome);
-                    materialRequirementRepository.save(req);
-                });
+        String note = outcome.length() > NOTES_MAX_LENGTH ? outcome.substring(0, NOTES_MAX_LENGTH - 1) + "…" : outcome;
+        for (MaterialRequirement req : materialRequirementRepository.findBySalesOrderId(salesOrderId)) {
+            req.setNotes(note);
+            materialRequirementRepository.save(req);
+        }
     }
 
     /**

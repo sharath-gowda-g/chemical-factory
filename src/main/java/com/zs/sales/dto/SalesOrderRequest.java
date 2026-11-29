@@ -1,5 +1,11 @@
 package com.zs.sales.dto;
 
+import java.util.List;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.Valid;
+import com.zs.common.dto.OrderLines;
+import com.zs.common.dto.OrderLineRequest;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.zs.common.enums.UnitOfMeasure;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -24,16 +30,14 @@ public class SalesOrderRequest {
     @NotNull(message = "Customer ID is required")
     private Long customerId;
 
-    @NotNull(message = "Product ID is required")
+    /** Legacy single-product form; use {@link #lines} for new clients. */
     private Long productId;
 
-    @NotNull(message = "Ordered quantity is required")
     @Positive(message = "Ordered quantity must be greater than zero")
     private BigDecimal orderedQuantity;
 
     private UnitOfMeasure unit;
 
-    @NotNull(message = "Unit price is required")
     @Positive(message = "Unit price must be greater than zero")
     private BigDecimal unitPrice;
 
@@ -41,4 +45,26 @@ public class SalesOrderRequest {
     private LocalDate expectedDeliveryDate;
 
     private String notes;
+
+    /** One line per chemical; each chemical at most once. */
+    @Valid
+    private List<OrderLineRequest> lines;
+
+    @JsonIgnore
+    @AssertTrue(message = "Provide either 'lines' or productId/orderedQuantity/unitPrice")
+    public boolean isLinesOrSingleProduct() {
+        return OrderLines.isValidForm(lines, productId, orderedQuantity, unitPrice);
+    }
+
+    @JsonIgnore
+    @AssertTrue(message = "Each chemical may appear only once per order")
+    public boolean isDistinctProducts() {
+        return OrderLines.hasDistinctProducts(lines);
+    }
+
+    /** The order's lines, whichever request form was used. */
+    @JsonIgnore
+    public List<OrderLineRequest> normalizedLines() {
+        return OrderLines.normalize(lines, productId, orderedQuantity, unitPrice, unit);
+    }
 }

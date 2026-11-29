@@ -1,15 +1,18 @@
 package com.zs.sales;
 
+import com.zs.common.dto.OrderLineRequest;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.costing.dto.ProfitCalculationResponse;
 import com.zs.costing.service.ProfitCalculationService;
 import com.zs.customer.model.Customer;
 import com.zs.customer.service.CustomerService;
 import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.service.FifoLots;
 import com.zs.inventory.service.InventoryStockService;
 import com.zs.inventory.service.LotAllocation;
 import com.zs.product.model.Product;
@@ -18,6 +21,8 @@ import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
 import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
+import com.zs.sales.model.SalesOrderLine;
+import com.zs.sales.repository.SalesOrderLineRepository;
 import com.zs.sales.repository.SalesOrderRepository;
 import com.zs.sales.service.SalesOrderService;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -48,6 +54,8 @@ class SalesOrderServiceTest {
 
     @Mock
     private SalesOrderRepository salesOrderRepository;
+    @Mock
+    private SalesOrderLineRepository salesOrderLineRepository;
     @Mock
     private CustomerService customerService;
     @Mock
@@ -68,6 +76,7 @@ class SalesOrderServiceTest {
     private Customer customer;
     private Product product;
     private SalesOrder salesOrder;
+    private SalesOrderLine salesOrderLine;
     private SalesOrderRequest salesOrderRequest;
 
     @BeforeEach
@@ -76,6 +85,7 @@ class SalesOrderServiceTest {
                 .customerCode("CUST-APEX")
                 .name("Apex Pharma")
                 .address("100 Industrial Way")
+                .isActive(true)
                 .build();
         customer.setId(1L);
 
@@ -84,18 +94,14 @@ class SalesOrderServiceTest {
                 .name("Hydrochloric Acid 37%")
                 .unitOfMeasure(UnitOfMeasure.LITER)
                 .standardCost(new BigDecimal("12.50"))
+                .isActive(true)
                 .build();
         product.setId(2L);
 
         salesOrder = SalesOrder.builder()
                 .orderNumber("SO-1001")
                 .customer(customer)
-                .product(product)
-                .orderedQuantity(new BigDecimal("500.00"))
-                .unit(UnitOfMeasure.LITER)
-                .unitPrice(new BigDecimal("25.00"))
                 .totalAmount(new BigDecimal("12500.00"))
-                .unitCost(new BigDecimal("12.50"))
                 .totalCost(new BigDecimal("6250.00"))
                 .grossProfit(new BigDecimal("6250.00"))
                 .profitMarginPercentage(new BigDecimal("50.00"))
@@ -104,6 +110,10 @@ class SalesOrderServiceTest {
                 .expectedDeliveryDate(LocalDate.now().plusDays(7))
                 .build();
         salesOrder.setId(10L);
+        salesOrderLine = line(100L, product, "500.00", "25.00");
+        salesOrderLine.setUnitCost(new BigDecimal("12.50"));
+        salesOrderLine.setLineCost(new BigDecimal("6250.00"));
+        salesOrder.addLine(salesOrderLine);
 
         salesOrderRequest = SalesOrderRequest.builder()
                 .orderNumber("SO-1001")
@@ -114,6 +124,38 @@ class SalesOrderServiceTest {
                 .build();
     }
 
+    private static SalesOrderLine line(Long id, Product product, String quantity, String unitPrice) {
+        BigDecimal qty = new BigDecimal(quantity);
+        BigDecimal price = new BigDecimal(unitPrice);
+        SalesOrderLine line = SalesOrderLine.builder()
+                .product(product)
+                .orderedQuantity(qty)
+                .unit(product.getUnitOfMeasure())
+                .unitPrice(price)
+                .lineAmount(qty.multiply(price))
+                .build();
+        line.setId(id);
+        return line;
+    }
+
+    private static ProfitCalculationResponse projection(String unitCost, String totalCogs) {
+        return ProfitCalculationResponse.builder()
+                .blendedUnitCost(new BigDecimal(unitCost))
+                .totalCogs(new BigDecimal(totalCogs))
+                .build();
+    }
+
+    private static MaterialLot releasedLot(String lotNumber, Product product, String quantity, String unitCost) {
+        return MaterialLot.builder()
+                .lotNumber(lotNumber)
+                .product(product)
+                .quantity(new BigDecimal(quantity))
+                .unitCost(unitCost != null ? new BigDecimal(unitCost) : null)
+                .unit(UnitOfMeasure.LITER)
+                .status(LotStatus.RELEASED)
+                .build();
+    }
+
     @Test
     @DisplayName("Should create sales order and calculate total amount and deal profit automatically")
     void createSalesOrder_success() {
@@ -121,21 +163,18 @@ class SalesOrderServiceTest {
         when(customerService.getCustomerEntity(1L)).thenReturn(customer);
         when(productService.getProductEntity(2L)).thenReturn(product);
         when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class)))
-                .thenReturn(com.zs.costing.dto.ProfitCalculationResponse.builder()
-                        .blendedUnitCost(new BigDecimal("12.50"))
-                        .totalCogs(new BigDecimal("6250.00"))
-                        .totalGrossProfit(new BigDecimal("6250.00"))
-                        .profitMarginPercentage(new BigDecimal("50.00"))
-                        .build());
-        when(salesOrderRepository.save(any(SalesOrder.class))).thenReturn(salesOrder);
+                .thenReturn(projection("12.50", "6250.00"));
+        when(salesOrderRepository.save(any(SalesOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SalesOrderResponse response = salesOrderService.createSalesOrder(salesOrderRequest);
 
         assertThat(response).isNotNull();
         assertThat(response.getOrderNumber()).isEqualTo("SO-1001");
         assertThat(response.getCustomerCode()).isEqualTo("CUST-APEX");
+        assertThat(response.getLineCount()).isEqualTo(1);
         assertThat(response.getProductCode()).isEqualTo("CHEM-HCL-37");
         assertThat(response.getOrderedQuantity()).isEqualByComparingTo(new BigDecimal("500.00"));
+        assertThat(response.getUnit()).isEqualTo(UnitOfMeasure.LITER);
         assertThat(response.getTotalAmount()).isEqualByComparingTo(new BigDecimal("12500.00"));
         assertThat(response.getUnitCost()).isEqualByComparingTo(new BigDecimal("12.50"));
         assertThat(response.getTotalCost()).isEqualByComparingTo(new BigDecimal("6250.00"));
@@ -143,6 +182,54 @@ class SalesOrderServiceTest {
         assertThat(response.getProfitMarginPercentage()).isEqualByComparingTo(new BigDecimal("50.00"));
         assertThat(response.getStatus()).isEqualTo(SalesOrderStatus.CONFIRMED);
         verify(salesOrderRepository).save(any(SalesOrder.class));
+    }
+
+    @Test
+    @DisplayName("Should total a two-line order as the sum of its lines and leave the legacy single-line fields empty")
+    void createSalesOrder_twoLines_headerTotalsAreSumOfLines() {
+        Product naoh = Product.builder()
+                .code("CHEM-NAOH-50")
+                .name("Sodium Hydroxide 50%")
+                .unitOfMeasure(UnitOfMeasure.KG)
+                .isActive(true)
+                .build();
+        naoh.setId(3L);
+        SalesOrderRequest request = SalesOrderRequest.builder()
+                .orderNumber("SO-2002")
+                .customerId(1L)
+                .lines(List.of(
+                        OrderLineRequest.builder().productId(2L)
+                                .orderedQuantity(new BigDecimal("100")).unitPrice(new BigDecimal("20.00")).build(),
+                        OrderLineRequest.builder().productId(3L)
+                                .orderedQuantity(new BigDecimal("50")).unitPrice(new BigDecimal("40.00")).build()))
+                .build();
+
+        when(salesOrderRepository.existsByOrderNumber("SO-2002")).thenReturn(false);
+        when(customerService.getCustomerEntity(1L)).thenReturn(customer);
+        when(productService.getProductEntity(2L)).thenReturn(product);
+        when(productService.getProductEntity(3L)).thenReturn(naoh);
+        when(profitCalculationService.computeProfit(eq(product), any(BigDecimal.class), any(BigDecimal.class)))
+                .thenReturn(projection("12.00", "1200.00"));
+        when(profitCalculationService.computeProfit(eq(naoh), any(BigDecimal.class), any(BigDecimal.class)))
+                .thenReturn(projection("30.00", "1500.00"));
+        when(salesOrderRepository.save(any(SalesOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SalesOrderResponse response = salesOrderService.createSalesOrder(request);
+
+        // Revenue 100 x 20 + 50 x 40 = 2000 + 2000; cost 1200 + 1500
+        assertThat(response.getLineCount()).isEqualTo(2);
+        assertThat(response.getLines()).extracting(SalesOrderResponse.Line::getLineNumber).containsExactly(1, 2);
+        assertThat(response.getLines()).extracting(SalesOrderResponse.Line::getProductCode)
+                .containsExactly("CHEM-HCL-37", "CHEM-NAOH-50");
+        assertThat(response.getTotalAmount()).isEqualByComparingTo("4000.00");
+        assertThat(response.getTotalCost()).isEqualByComparingTo("2700.00");
+        assertThat(response.getGrossProfit()).isEqualByComparingTo("1300.00");
+        assertThat(response.getProfitMarginPercentage()).isEqualByComparingTo("32.50");
+        assertThat(response.getProductCode()).isNull();
+        assertThat(response.getOrderedQuantity()).isNull();
+        assertThat(response.getUnit()).isNull();
+        assertThat(response.getUnitPrice()).isNull();
+        assertThat(response.getUnitCost()).isNull();
     }
 
     @Test
@@ -184,13 +271,8 @@ class SalesOrderServiceTest {
     @DisplayName("Should find sales order by ID")
     void getSalesOrderById_success() {
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
-        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class)))
-                .thenReturn(com.zs.costing.dto.ProfitCalculationResponse.builder()
-                        .blendedUnitCost(new BigDecimal("12.50"))
-                        .totalCogs(new BigDecimal("6250.00"))
-                        .totalGrossProfit(new BigDecimal("6250.00"))
-                        .profitMarginPercentage(new BigDecimal("50.00"))
-                        .build());
+        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any(FifoLots.class)))
+                .thenReturn(projection("12.50", "6250.00"));
 
         SalesOrderResponse response = salesOrderService.getSalesOrderById(10L);
 
@@ -203,13 +285,8 @@ class SalesOrderServiceTest {
     @DisplayName("Should find sales order by order number")
     void getSalesOrderByOrderNumber_success() {
         when(salesOrderRepository.findByOrderNumber("SO-1001")).thenReturn(Optional.of(salesOrder));
-        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class)))
-                .thenReturn(com.zs.costing.dto.ProfitCalculationResponse.builder()
-                        .blendedUnitCost(new BigDecimal("12.50"))
-                        .totalCogs(new BigDecimal("6250.00"))
-                        .totalGrossProfit(new BigDecimal("6250.00"))
-                        .profitMarginPercentage(new BigDecimal("50.00"))
-                        .build());
+        when(profitCalculationService.computeProfit(any(Product.class), any(BigDecimal.class), any(BigDecimal.class), any(FifoLots.class)))
+                .thenReturn(projection("12.50", "6250.00"));
 
         SalesOrderResponse response = salesOrderService.getSalesOrderByOrderNumber("SO-1001");
 
@@ -220,13 +297,7 @@ class SalesOrderServiceTest {
     @Test
     @DisplayName("Should deliver sales order and deduct stock from released lots via FIFO")
     void deliverSalesOrder_success() {
-        MaterialLot lot = MaterialLot.builder()
-                .lotNumber("LOT-HCL-01")
-                .product(product)
-                .quantity(new BigDecimal("500.00"))
-                .unit(UnitOfMeasure.LITER)
-                .status(LotStatus.RELEASED)
-                .build();
+        MaterialLot lot = releasedLot("LOT-HCL-01", product, "500.00", null);
         lot.setId(50L);
 
         List<MaterialLot> lockedLots = List.of(lot);
@@ -234,8 +305,8 @@ class SalesOrderServiceTest {
 
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
         when(inventoryStockService.lockReleasedLotsFifo(2L)).thenReturn(lockedLots);
-        when(inventoryStockService.consumeFifo(lockedLots, new BigDecimal("500.00"), "SO-1001")).thenReturn(allocations);
-        when(profitCalculationService.computeRealizedProfit(product, new BigDecimal("500.00"), new BigDecimal("12500.00"), allocations))
+        when(inventoryStockService.consumeFifo(lockedLots, new BigDecimal("500.00"), 100L, "SO-1001")).thenReturn(allocations);
+        when(profitCalculationService.computeRealizedProfit(product, new BigDecimal("500.00"), new BigDecimal("12500.0000"), allocations))
                 .thenAnswer(inv -> costingEngine.computeRealizedProfit(
                         inv.getArgument(0), inv.getArgument(1), inv.getArgument(2), inv.getArgument(3)));
         when(salesOrderRepository.save(any(SalesOrder.class))).thenReturn(salesOrder);
@@ -244,26 +315,20 @@ class SalesOrderServiceTest {
 
         assertThat(response).isNotNull();
         assertThat(salesOrder.getStatus()).isEqualTo(SalesOrderStatus.DELIVERED);
-        // Stock is deducted FIFO from the locked released lots, tagged with the order number
-        verify(inventoryStockService).consumeFifo(lockedLots, new BigDecimal("500.00"), "SO-1001");
+        // Stock is deducted FIFO from the locked released lots, for the order line, tagged with the order number
+        verify(inventoryStockService).consumeFifo(lockedLots, new BigDecimal("500.00"), 100L, "SO-1001");
         verify(salesOrderRepository).save(salesOrder);
     }
 
     @Test
     @DisplayName("Should publish SalesOrderDeliveredEvent after dispatch so other modules can react")
     void deliverSalesOrder_publishesDeliveredEvent() {
-        MaterialLot lot = MaterialLot.builder()
-                .lotNumber("LOT-HCL-01")
-                .product(product)
-                .quantity(new BigDecimal("500.00"))
-                .unitCost(new BigDecimal("10.00"))
-                .status(LotStatus.RELEASED)
-                .build();
+        MaterialLot lot = releasedLot("LOT-HCL-01", product, "500.00", "10.00");
         List<LotAllocation> allocations = List.of(new LotAllocation(lot, new BigDecimal("500.00")));
 
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
         when(inventoryStockService.lockReleasedLotsFifo(2L)).thenReturn(List.of(lot));
-        when(inventoryStockService.consumeFifo(anyList(), any(BigDecimal.class), eq("SO-1001"))).thenReturn(allocations);
+        when(inventoryStockService.consumeFifo(anyList(), any(BigDecimal.class), anyLong(), eq("SO-1001"))).thenReturn(allocations);
         when(profitCalculationService.computeRealizedProfit(any(), any(), any(), anyList()))
                 .thenAnswer(inv -> costingEngine.computeRealizedProfit(
                         inv.getArgument(0), inv.getArgument(1), inv.getArgument(2), inv.getArgument(3)));
@@ -277,12 +342,7 @@ class SalesOrderServiceTest {
     @Test
     @DisplayName("Should refuse dispatch with BusinessRuleViolationException when released stock is insufficient")
     void deliverSalesOrder_insufficientStock_throwsAndConsumesNothing() {
-        MaterialLot lot = MaterialLot.builder()
-                .lotNumber("LOT-HCL-01")
-                .product(product)
-                .quantity(new BigDecimal("100.00"))
-                .status(LotStatus.RELEASED)
-                .build();
+        MaterialLot lot = releasedLot("LOT-HCL-01", product, "100.00", null);
 
         when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
         when(inventoryStockService.lockReleasedLotsFifo(2L)).thenReturn(List.of(lot));
@@ -291,11 +351,81 @@ class SalesOrderServiceTest {
                 .isInstanceOf(BusinessRuleViolationException.class)
                 .hasMessageContaining("Insufficient released stock");
 
-        verify(inventoryStockService, never()).consumeFifo(anyList(), any(), any());
+        verify(inventoryStockService, never()).consumeFifo(anyList(), any(), any(), any());
         verify(salesOrderRepository, never()).save(any());
         verify(eventPublisher, never()).publishEvent(any());
         assertThat(lot.getQuantity()).isEqualByComparingTo("100.00");
         assertThat(salesOrder.getStatus()).isEqualTo(SalesOrderStatus.CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("Should refuse dispatch of a two-line order when one line is short, consuming nothing for any line")
+    void deliverSalesOrder_oneLineShort_consumesNothingForAnyLine() {
+        Product naoh = Product.builder().code("CHEM-NAOH-50").unitOfMeasure(UnitOfMeasure.KG).build();
+        naoh.setId(3L);
+        SalesOrder order = SalesOrder.builder()
+                .orderNumber("SO-2LINE")
+                .customer(customer)
+                .totalAmount(new BigDecimal("14500.00"))
+                .status(SalesOrderStatus.CONFIRMED)
+                .build();
+        order.setId(40L);
+        order.addLine(line(401L, product, "500.00", "25.00"));
+        order.addLine(line(402L, naoh, "50.00", "40.00"));
+
+        when(salesOrderRepository.findById(40L)).thenReturn(Optional.of(order));
+        when(inventoryStockService.lockReleasedLotsFifo(2L)).thenReturn(List.of(releasedLot("LOT-HCL-01", product, "500.00", null)));
+        when(inventoryStockService.lockReleasedLotsFifo(3L)).thenReturn(List.of(releasedLot("LOT-NAOH-01", naoh, "10.00", null)));
+
+        assertThatThrownBy(() -> salesOrderService.deliverSalesOrder(40L))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Insufficient released stock")
+                .hasMessageContaining("CHEM-NAOH-50");
+
+        verify(inventoryStockService, never()).consumeFifo(anyList(), any(), any(), any());
+        verify(profitCalculationService, never()).computeRealizedProfit(any(), any(), any(), anyList());
+        verify(salesOrderRepository, never()).save(any());
+        assertThat(order.getStatus()).isEqualTo(SalesOrderStatus.CONFIRMED);
+    }
+
+    @Test
+    @DisplayName("Should consume stock per line with each line's id and total the realized cost across lines")
+    void deliverSalesOrder_twoLines_consumesPerLineId() {
+        Product naoh = Product.builder().code("CHEM-NAOH-50").unitOfMeasure(UnitOfMeasure.KG).build();
+        naoh.setId(3L);
+        SalesOrder order = SalesOrder.builder()
+                .orderNumber("SO-2LINE")
+                .customer(customer)
+                .totalAmount(new BigDecimal("14500.00"))
+                .status(SalesOrderStatus.CONFIRMED)
+                .build();
+        order.setId(40L);
+        order.addLine(line(401L, product, "500.00", "25.00"));
+        order.addLine(line(402L, naoh, "50.00", "40.00"));
+        MaterialLot hclLot = releasedLot("LOT-HCL-01", product, "500.00", "10.00");
+        MaterialLot naohLot = releasedLot("LOT-NAOH-01", naoh, "50.00", "20.00");
+
+        when(salesOrderRepository.findById(40L)).thenReturn(Optional.of(order));
+        when(inventoryStockService.lockReleasedLotsFifo(2L)).thenReturn(List.of(hclLot));
+        when(inventoryStockService.lockReleasedLotsFifo(3L)).thenReturn(List.of(naohLot));
+        when(inventoryStockService.consumeFifo(List.of(hclLot), new BigDecimal("500.00"), 401L, "SO-2LINE"))
+                .thenReturn(List.of(new LotAllocation(hclLot, new BigDecimal("500.00"))));
+        when(inventoryStockService.consumeFifo(List.of(naohLot), new BigDecimal("50.00"), 402L, "SO-2LINE"))
+                .thenReturn(List.of(new LotAllocation(naohLot, new BigDecimal("50.00"))));
+        when(profitCalculationService.computeRealizedProfit(any(), any(), any(), anyList()))
+                .thenAnswer(inv -> costingEngine.computeRealizedProfit(
+                        inv.getArgument(0), inv.getArgument(1), inv.getArgument(2), inv.getArgument(3)));
+        when(salesOrderRepository.save(any(SalesOrder.class))).thenReturn(order);
+
+        salesOrderService.deliverSalesOrder(40L);
+
+        verify(inventoryStockService).consumeFifo(List.of(hclLot), new BigDecimal("500.00"), 401L, "SO-2LINE");
+        verify(inventoryStockService).consumeFifo(List.of(naohLot), new BigDecimal("50.00"), 402L, "SO-2LINE");
+        // Revenue 12500 + 2000 = 14500; cost 500 x 10 + 50 x 20 = 6000
+        assertThat(order.getTotalAmount()).isEqualByComparingTo("14500.00");
+        assertThat(order.getTotalCost()).isEqualByComparingTo("6000.00");
+        assertThat(order.getGrossProfit()).isEqualByComparingTo("8500.00");
+        assertThat(order.getStatus()).isEqualTo(SalesOrderStatus.DELIVERED);
     }
 
     @Test
@@ -316,41 +446,23 @@ class SalesOrderServiceTest {
     @DisplayName("Should accurately calculate blended FIFO COGS and profit across multiple lots with different purchase costs")
     void deliverSalesOrder_blendedFifoCost_calculatesExactProfit() {
         // Lot 1: 500 L @ $10.00/L
-        MaterialLot lot1 = MaterialLot.builder()
-                .lotNumber("LOT-HCL-01")
-                .product(product)
-                .quantity(new BigDecimal("500.00"))
-                .unitCost(new BigDecimal("10.00"))
-                .unit(UnitOfMeasure.LITER)
-                .status(LotStatus.RELEASED)
-                .build();
-
+        MaterialLot lot1 = releasedLot("LOT-HCL-01", product, "500.00", "10.00");
         // Lot 2: 100 L @ $11.00/L (replenishment for shortage)
-        MaterialLot lot2 = MaterialLot.builder()
-                .lotNumber("LOT-HCL-02")
-                .product(product)
-                .quantity(new BigDecimal("100.00"))
-                .unitCost(new BigDecimal("11.00"))
-                .unit(UnitOfMeasure.LITER)
-                .status(LotStatus.RELEASED)
-                .build();
+        MaterialLot lot2 = releasedLot("LOT-HCL-02", product, "100.00", "11.00");
 
         // Sales order: 600 L @ $11.00/L -> Revenue $6600.00
         SalesOrder orderFor600L = SalesOrder.builder()
                 .orderNumber("SO-600")
                 .customer(customer)
-                .product(product)
-                .orderedQuantity(new BigDecimal("600.00"))
-                .unit(UnitOfMeasure.LITER)
-                .unitPrice(new BigDecimal("11.00"))
                 .totalAmount(new BigDecimal("6600.00"))
                 .status(SalesOrderStatus.CONFIRMED)
                 .build();
         orderFor600L.setId(20L);
+        orderFor600L.addLine(line(200L, product, "600.00", "11.00"));
 
         when(salesOrderRepository.findById(20L)).thenReturn(Optional.of(orderFor600L));
         when(inventoryStockService.lockReleasedLotsFifo(2L)).thenReturn(List.of(lot1, lot2));
-        when(inventoryStockService.consumeFifo(List.of(lot1, lot2), new BigDecimal("600.00"), "SO-600"))
+        when(inventoryStockService.consumeFifo(List.of(lot1, lot2), new BigDecimal("600.00"), 200L, "SO-600"))
                 .thenReturn(List.of(new LotAllocation(lot1, new BigDecimal("500.00")),
                         new LotAllocation(lot2, new BigDecimal("100.00"))));
         when(profitCalculationService.computeRealizedProfit(eq(product), any(), any(), anyList()))
@@ -383,32 +495,23 @@ class SalesOrderServiceTest {
         chemical.setId(5L);
 
         // Lot: 100 L bought for Rs 4.00 / L
-        MaterialLot lot = MaterialLot.builder()
-                .lotNumber("LOT-HCL-100")
-                .product(chemical)
-                .quantity(new BigDecimal("100.00"))
-                .unitCost(new BigDecimal("4.00"))
-                .unit(UnitOfMeasure.LITER)
-                .status(LotStatus.RELEASED)
-                .build();
+        MaterialLot lot = releasedLot("LOT-HCL-100", chemical, "100.00", "4.00");
         lot.setId(100L);
 
         // Sales order: 100 L sold @ Rs 12.00 / L -> Total Revenue Rs 1200.00
         SalesOrder order = SalesOrder.builder()
                 .orderNumber("SO-100-RS")
                 .customer(customer)
-                .product(chemical)
-                .orderedQuantity(new BigDecimal("100.00"))
-                .unit(UnitOfMeasure.LITER)
-                .unitPrice(new BigDecimal("12.00"))
                 .totalAmount(new BigDecimal("1200.00"))
                 .status(SalesOrderStatus.CONFIRMED)
                 .build();
         order.setId(30L);
+        SalesOrderLine orderLine = line(300L, chemical, "100.00", "12.00");
+        order.addLine(orderLine);
 
         when(salesOrderRepository.findById(30L)).thenReturn(Optional.of(order));
         when(inventoryStockService.lockReleasedLotsFifo(5L)).thenReturn(List.of(lot));
-        when(inventoryStockService.consumeFifo(List.of(lot), new BigDecimal("100.00"), "SO-100-RS"))
+        when(inventoryStockService.consumeFifo(List.of(lot), new BigDecimal("100.00"), 300L, "SO-100-RS"))
                 .thenReturn(List.of(new LotAllocation(lot, new BigDecimal("100.00"))));
         when(profitCalculationService.computeRealizedProfit(eq(chemical), any(), any(), anyList()))
                 .thenAnswer(inv -> costingEngine.computeRealizedProfit(
@@ -420,7 +523,8 @@ class SalesOrderServiceTest {
         assertThat(response).isNotNull();
         // Material Cost (100 * Rs 4 = Rs 400) + Production Cost (100 * Rs 4 = Rs 400) = Rs 800.00
         assertThat(order.getTotalCost()).isEqualByComparingTo(new BigDecimal("800.00"));
-        assertThat(order.getUnitCost()).isEqualByComparingTo(new BigDecimal("8.00"));
+        assertThat(orderLine.getUnitCost()).isEqualByComparingTo(new BigDecimal("8.00"));
+        assertThat(response.getUnitCost()).isEqualByComparingTo(new BigDecimal("8.00"));
         // Gross Profit = Rs 1200 - Rs 800 = Rs 400.00 (Rs 4 / L profit)
         assertThat(order.getGrossProfit()).isEqualByComparingTo(new BigDecimal("400.00"));
         // Margin % = (400 / 1200) * 100 = 33.33%

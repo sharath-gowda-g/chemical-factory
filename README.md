@@ -177,6 +177,9 @@ com.zs
 └── system                            # System Reset & Diagnostic Controls
 ```
 
+### Database
+The full schema, with an entity-relationship diagram, the table-by-table design, data flow, lifecycles and design rules, is documented in **[docs/DATABASE.md](docs/DATABASE.md)**. In short: orders are header + lines, stock is a set of lots with an append-only movement ledger, and every dispatch records exactly which lot fulfilled which order line.
+
 ### Key Technical Patterns
 * **Modular Monolith with enforced boundaries**: each module's repositories are used only inside that module; other modules call its service API (e.g. `InventoryStockService`, `ProductService.getProductEntity`). `ArchitectureTest` (ArchUnit) fails the build if this is violated.
 * **Acyclic module dependencies**: `product → inventory(stock)`, `procurement → product, supplier`, `inventory(receiving) → procurement`, `sales → customer, product, inventory, costing`, `costing(analysis) → sales`, `quality → inventory, product`, `portal → customer, product, sales`.
@@ -184,7 +187,7 @@ com.zs
 * **Single source of costing truth**: `ProfitCalculationService` computes both the projected (FIFO tiers) and the realized (consumed lots) cost; cost fallbacks live on the entities (`Product.fallbackRawMaterialCost()`, `MaterialLot.resolveRawMaterialUnitCost()`).
 * **Concurrency safety**: dispatch and QC row-lock the lots they change (`SELECT … FOR UPDATE`), so concurrent requests cannot consume the same stock; all entities also carry an optimistic `@Version`.
 * **Query efficiency**: list endpoints fetch their associations in one query (`@EntityGraph`), stock levels are aggregated in the database, and cost projections load stock once per product, not once per order.
-* **Versioned schema**: Flyway migrations in `src/main/resources/db/migration`; Hibernate only validates the schema (`ddl-auto: validate`).
+* **Versioned schema**: Flyway migrations in `src/main/resources/db/migration` (V1–V6); Hibernate only validates the schema (`ddl-auto: validate`). See [docs/DATABASE.md](docs/DATABASE.md).
 * **Stateless JWT Security**: Stateless authentication using `io.jsonwebtoken` (JJWT 0.12.6) and Spring Security 6. The signing secret has no default and is validated at startup.
 * **Consistent errors**: business-rule conflicts → 409, invalid input → 400, bad credentials → 401 (one generic message), forbidden → 403; unexpected errors → 500 with a generic message (details only in server logs).
 * **Strict DTO Encapsulation**: JPA entities are strictly internal to service boundaries. REST endpoints communicate via strongly typed, validated DTOs.

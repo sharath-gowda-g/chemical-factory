@@ -20,6 +20,15 @@ public class ProfitCalculationResponse {
 
     // Sales Order metadata (populated when analyzing an existing order)
     private Long salesOrderId;
+
+    /** Line number within the order, for per-line analyses inside {@link #lines}. */
+    private Integer lineNumber;
+
+    /**
+     * Per-line analyses of the order (each with its own tiers). The top-level product fields and
+     * tiers are filled only when the order has exactly one line; totals are always the order's.
+     */
+    private List<ProfitCalculationResponse> lines;
     private String orderNumber;
     private String customerCode;
 

@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Getter
@@ -27,4 +28,8 @@ public class MaterialLotResponse {
     private LotStatus status;
     private String location;
     private LocalDateTime createdAt;
+    private Long purchaseOrderLineId;
+    private String poNumber;
+    private LocalDate manufacturingDate;
+    private LocalDate expiryDate;
 }

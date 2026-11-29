@@ -37,8 +37,8 @@ class SystemResetServiceTest {
 
         systemResetService.resetAllData();
 
-        verify(entityManager, times(4)).createNativeQuery(anyString());
-        verify(query, times(4)).executeUpdate();
+        verify(entityManager, times(9)).createNativeQuery(anyString());
+        verify(query, times(9)).executeUpdate();
         verify(productService).seedDefaultProductsIfEmpty();
     }
 }

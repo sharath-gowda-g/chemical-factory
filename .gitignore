@@ -42,6 +42,7 @@ bin/
 ### Markdown documentation ###
 *.md
 !README.md
+!docs/*.md
 
 ### Local secrets (never commit) ###
 /config/application-local.yml

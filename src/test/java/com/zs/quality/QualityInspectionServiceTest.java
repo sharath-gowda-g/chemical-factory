@@ -9,7 +9,6 @@ import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.inventory.model.MaterialLot;
 import com.zs.inventory.service.InventoryStockService;
 import com.zs.product.model.Product;
-import com.zs.product.service.ProductService;
 import com.zs.quality.dto.QualityInspectionRequest;
 import com.zs.quality.dto.QualityInspectionResponse;
 import com.zs.quality.model.QualityInspection;
@@ -33,7 +32,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -43,8 +41,6 @@ class QualityInspectionServiceTest {
     private QualityInspectionRepository qualityInspectionRepository;
     @Mock
     private InventoryStockService inventoryStockService;
-    @Mock
-    private ProductService productService;
 
     @InjectMocks
     private QualityInspectionService qualityInspectionService;
@@ -98,7 +94,7 @@ class QualityInspectionServiceTest {
     }
 
     @Test
-    @DisplayName("Should pass inspection, release lot, generate COA, and update available product stock")
+    @DisplayName("Should pass inspection, release lot and generate COA without touching the product's safety stock")
     void createInspection_passed_releasesLotAndGeneratesCoa() {
         when(inventoryStockService.getLotForUpdate(10L)).thenReturn(materialLot);
         when(qualityInspectionRepository.existsByInspectionNumber("QC-1001")).thenReturn(false);
@@ -112,10 +108,11 @@ class QualityInspectionServiceTest {
         assertThat(response.getCertificateOfAnalysisNumber()).isEqualTo("COA-QC-1001");
         assertThat(response.getPhValue()).isEqualTo(new BigDecimal("0.35"));
         assertThat(response.getInspector()).isEqualTo("Dr. E. Vance");
-        // Lot is released by the inventory module and its full quantity credited to the product
-        verify(inventoryStockService).releaseAfterQc(materialLot);
-        verify(productService).recordQcReleasedQuantity(product, new BigDecimal("800.00"));
-        verify(inventoryStockService, never()).rejectAfterQc(any());
+        // Lot is released by the inventory module (which records the movement against the inspection);
+        // released stock is counted from lots, so the product's safety stock setting is left alone
+        verify(inventoryStockService).releaseAfterQc(materialLot, "QC-1001");
+        verify(inventoryStockService, never()).rejectAfterQc(any(), any());
+        assertThat(product.getSafetyStockQuantity()).isEqualByComparingTo("100.00");
         verify(qualityInspectionRepository).save(any(QualityInspection.class));
     }
 
@@ -143,9 +140,9 @@ class QualityInspectionServiceTest {
         assertThat(response).isNotNull();
         assertThat(response.getStatus()).isEqualTo(InspectionStatus.FAILED);
         assertThat(response.getCertificateOfAnalysisNumber()).isNull();
-        verify(inventoryStockService).rejectAfterQc(materialLot);
-        verify(inventoryStockService, never()).releaseAfterQc(any());
-        verifyNoInteractions(productService);
+        verify(inventoryStockService).rejectAfterQc(materialLot, "QC-1001");
+        verify(inventoryStockService, never()).releaseAfterQc(any(), any());
+        assertThat(product.getSafetyStockQuantity()).isEqualByComparingTo("100.00");
     }
 
     @Test
@@ -157,8 +154,8 @@ class QualityInspectionServiceTest {
         assertThatThrownBy(() -> qualityInspectionService.createInspection(qcRequest))
                 .isInstanceOf(DuplicateResourceException.class)
                 .hasMessageContaining("QC-1001");
-        verify(inventoryStockService, never()).releaseAfterQc(any());
-        verifyNoInteractions(productService);
+        verify(inventoryStockService, never()).releaseAfterQc(any(), any());
+        verify(inventoryStockService, never()).rejectAfterQc(any(), any());
     }
 
     @Test

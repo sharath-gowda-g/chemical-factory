@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -375,8 +376,10 @@ class ApiEndToEndContractTest {
         JsonNode portalOrder = data(perform(post(API + "/customer-portal/orders"), customerToken, Map.of(
                 "companyName", "Portal Buyer", "gstNumber", "29AS" + runId, "email", "as-" + runId + "@buyer.test",
                 "productId", productId, "quantity", 50)).andExpect(status().isCreated()));
-        assertThat(portalOrder.get("procurementMessage").isNull()).isTrue();
-        assertThat(portalOrder.get("autoPurchaseOrderNumbers").isNull()).isTrue();
+        assertThat(portalOrder.has("procurementMessage")).isFalse();
+        assertThat(portalOrder.has("autoPurchaseOrderNumbers")).isFalse();
+        assertThat(portalOrder.has("totalCost")).as("customers never see factory cost").isFalse();
+        assertThat(portalOrder.has("grossProfit")).isFalse();
         assertMoney(po("PO-AUTO-" + portalOrder.get("id").asLong() + "-1"), "orderedQuantity", "50");
     }
 
@@ -523,6 +526,113 @@ class ApiEndToEndContractTest {
         assertThat(entry).as("cancellation is audited").isNotNull();
         assertThat(entry.get("actorEmail").asText()).isEqualTo("admin@chemicalfactory.com");
         assertThat(entry.get("details").asText()).contains("Customer withdrew the order");
+    }
+
+    @Test
+    @DisplayName("Multi-line orders: grouped auto POs, per-line receiving, dispatch, lot ledger, allocations, per-line costing")
+    void multiLineOrders_endToEnd() throws Exception {
+        long acid = id(adminPost("/products", Map.of("code", "E2E-ML-A-" + runId, "name", "Multi Acid",
+                "rawMaterialCost", 8, "productionCost", 4, "benchmarkSellingPrice", 18), 201));
+        long base = id(adminPost("/products", Map.of("code", "E2E-ML-B-" + runId, "name", "Multi Base", "unitOfMeasure", "KG",
+                "rawMaterialCost", 15, "productionCost", 5, "benchmarkSellingPrice", 30), 201));
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-MLC-" + runId, "name", "Multi Buyer"), 201));
+        long supplierId = supplier("ML", "20");
+        addToCatalog(supplierId, acid, "8", "1000");
+        addToCatalog(supplierId, base, "15", "1000");
+
+        // One order, two chemicals; no stock yet.
+        JsonNode so = data(adminPost("/sales-orders", Map.of("customerId", customerId, "lines", List.of(
+                Map.of("productId", acid, "orderedQuantity", 100, "unitPrice", 18),
+                Map.of("productId", base, "orderedQuantity", 50, "unitPrice", 30))), 201));
+        long soId = so.get("id").asLong();
+        assertThat(so.get("orderNumber").asText()).matches("SO-\\d{4}-\\d{6}");
+        assertThat(so.get("lineCount").asInt()).isEqualTo(2);
+        assertThat(so.get("productCode").isNull()).as("legacy fields only for single-line orders").isTrue();
+        assertMoney(so, "totalAmount", "3300");
+        assertMoney(so, "totalCost", "2200");   // 100 x (8+4) + 50 x (15+5)
+        assertMoney(so, "grossProfit", "1100");
+
+        // Auto-sourcing: both shortages go to the same supplier, so ONE purchase order with two lines.
+        assertThat(so.get("autoPurchaseOrderNumbers")).hasSize(1);
+        JsonNode po = po("PO-AUTO-" + soId + "-1");
+        assertThat(po.get("lineCount").asInt()).isEqualTo(2);
+        assertMoney(po, "totalAmount", "1550");   // 100 x 8 + 50 x 15
+        long poId = po.get("id").asLong();
+
+        // Duplicate chemicals are rejected; a multi-line PO must be received line by line.
+        perform(post(API + "/sales-orders"), adminToken, Map.of("customerId", customerId, "lines", List.of(
+                Map.of("productId", acid, "orderedQuantity", 1, "unitPrice", 18),
+                Map.of("productId", acid, "orderedQuantity", 2, "unitPrice", 18)))).andExpect(status().isBadRequest());
+        error(perform(post(API + "/inventory/receive"), adminToken, Map.of("purchaseOrderId", poId)).andExpect(status().isBadRequest()));
+
+        long[] lotIds = new long[2];
+        for (int i = 0; i < 2; i++) {
+            long lineId = po.get("lines").get(i).get("id").asLong();
+            JsonNode lot = data(adminPost("/inventory/receive", Map.of("purchaseOrderId", poId, "purchaseOrderLineId", lineId), 201));
+            assertThat(lot.get("purchaseOrderLineId").asLong()).isEqualTo(lineId);
+            lotIds[i] = lot.get("id").asLong();
+            error(perform(post(API + "/inventory/receive"), adminToken, Map.of("purchaseOrderId", poId, "purchaseOrderLineId", lineId))
+                    .andExpect(status().isConflict()));
+        }
+        assertThat(po("PO-AUTO-" + soId + "-1").get("status").asText()).isEqualTo("RECEIVED");
+
+        // QC releases only the acid lot: dispatch must refuse the whole order.
+        adminPost("/qc-inspections", Map.of("materialLotId", lotIds[0], "status", "PASSED"), 201);
+        JsonNode blocked = error(adminPostRaw("/sales-orders/" + soId + "/deliver", null).andExpect(status().isConflict()));
+        assertThat(blocked.get("message").asText()).contains("E2E-ML-B-" + runId);
+        assertMoney(data(adminGet("/inventory/lots/" + lotIds[0], 200)), "quantity", "100");
+
+        adminPost("/qc-inspections", Map.of("materialLotId", lotIds[1], "status", "PASSED"), 201);
+        JsonNode delivered = data(adminPost("/sales-orders/" + soId + "/deliver", null, 200));
+        assertThat(delivered.get("status").asText()).isEqualTo("DELIVERED");
+        assertMoney(delivered, "totalCost", "2200");
+        assertMoney(delivered.get("lines").get(1), "lineCost", "1000");
+
+        // Lot ledger and allocations.
+        JsonNode movements = data(adminGet("/inventory/lots/" + lotIds[0] + "/movements", 200));
+        assertThat(movements.findValuesAsText("movementType")).containsExactly("RECEIVED", "RELEASED", "CONSUMED");
+        assertMoney(movements.get(2), "quantity", "-100");
+        assertMoney(movements.get(2), "balanceAfter", "0");
+        JsonNode allocations = data(adminGet("/inventory/lots/" + lotIds[1] + "/allocations", 200));
+        assertThat(allocations).hasSize(1);
+        assertThat(allocations.get(0).get("salesOrderNumber").asText()).isEqualTo(so.get("orderNumber").asText());
+        assertMoney(allocations.get(0), "quantity", "50");
+        assertMoney(allocations.get(0), "unitCost", "15");
+
+        // Per-line costing from exact allocations.
+        JsonNode costing = data(adminGet("/costing/sales-orders/" + soId, 200));
+        assertThat(costing.get("lines")).hasSize(2);
+        assertMoney(costing, "totalCogs", "2200");
+        assertThat(costing.get("lines").get(0).get("tiers").get(0).get("tierName").asText()).startsWith("Fulfilled Lot (LOT-E2E-ML-A-");
+
+        // Requirements: one per line, closed after delivery.
+        JsonNode reqs = data(adminGet("/material-requirements/" + soId, 200));
+        assertThat(reqs).hasSize(2);
+        assertThat(reqs.findValuesAsText("status")).containsOnly("STOCK_ALLOCATED");
+    }
+
+    @Test
+    @DisplayName("Customer portal: my orders list without factory costs; a linked account cannot use another GSTIN")
+    void customerPortal_myOrders_andGstinGuard() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-MY-" + runId, "name", "My Order Acid",
+                "benchmarkSellingPrice", 20), 201));
+        String gst = "29MY" + runId;
+        Map<String, Object> order = Map.of("companyName", "My Orders Ltd", "gstNumber", gst,
+                "email", "my-" + runId + "@buyer.test", "productId", productId, "quantity", 5);
+
+        JsonNode placed = data(perform(post(API + "/customer-portal/orders"), customerToken, order).andExpect(status().isCreated()));
+        assertThat(placed.get("orderNumber").asText()).matches("SO-\\d{4}-\\d{6}");
+
+        JsonNode mine = data(perform(get(API + "/customer-portal/orders"), customerToken, null).andExpect(status().isOk()));
+        assertThat(mine.findValuesAsText("orderNumber")).contains(placed.get("orderNumber").asText());
+        assertThat(mine.get(0).has("totalCost")).isFalse();
+        assertThat(mine.get(0).get("lines").get(0).get("productCode").asText()).isEqualTo("E2E-MY-" + runId);
+
+        Map<String, Object> otherCompany = Map.of("companyName", "Someone Else", "gstNumber", "29OTHER" + runId,
+                "email", "x-" + runId + "@other.test", "productId", productId, "quantity", 5);
+        JsonNode refused = error(perform(post(API + "/customer-portal/orders"), customerToken, otherCompany)
+                .andExpect(status().isBadRequest()));
+        assertThat(refused.get("message").asText()).contains("does not match your company account");
     }
 
     @Test

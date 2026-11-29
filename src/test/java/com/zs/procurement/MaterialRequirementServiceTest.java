@@ -13,6 +13,7 @@ import com.zs.procurement.service.MaterialRequirementService;
 import com.zs.product.model.Product;
 import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
+import com.zs.sales.model.SalesOrderLine;
 import com.zs.sales.service.SalesOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -29,6 +30,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -61,11 +63,13 @@ class MaterialRequirementServiceTest {
 
         salesOrder = SalesOrder.builder()
                 .orderNumber("SO-1001")
+                .build();
+        salesOrder.setId(10L);
+        salesOrder.addLine(SalesOrderLine.builder()
                 .product(product)
                 .orderedQuantity(new BigDecimal("1000.00")) // 1000L ordered -> Shortage = 800L
                 .unit(UnitOfMeasure.LITER)
-                .build();
-        salesOrder.setId(10L);
+                .build());
 
         requirement = MaterialRequirement.builder()
                 .requirementNumber("MR-SO-1001")
@@ -127,6 +131,59 @@ class MaterialRequirementServiceTest {
         assertThat(responses).hasSize(1);
         assertThat(responses.get(0).getShortageQuantity()).isEqualTo(BigDecimal.ZERO);
         assertThat(responses.get(0).getStatus()).isEqualTo(RequirementStatus.STOCK_ALLOCATED);
+    }
+
+    @Test
+    @DisplayName("Should raise one requirement per order line, numbering later lines with an -L<n> suffix")
+    void calculateAndGetRequirements_twoLines_oneRequirementPerLine() {
+        Product naoh = Product.builder().code("CHEM-NAOH-50").unitOfMeasure(UnitOfMeasure.KG).build();
+        naoh.setId(2L);
+        salesOrder.addLine(SalesOrderLine.builder()
+                .product(naoh)
+                .orderedQuantity(new BigDecimal("50.00"))
+                .unit(UnitOfMeasure.KG)
+                .build());
+
+        when(salesOrderService.getSalesOrderEntity(10L)).thenReturn(salesOrder);
+        when(inventoryStockService.getStockLevel(1L))
+                .thenReturn(new StockLevel(new BigDecimal("200.00"), BigDecimal.ZERO));
+        when(inventoryStockService.getStockLevel(2L))
+                .thenReturn(new StockLevel(new BigDecimal("80.00"), BigDecimal.ZERO));
+        when(materialRequirementRepository.findBySalesOrderIdAndProductId(eq(10L), any())).thenReturn(Optional.empty());
+        when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        List<MaterialRequirementResponse> responses = materialRequirementService.calculateAndGetRequirementsBySalesOrder(10L);
+
+        assertThat(responses).extracting(MaterialRequirementResponse::getRequirementNumber)
+                .containsExactly("MR-SO-1001", "MR-SO-1001-L2");
+        assertThat(responses).extracting(MaterialRequirementResponse::getProductCode)
+                .containsExactly("CHEM-HCL-37", "CHEM-NAOH-50");
+        assertThat(responses.get(0).getShortageQuantity()).isEqualByComparingTo("800.00");
+        assertThat(responses.get(0).getStatus()).isEqualTo(RequirementStatus.PURCHASE_REQUISITION_RAISED);
+        assertThat(responses.get(1).getShortageQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(responses.get(1).getStatus()).isEqualTo(RequirementStatus.STOCK_ALLOCATED);
+    }
+
+    @Test
+    @DisplayName("Should note the sourcing outcome on every requirement of the order")
+    void recordSourcingOutcome_notesEveryRequirement() {
+        MaterialRequirement second = MaterialRequirement.builder()
+                .requirementNumber("MR-SO-1001-L2")
+                .product(product)
+                .salesOrder(salesOrder)
+                .build();
+        when(salesOrderService.getSalesOrderEntity(10L)).thenReturn(salesOrder);
+        when(inventoryStockService.getStockLevel(1L))
+                .thenReturn(new StockLevel(new BigDecimal("200.00"), BigDecimal.ZERO));
+        when(materialRequirementRepository.findBySalesOrderIdAndProductId(10L, 1L)).thenReturn(Optional.of(requirement));
+        when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(materialRequirementRepository.findBySalesOrderId(10L)).thenReturn(List.of(requirement, second));
+
+        materialRequirementService.recordSourcingOutcome(10L, "PO-1 placed | CHEM-NAOH-50 uncovered");
+
+        assertThat(requirement.getNotes()).isEqualTo("PO-1 placed | CHEM-NAOH-50 uncovered");
+        assertThat(second.getNotes()).isEqualTo("PO-1 placed | CHEM-NAOH-50 uncovered");
+        verify(materialRequirementRepository).save(second);
     }
 
     @Test

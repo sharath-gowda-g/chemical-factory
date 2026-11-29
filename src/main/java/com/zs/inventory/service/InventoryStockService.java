@@ -2,7 +2,13 @@ package com.zs.inventory.service;
 
 import com.zs.common.enums.LotStatus;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.common.security.CurrentUser;
+import com.zs.inventory.dto.StockMovementResponse;
+import com.zs.inventory.model.LotAllocationEntry;
 import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.model.StockMovement;
+import com.zs.inventory.repository.LotAllocationRepository;
+import com.zs.inventory.repository.StockMovementRepository;
 import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.inventory.repository.MaterialLotRepository.ProductStockRow;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
@@ -36,6 +43,8 @@ public class InventoryStockService {
     private static final Set<LotStatus> STOCK_STATUSES = EnumSet.of(LotStatus.RELEASED, LotStatus.QUARANTINE);
 
     private final MaterialLotRepository materialLotRepository;
+    private final LotAllocationRepository lotAllocationRepository;
+    private final StockMovementRepository stockMovementRepository;
 
     // ------------------------------------------------------------------ stock levels
 
@@ -113,12 +122,17 @@ public class InventoryStockService {
     }
 
     /**
-     * Consumes {@code quantity} from the given lots in order. Fully used lots become CONSUMED and are
-     * tagged with the consumer reference; a partially used lot keeps its status with reduced quantity.
-     * The caller must have verified that the lots hold enough stock.
+     * Consumes {@code quantity} from the given lots in order, for one sales order line. Fully used lots
+     * become CONSUMED and are tagged with the consumer reference; a partially used lot keeps its status
+     * with reduced quantity. Every take is recorded as a {@link LotAllocationEntry} (exact cost trace)
+     * and a CONSUMED {@link StockMovement}. The caller must have verified that the lots hold enough stock.
+     *
+     * @param salesOrderLineId  the order line being fulfilled
+     * @param consumerReference human-readable reference (the order number)
      */
     @Transactional
-    public List<LotAllocation> consumeFifo(List<MaterialLot> lots, BigDecimal quantity, String consumerReference) {
+    public List<LotAllocation> consumeFifo(List<MaterialLot> lots, BigDecimal quantity, Long salesOrderLineId,
+                                           String consumerReference) {
         List<LotAllocation> allocations = new ArrayList<>();
         BigDecimal remaining = quantity;
         for (MaterialLot lot : lots) {
@@ -139,6 +153,16 @@ public class InventoryStockService {
                 remaining = BigDecimal.ZERO;
             }
             materialLotRepository.save(lot);
+
+            lotAllocationRepository.save(LotAllocationEntry.builder()
+                    .materialLot(lot)
+                    .salesOrderLineId(salesOrderLineId)
+                    .quantity(taken)
+                    .unitCost(lot.resolveRawMaterialUnitCost(lot.getProduct().fallbackRawMaterialCost()))
+                    .allocatedAt(LocalDateTime.now())
+                    .build());
+            recordMovement(lot, StockMovement.Type.CONSUMED, taken.negate(), "SALES_ORDER_LINE", salesOrderLineId,
+                    "Dispatched for " + consumerReference);
         }
         return allocations;
     }
@@ -153,16 +177,71 @@ public class InventoryStockService {
     }
 
     @Transactional
-    public void releaseAfterQc(MaterialLot lot) {
+    public void releaseAfterQc(MaterialLot lot, String inspectionNumber) {
         lot.setStatus(LotStatus.RELEASED);
         lot.setLocation(QC_RELEASED_LOCATION);
         materialLotRepository.save(lot);
+        recordMovement(lot, StockMovement.Type.RELEASED, BigDecimal.ZERO, "QUALITY_INSPECTION", null,
+                "QC passed (" + inspectionNumber + "): available for dispatch");
     }
 
     @Transactional
-    public void rejectAfterQc(MaterialLot lot) {
+    public void rejectAfterQc(MaterialLot lot, String inspectionNumber) {
         lot.setStatus(LotStatus.REJECTED);
         lot.setLocation(QC_REJECTED_LOCATION);
         materialLotRepository.save(lot);
+        recordMovement(lot, StockMovement.Type.REJECTED, BigDecimal.ZERO, "QUALITY_INSPECTION", null,
+                "QC failed (" + inspectionNumber + "): isolated");
+    }
+
+    // ------------------------------------------------------------------ stock ledger and traceability
+
+    /** Appends a stock ledger entry for a lot (quantity is the signed change; 0 for status-only changes). */
+    @Transactional
+    public void recordMovement(MaterialLot lot, StockMovement.Type type, BigDecimal quantity,
+                               String referenceType, Long referenceId, String note) {
+        stockMovementRepository.save(StockMovement.builder()
+                .occurredAt(LocalDateTime.now())
+                .materialLot(lot)
+                .productId(lot.getProduct().getId())
+                .movementType(type)
+                .quantity(quantity)
+                .balanceAfter(lot.getQuantity())
+                .referenceType(referenceType)
+                .referenceId(referenceId)
+                .actorEmail(CurrentUser.emailOrNull())
+                .note(note)
+                .build());
+    }
+
+    /** A lot's ledger, oldest first. */
+    @Transactional(readOnly = true)
+    public List<StockMovementResponse> getMovements(Long lotId) {
+        requireLot(lotId);
+        return stockMovementRepository.findByMaterialLotIdOrderByOccurredAtAscIdAsc(lotId).stream()
+                .map(StockMovementResponse::from)
+                .toList();
+    }
+
+    /** Allocations that consumed a lot, oldest first. */
+    @Transactional(readOnly = true)
+    public List<LotAllocationEntry> getAllocationsForLot(Long lotId) {
+        requireLot(lotId);
+        return lotAllocationRepository.findByMaterialLotIdOrderByIdAsc(lotId);
+    }
+
+    /** Exact lot allocations of the given sales order lines, grouped by line id. */
+    @Transactional(readOnly = true)
+    public Map<Long, List<LotAllocationEntry>> getAllocationsForOrderLines(Collection<Long> salesOrderLineIds) {
+        if (salesOrderLineIds.isEmpty()) {
+            return Map.of();
+        }
+        return lotAllocationRepository.findBySalesOrderLineIdInOrderByIdAsc(salesOrderLineIds).stream()
+                .collect(Collectors.groupingBy(LotAllocationEntry::getSalesOrderLineId));
+    }
+
+    private MaterialLot requireLot(Long lotId) {
+        return materialLotRepository.findById(lotId)
+                .orElseThrow(() -> new ResourceNotFoundException("MaterialLot", "id", lotId));
     }
 }

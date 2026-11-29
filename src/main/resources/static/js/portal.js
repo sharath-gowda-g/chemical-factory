@@ -4,6 +4,7 @@
 class CustomerPortalApp {
     constructor() {
         this.products = [];
+        this.myOrders = [];
         this.init();
     }
 
@@ -12,7 +13,7 @@ class CustomerPortalApp {
             return;
         }
         this.bindEvents();
-        await this.loadCatalog();
+        await Promise.all([this.loadCatalog(), this.loadMyOrders()]);
     }
 
     getAuthToken() {
@@ -91,6 +92,7 @@ class CustomerPortalApp {
         if (qtyInput) {
             qtyInput.addEventListener('input', () => this.updateQuotation());
         }
+        document.getElementById('btnRefreshMyOrders')?.addEventListener('click', () => this.loadMyOrders());
     }
 
     async loadCatalog() {
@@ -124,26 +126,26 @@ class CustomerPortalApp {
 
         if (select) {
             select.innerHTML = this.products.map(p => `
-                <option value="${p.id}" data-price="${p.benchmarkSellingPrice || p.standardCost || 35.00}" data-unit="${p.unitOfMeasure}">
-                    ${p.code} — ${p.name} (₹${parseFloat(p.benchmarkSellingPrice || p.standardCost || 35.00).toFixed(2)} / ${p.unitOfMeasure})
+                <option value="${Number(p.id)}" data-price="${this.esc(p.benchmarkSellingPrice || p.standardCost || 35.00)}" data-unit="${this.esc(p.unitOfMeasure)}">
+                    ${this.esc(p.code)} — ${this.esc(p.name)} (₹${parseFloat(p.benchmarkSellingPrice || p.standardCost || 35.00).toFixed(2)} / ${this.esc(p.unitOfMeasure)})
                 </option>
             `).join('');
         }
 
         if (container) {
             container.innerHTML = this.products.map((p, idx) => `
-                <div class="catalog-card ${idx === 0 ? 'active' : ''}" onclick="portal.selectProduct(${p.id})">
+                <div class="catalog-card ${idx === 0 ? 'active' : ''}" onclick="portal.selectProduct(${Number(p.id)})">
                     <div>
-                        <div style="font-weight: 700; color: var(--text-primary); font-size: 0.95rem;">${p.name}</div>
+                        <div style="font-weight: 700; color: var(--text-primary); font-size: 0.95rem;">${this.esc(p.name)}</div>
                         <div style="font-size: 0.8rem; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; margin-top: 2px;">
-                            ${p.code} • ${p.rawMaterialsDescription || 'Certified Grade Reagent'}
+                            ${this.esc(p.code)} • ${this.esc(p.rawMaterialsDescription || 'Certified Grade Reagent')}
                         </div>
                     </div>
                     <div style="text-align: right;">
                         <div style="font-size: 1.05rem; font-weight: 700; color: #34d399; font-family: 'JetBrains Mono', monospace;">
                             ₹${parseFloat(p.benchmarkSellingPrice || p.standardCost || 35.00).toFixed(2)}
                         </div>
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">per ${p.unitOfMeasure}</div>
+                        <div style="font-size: 0.75rem; color: var(--text-muted);">per ${this.esc(p.unitOfMeasure)}</div>
                     </div>
                 </div>
             `).join('');
@@ -257,8 +259,10 @@ class CustomerPortalApp {
                 document.getElementById('confOrderNumber').innerText = order.orderNumber;
                 document.getElementById('confCompanyName').innerText = companyName;
                 document.getElementById('confGst').innerText = gstNumber;
-                document.getElementById('confProductQty').innerText = `${order.productName || 'Chemical'} (${parseFloat(order.orderedQuantity).toLocaleString('en-IN')} ${order.unit || ''})`;
-                document.getElementById('confTotal').innerText = `₹${parseFloat(order.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                document.getElementById('confStatus').innerText = this.statusLabel(order.status);
+                document.getElementById('confProductQty').innerText = this.orderItemsText(order);
+                document.getElementById('confExpectedDelivery').innerText = this.formatDate(order.expectedDeliveryDate);
+                document.getElementById('confTotal').innerText = this.formatMoney(order.totalAmount);
 
                 confCard.scrollIntoView({ behavior: 'smooth' });
             }
@@ -266,6 +270,7 @@ class CustomerPortalApp {
             document.getElementById('pNotes').value = '';
             document.getElementById('pQuantity').value = '500';
             this.updateQuotation();
+            await this.loadMyOrders();
 
         } catch (err) {
             console.error('Order submission error:', err);
@@ -276,6 +281,118 @@ class CustomerPortalApp {
                 btn.innerText = 'Submit Purchase Demand to Factory';
             }
         }
+    }
+
+    // ------------------------------------------------------------------ my orders
+
+    /** GET /customer-portal/orders: the signed-in customer's orders, newest first (empty until the first order). */
+    async loadMyOrders() {
+        const tbody = document.querySelector('#myOrdersTable tbody');
+        if (!tbody) return;
+        try {
+            const res = await fetch('/api/v1/customer-portal/orders', {
+                headers: { 'Authorization': `Bearer ${this.getAuthToken()}` }
+            });
+            if (res.status === 401) {
+                Account.clearSession();
+                window.location.href = '/login.html';
+                return;
+            }
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(json.message || 'Could not load your orders.');
+            }
+            this.myOrders = json.data || [];
+            this.renderMyOrders();
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted" style="padding: 20px;">${this.esc(err.message || 'Could not load your orders.')}</td></tr>`;
+        }
+    }
+
+    renderMyOrders() {
+        const tbody = document.querySelector('#myOrdersTable tbody');
+        if (!tbody) return;
+        if (this.myOrders.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted" style="padding: 20px;">You have not placed any orders yet.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = this.myOrders.map(o => {
+            const lines = this.orderLines(o);
+            const items = lines.length === 0
+                ? '<span class="text-muted">—</span>'
+                : lines.map(l => `
+                    <div style="white-space: nowrap;">
+                        <strong>${this.esc(l.productName || l.productCode)}</strong>
+                        <span class="text-muted mono" style="font-size: 0.78rem;">${this.esc(l.productCode)}</span>
+                        — <span class="mono">${this.formatNumber(l.orderedQuantity)} ${this.esc(l.unit || '')}</span>
+                        <span class="text-muted mono" style="font-size: 0.78rem;">@ ${this.formatMoney(l.unitPrice)}</span>
+                    </div>`).join('');
+            const reason = o.status === 'CANCELLED' && o.cancellationReason
+                ? `<small class="cancel-reason">Reason: ${this.esc(o.cancellationReason)}</small>`
+                : '';
+            return `
+                <tr>
+                    <td class="mono"><strong>${this.esc(o.orderNumber)}</strong></td>
+                    <td>${this.esc(this.formatDate(o.orderDate))}</td>
+                    <td>${this.statusBadge(o.status)}${reason}</td>
+                    <td>${items}</td>
+                    <td>${this.esc(this.formatDate(o.expectedDeliveryDate))}</td>
+                    <td class="mono"><strong>${this.formatMoney(o.totalAmount)}</strong></td>
+                </tr>`;
+        }).join('');
+    }
+
+    /** Lines of a CustomerOrderView; single-line views may only carry the legacy product fields. */
+    orderLines(order) {
+        if (!order) return [];
+        if (Array.isArray(order.lines) && order.lines.length > 0) return order.lines;
+        if (order.productCode == null) return [];
+        return [{
+            lineNumber: 1, productCode: order.productCode, productName: order.productName,
+            orderedQuantity: order.orderedQuantity, unit: order.unit, unitPrice: order.unitPrice, lineAmount: order.totalAmount
+        }];
+    }
+
+    orderItemsText(order) {
+        const lines = this.orderLines(order);
+        if (lines.length === 0) return '—';
+        return lines.map(l => `${l.productName || l.productCode || 'Chemical'} (${`${this.formatNumber(l.orderedQuantity)} ${l.unit || ''}`.trim()})`).join(', ');
+    }
+
+    statusLabel(status) {
+        return {
+            CONFIRMED: 'Confirmed — in production planning',
+            DISPATCHED: 'Dispatched',
+            DELIVERED: 'Delivered',
+            CANCELLED: 'Cancelled'
+        }[status] || status || '—';
+    }
+
+    statusBadge(status) {
+        const cls = { CONFIRMED: 'badge-info', DISPATCHED: 'badge-warning', DELIVERED: 'badge-success', CANCELLED: 'badge-danger' }[status] || 'badge-info';
+        return `<span class="badge ${cls}">${this.esc(this.statusLabel(status))}</span>`;
+    }
+
+    // ------------------------------------------------------------------ formatting
+
+    /** Escapes a server- or user-provided value for safe use inside innerHTML. */
+    esc(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    formatMoney(value) {
+        return '₹' + Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    formatNumber(value) {
+        return Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 4 });
+    }
+
+    formatDate(value) {
+        if (!value) return '—';
+        const d = new Date(String(value).length === 10 ? value + 'T00:00:00' : value);
+        return isNaN(d) ? String(value) : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
     }
 
     showToast(message, type = 'info') {

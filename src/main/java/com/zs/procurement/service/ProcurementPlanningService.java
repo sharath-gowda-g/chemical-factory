@@ -9,7 +9,9 @@ import com.zs.procurement.service.SourcingPlanner.Plan;
 import com.zs.product.model.Product;
 import com.zs.product.service.ProductService;
 import com.zs.sales.model.SalesOrder;
+import com.zs.sales.model.SalesOrderLine;
 import com.zs.sales.service.SalesOrderService;
+import com.zs.supplier.model.Supplier;
 import com.zs.supplier.service.SupplierService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +20,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Automatic sourcing of raw material shortages from the supplier catalog.
@@ -58,19 +65,36 @@ public class ProcurementPlanningService {
     @Transactional
     public SourcingOutcome sourceShortageForNewOrder(Long salesOrderId) {
         SalesOrder order = salesOrderService.getSalesOrderEntity(salesOrderId);
-        // Serialize sourcing per chemical: two simultaneous orders must not both order the same gap.
-        Product product = productService.lockProductForUpdate(order.getProduct().getId());
+        // Serialize sourcing per chemical (two simultaneous orders must not both order the same gap);
+        // lock in product-id order so concurrent multi-line orders can never deadlock.
+        List<Product> products = order.getLines().stream()
+                .map(l -> l.getProduct().getId())
+                .distinct()
+                .sorted()
+                .map(productService::lockProductForUpdate)
+                .toList();
 
-        BigDecimal netShortage = netShortage(product.getId());
-        SourcingOutcome outcome;
-        if (netShortage.compareTo(BigDecimal.ZERO) <= 0) {
-            outcome = new SourcingOutcome(BigDecimal.ZERO, List.of(), BigDecimal.ZERO,
-                    String.format("No purchase needed: stock and open purchase orders cover all open demand for %s.", product.getCode()));
-        } else {
-            Plan plan = SourcingPlanner.plan(supplierService.getOfferEntitiesForProduct(product.getId()), netShortage);
-            List<String> placed = placePurchaseOrders(order, plan);
-            outcome = new SourcingOutcome(netShortage, placed, plan.uncovered(), describe(product, plan, placed));
+        Map<Product, Plan> plans = new LinkedHashMap<>();
+        for (SalesOrderLine line : order.getLines()) {
+            Product product = products.stream().filter(p -> p.getId().equals(line.getProduct().getId())).findFirst().orElseThrow();
+            BigDecimal shortage = netShortage(product.getId());
+            plans.put(product, shortage.compareTo(BigDecimal.ZERO) > 0
+                    ? SourcingPlanner.plan(supplierService.getOfferEntitiesForProduct(product.getId()), shortage)
+                    : null);
         }
+
+        Map<Allocation, String> poByAllocation = placePurchaseOrders(order, plans);
+        List<String> placed = poByAllocation.values().stream().distinct().toList();
+        BigDecimal totalShortage = plans.values().stream().filter(Objects::nonNull).map(Plan::shortage)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalUncovered = plans.values().stream().filter(Objects::nonNull).map(Plan::uncovered)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        String message = plans.entrySet().stream()
+                .map(e -> e.getValue() == null
+                        ? String.format("No purchase needed: stock and open purchase orders cover all open demand for %s.", e.getKey().getCode())
+                        : describe(e.getKey(), e.getValue(), poByAllocation))
+                .collect(Collectors.joining(" | "));
+        SourcingOutcome outcome = new SourcingOutcome(totalShortage, placed, totalUncovered, message);
 
         materialRequirementService.recordSourcingOutcome(salesOrderId, outcome.message());
         log.info("Sourcing for {}: {}", order.getOrderNumber(), outcome.message());
@@ -94,41 +118,52 @@ public class ProcurementPlanningService {
         return openDemand.subtract(stock).subtract(onOrder).max(BigDecimal.ZERO);
     }
 
-    private List<String> placePurchaseOrders(SalesOrder order, Plan plan) {
-        List<String> placed = new ArrayList<>();
-        int sequence = 1;
-        for (Allocation allocation : plan.allocations()) {
-            String poNumber = String.format("PO-AUTO-%d-%d", order.getId(), sequence++);
-            String notes = String.format("Auto-placed for sales order %s: supplier offer @ ₹%s/%s (max %s per order).",
-                    order.getOrderNumber(), plain(allocation.offer().getUnitPrice()),
-                    allocation.offer().getProduct().getUnitOfMeasure(), plain(allocation.offer().getMaxSupplyQuantity()));
-            PurchaseOrder po = purchaseOrderService.createFromOffer(allocation.offer(), allocation.quantity(), poNumber, notes);
-            placed.add(po.getPoNumber());
+    /**
+     * Places one purchase order per supplier (one line per chemical) and returns, for every
+     * allocation, the number of the purchase order it was placed on.
+     */
+    private Map<Allocation, String> placePurchaseOrders(SalesOrder order, Map<Product, Plan> plans) {
+        Map<Supplier, List<Allocation>> bySupplier = new LinkedHashMap<>();
+        for (Plan plan : plans.values()) {
+            if (plan == null) {
+                continue;
+            }
+            for (Allocation allocation : plan.allocations()) {
+                bySupplier.computeIfAbsent(allocation.offer().getSupplier(), s -> new ArrayList<>()).add(allocation);
+            }
         }
-        return placed;
+        Map<Allocation, String> poByAllocation = new IdentityHashMap<>();
+        int sequence = 1;
+        for (Map.Entry<Supplier, List<Allocation>> entry : bySupplier.entrySet()) {
+            String poNumber = String.format("PO-AUTO-%d-%d", order.getId(), sequence++);
+            String notes = "Auto-placed for sales order " + order.getOrderNumber() + " at catalog prices: "
+                    + entry.getValue().stream()
+                    .map(a -> String.format("%s @ ₹%s/%s (max %s per order)", a.offer().getProduct().getCode(),
+                            plain(a.offer().getUnitPrice()), a.offer().getProduct().getUnitOfMeasure(),
+                            plain(a.offer().getMaxSupplyQuantity())))
+                    .collect(Collectors.joining("; ")) + ".";
+            PurchaseOrder po = purchaseOrderService.createFromOffers(entry.getKey(), entry.getValue(), poNumber, notes);
+            entry.getValue().forEach(a -> poByAllocation.put(a, po.getPoNumber()));
+        }
+        return poByAllocation;
     }
 
-    private static String describe(Product product, Plan plan, List<String> placed) {
+    private static String describe(Product product, Plan plan, Map<Allocation, String> poByAllocation) {
         String unit = product.getUnitOfMeasure().name();
         StringBuilder sb = new StringBuilder();
         sb.append(String.format("Shortage of %s %s %s. ", plain(plan.shortage()), unit, product.getCode()));
-        if (placed.isEmpty()) {
+        if (plan.allocations().isEmpty()) {
             sb.append("No supplier in the catalog supplies this chemical.");
         } else {
             sb.append("Purchase orders placed: ");
-            for (int i = 0; i < placed.size(); i++) {
-                Allocation a = plan.allocations().get(i);
-                if (i > 0) {
-                    sb.append("; ");
-                }
-                sb.append(String.format("%s → %s %s %s @ ₹%s",
-                        placed.get(i), a.offer().getSupplier().getSupplierCode(), plain(a.quantity()), unit,
-                        plain(a.offer().getUnitPrice())));
-            }
+            sb.append(plan.allocations().stream()
+                    .map(a -> String.format("%s → %s %s %s @ ₹%s", poByAllocation.get(a),
+                            a.offer().getSupplier().getSupplierCode(), plain(a.quantity()), unit, plain(a.offer().getUnitPrice())))
+                    .collect(Collectors.joining("; ")));
             sb.append('.');
         }
         if (!plan.fullyCovered()) {
-            String advice = placed.isEmpty()
+            String advice = plan.allocations().isEmpty()
                     ? "add this chemical to a supplier's catalog or buy it manually."
                     : "supplier capacity is not enough; arrange another supplier.";
             sb.append(String.format(" SHORTAGE NOT COVERED: %s %s — %s", plain(plan.uncovered()), unit, advice));

@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Customer Procurement Portal — Chemical-Factory</title>
-    <link rel="stylesheet" href="css/style.css?v=41">
+    <link rel="stylesheet" href="css/style.css?v=42">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -238,8 +238,16 @@
                             <strong id="confGst">—</strong>
                         </div>
                         <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
-                            <span style="color: var(--text-muted);">Chemical & Volume:</span>
-                            <strong id="confProductQty">—</strong>
+                            <span style="color: var(--text-muted);">Status:</span>
+                            <strong id="confStatus">—</strong>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px;">
+                            <span style="color: var(--text-muted); white-space: nowrap;">Chemical & Volume:</span>
+                            <strong id="confProductQty" style="text-align: right;">—</strong>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+                            <span style="color: var(--text-muted);">Expected Delivery:</span>
+                            <strong id="confExpectedDelivery">—</strong>
                         </div>
                         <div style="display: flex; justify-content: space-between;">
                             <span style="color: var(--text-muted);">Total Order Value:</span>
@@ -249,10 +257,38 @@
                 </div>
             </div>
         </div>
+
+        <!-- My Orders: the signed-in customer's own orders, newest first -->
+        <div class="card" id="myOrdersCard" style="padding: 24px; margin-top: 28px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+                <div>
+                    <h3 style="font-size: 1.15rem; font-weight: 600; margin: 0 0 4px 0;">3. My Orders</h3>
+                    <p class="section-subtitle" style="margin: 0;">Orders placed by your company, newest first</p>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" id="btnRefreshMyOrders">Refresh</button>
+            </div>
+            <div class="table-responsive">
+                <table class="data-table" id="myOrdersTable">
+                    <thead>
+                        <tr>
+                            <th>Order #</th>
+                            <th>Order Date</th>
+                            <th>Status</th>
+                            <th>Items</th>
+                            <th>Expected Delivery</th>
+                            <th>Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td colspan="6" class="text-center text-muted" style="padding: 20px;">Loading your orders...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
     </div>
 
     <!-- Portal Logic -->
     <script src="js/account.js?v=1"></script>
-    <script src="js/portal.js?v=5"></script>
+    <script src="js/portal.js?v=6"></script>
 </body>
 </html>

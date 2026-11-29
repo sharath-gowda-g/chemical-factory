@@ -25,7 +25,7 @@ public interface MaterialLotRepository extends JpaRepository<MaterialLot, Long> 
 
     /** All lots with product and purchase order fetched in the same query (avoids N+1 on listing), in the given order. */
     @Override
-    @EntityGraph(attributePaths = {"product", "purchaseOrder"})
+    @EntityGraph(attributePaths = {"product", "purchaseOrderLine", "purchaseOrderLine.purchaseOrder"})
     List<MaterialLot> findAll(Sort sort);
 
     /** Lots of one product in one status, oldest first (FIFO). */
@@ -43,14 +43,14 @@ public interface MaterialLotRepository extends JpaRepository<MaterialLot, Long> 
     List<MaterialLot> findFifoForUpdate(@Param("productId") Long productId, @Param("status") LotStatus status);
 
     /** Lots of several products in the given statuses, oldest first, with purchase orders fetched. */
-    @EntityGraph(attributePaths = {"purchaseOrder"})
+    @EntityGraph(attributePaths = {"purchaseOrderLine"})
     @Query("select l from MaterialLot l where l.product.id in :productIds and l.status in :statuses "
             + "order by l.createdAt asc, l.id asc")
     List<MaterialLot> findFifoByProductsAndStatuses(@Param("productIds") Collection<Long> productIds,
                                                    @Param("statuses") Collection<LotStatus> statuses);
 
     /** All lots of several products, oldest first, with purchase orders fetched. */
-    @EntityGraph(attributePaths = {"purchaseOrder"})
+    @EntityGraph(attributePaths = {"purchaseOrderLine"})
     @Query("select l from MaterialLot l where l.product.id in :productIds order by l.createdAt asc, l.id asc")
     List<MaterialLot> findAllByProducts(@Param("productIds") Collection<Long> productIds);
 

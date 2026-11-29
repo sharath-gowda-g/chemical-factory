@@ -3,7 +3,7 @@ package com.zs.inventory.model;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
-import com.zs.procurement.model.PurchaseOrder;
+import com.zs.procurement.model.PurchaseOrderLine;
 import com.zs.product.model.Product;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -20,6 +20,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "material_lots")
@@ -37,9 +38,10 @@ public class MaterialLot extends BaseEntity {
     @JoinColumn(name = "product_id", nullable = false)
     private Product product;
 
+    /** The purchase order line this lot was received against. */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "purchase_order_id")
-    private PurchaseOrder purchaseOrder;
+    @JoinColumn(name = "purchase_order_line_id")
+    private PurchaseOrderLine purchaseOrderLine;
 
     @Column(name = "quantity", nullable = false, precision = 15, scale = 4)
     private BigDecimal quantity;
@@ -60,16 +62,23 @@ public class MaterialLot extends BaseEntity {
     @Column(name = "location", length = 100)
     private String location = "Quarantine Warehouse Zone";
 
+    @Column(name = "manufacturing_date")
+    private LocalDate manufacturingDate;
+
+    /** Shelf-life end; recorded now, enforced by a future shelf-life control. */
+    @Column(name = "expiry_date")
+    private LocalDate expiryDate;
+
     /**
      * Landed raw material cost per unit for this lot: the lot's own cost, else its purchase order
-     * price, else the supplied fallback (normally {@link Product#fallbackRawMaterialCost()}).
+     * line price, else the supplied fallback (normally {@link Product#fallbackRawMaterialCost()}).
      */
     public BigDecimal resolveRawMaterialUnitCost(BigDecimal fallback) {
         if (unitCost != null) {
             return unitCost;
         }
-        if (purchaseOrder != null && purchaseOrder.getUnitPrice() != null) {
-            return purchaseOrder.getUnitPrice();
+        if (purchaseOrderLine != null && purchaseOrderLine.getUnitPrice() != null) {
+            return purchaseOrderLine.getUnitPrice();
         }
         return fallback;
     }

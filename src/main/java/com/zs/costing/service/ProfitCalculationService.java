@@ -145,13 +145,13 @@ public class ProfitCalculationService {
                 marginPercent(grossProfit, revenue));
     }
 
-    static BigDecimal perUnit(BigDecimal total, BigDecimal quantity) {
+    public static BigDecimal perUnit(BigDecimal total, BigDecimal quantity) {
         return quantity.compareTo(BigDecimal.ZERO) > 0
                 ? total.divide(quantity, 4, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
     }
 
-    static BigDecimal marginPercent(BigDecimal grossProfit, BigDecimal revenue) {
+    public static BigDecimal marginPercent(BigDecimal grossProfit, BigDecimal revenue) {
         return revenue.compareTo(BigDecimal.ZERO) > 0
                 ? grossProfit.divide(revenue, 4, RoundingMode.HALF_UP).multiply(HUNDRED)
                 : BigDecimal.ZERO;

@@ -240,6 +240,23 @@ public class AuthService {
         return user.getSupplierId();
     }
 
+    /** The customer company linked to a customer portal account, if any. */
+    @Transactional(readOnly = true)
+    public Optional<Long> getLinkedCustomerId(String email) {
+        return Optional.ofNullable(requireUser(email).getCustomerId());
+    }
+
+    /** Links a customer portal account to its customer company (done on the first portal order). */
+    @Transactional
+    public void linkCustomer(String email, Long customerId) {
+        User user = requireUser(email);
+        if (user.getRole() != Role.ROLE_CUSTOMER) {
+            throw new InvalidRequestException("Only customer accounts can be linked to a customer.");
+        }
+        user.setCustomerId(customerId);
+        userRepository.save(user);
+    }
+
     @Transactional(readOnly = true)
     public AuthResponse getCurrentUser(String email) {
         User user = userRepository.findByEmailIgnoreCase(email.trim().toLowerCase())

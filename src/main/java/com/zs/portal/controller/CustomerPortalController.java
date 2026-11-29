@@ -4,13 +4,14 @@ import com.zs.common.response.ApiResponse;
 import com.zs.portal.dto.CustomerOrderPortalRequest;
 import com.zs.portal.service.CustomerPortalService;
 import com.zs.product.dto.ProductResponse;
-import com.zs.sales.dto.SalesOrderResponse;
+import com.zs.portal.dto.CustomerOrderView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -34,9 +35,9 @@ public class CustomerPortalController {
      */
     @PostMapping("/orders")
     @Operation(summary = "Submit a customer chemical order request")
-    public ResponseEntity<ApiResponse<SalesOrderResponse>> submitPortalOrder(
-            @Valid @RequestBody CustomerOrderPortalRequest request) {
-        SalesOrderResponse response = customerPortalService.placePortalOrder(request);
+    public ResponseEntity<ApiResponse<CustomerOrderView>> submitPortalOrder(
+            Authentication authentication, @Valid @RequestBody CustomerOrderPortalRequest request) {
+        CustomerOrderView response = customerPortalService.placePortalOrder(authentication.getName(), request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.created(response, "Chemical order request placed successfully"));
     }
@@ -51,5 +52,11 @@ public class CustomerPortalController {
     public ResponseEntity<ApiResponse<List<ProductResponse>>> getCustomerCatalog() {
         List<ProductResponse> catalog = customerPortalService.getAvailableCatalog();
         return ResponseEntity.ok(ApiResponse.ok(catalog));
+    }
+
+    @GetMapping("/orders")
+    @Operation(summary = "The signed-in customer's own orders, newest first")
+    public ResponseEntity<ApiResponse<List<CustomerOrderView>>> getMyOrders(Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.ok(customerPortalService.getMyOrders(authentication.getName())));
     }
 }

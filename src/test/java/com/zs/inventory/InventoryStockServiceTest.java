@@ -3,9 +3,13 @@ package com.zs.inventory;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.inventory.model.LotAllocationEntry;
 import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.model.StockMovement;
+import com.zs.inventory.repository.LotAllocationRepository;
 import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.inventory.repository.MaterialLotRepository.ProductStockRow;
+import com.zs.inventory.repository.StockMovementRepository;
 import com.zs.inventory.service.InventoryStockService;
 import com.zs.inventory.service.LotAllocation;
 import com.zs.inventory.service.StockLevel;
@@ -14,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -26,6 +31,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,6 +40,10 @@ class InventoryStockServiceTest {
 
     @Mock
     private MaterialLotRepository materialLotRepository;
+    @Mock
+    private LotAllocationRepository lotAllocationRepository;
+    @Mock
+    private StockMovementRepository stockMovementRepository;
 
     @InjectMocks
     private InventoryStockService inventoryStockService;
@@ -58,7 +68,7 @@ class InventoryStockServiceTest {
         MaterialLot third = lot("LOT-3", "400.00");
 
         List<LotAllocation> allocations = inventoryStockService.consumeFifo(
-                List.of(first, second, third), new BigDecimal("650.00"), "SO-1001");
+                List.of(first, second, third), new BigDecimal("650.00"), 77L, "SO-1001");
 
         assertThat(allocations).extracting(LotAllocation::lot).containsExactly(first, second, third);
         assertThat(allocations).extracting(LotAllocation::quantity)
@@ -124,8 +134,8 @@ class InventoryStockServiceTest {
         MaterialLot failed = lot("LOT-F", "800.00");
         failed.setStatus(LotStatus.QUARANTINE);
 
-        inventoryStockService.releaseAfterQc(passed);
-        inventoryStockService.rejectAfterQc(failed);
+        inventoryStockService.releaseAfterQc(passed, "QC-1");
+        inventoryStockService.rejectAfterQc(failed, "QC-2");
 
         assertThat(passed.getStatus()).isEqualTo(LotStatus.RELEASED);
         assertThat(passed.getLocation()).isEqualTo("Main Chemical Warehouse Bay-1");
@@ -133,6 +143,54 @@ class InventoryStockServiceTest {
         assertThat(failed.getLocation()).isEqualTo("Hazmat Quarantine Rejection Vault");
         verify(materialLotRepository).save(passed);
         verify(materialLotRepository).save(failed);
+
+        // Both status changes are recorded in the stock ledger (status-only, so quantity 0)
+        ArgumentCaptor<StockMovement> movements = ArgumentCaptor.forClass(StockMovement.class);
+        verify(stockMovementRepository, times(2)).save(movements.capture());
+        assertThat(movements.getAllValues()).extracting(StockMovement::getMovementType)
+                .containsExactly(StockMovement.Type.RELEASED, StockMovement.Type.REJECTED);
+        assertThat(movements.getAllValues()).allSatisfy(m -> {
+            assertThat(m.getQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
+            assertThat(m.getReferenceType()).isEqualTo("QUALITY_INSPECTION");
+        });
+        assertThat(movements.getAllValues().get(0).getNote()).contains("QC-1");
+        assertThat(movements.getAllValues().get(1).getNote()).contains("QC-2");
+    }
+
+    @Test
+    @DisplayName("consumeFifo records one lot allocation per lot taken from and a negative CONSUMED movement for each")
+    void consumeFifo_recordsAllocationsAndConsumedMovements() {
+        MaterialLot first = lot("LOT-1", "300.00");
+        first.setUnitCost(new BigDecimal("10.00"));
+        MaterialLot second = lot("LOT-2", "400.00");
+        second.setUnitCost(new BigDecimal("11.00"));
+        MaterialLot untouched = lot("LOT-3", "100.00");
+
+        inventoryStockService.consumeFifo(List.of(first, second, untouched), new BigDecimal("500.00"), 77L, "SO-1001");
+
+        ArgumentCaptor<LotAllocationEntry> entries = ArgumentCaptor.forClass(LotAllocationEntry.class);
+        verify(lotAllocationRepository, times(2)).save(entries.capture());
+        assertThat(entries.getAllValues()).extracting(LotAllocationEntry::getMaterialLot).containsExactly(first, second);
+        assertThat(entries.getAllValues()).extracting(LotAllocationEntry::getSalesOrderLineId).containsOnly(77L);
+        assertThat(entries.getAllValues()).extracting(LotAllocationEntry::getQuantity)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("300.00"), new BigDecimal("200.00"));
+        assertThat(entries.getAllValues()).extracting(LotAllocationEntry::getUnitCost)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("10.00"), new BigDecimal("11.00"));
+
+        ArgumentCaptor<StockMovement> movements = ArgumentCaptor.forClass(StockMovement.class);
+        verify(stockMovementRepository, times(2)).save(movements.capture());
+        assertThat(movements.getAllValues()).extracting(StockMovement::getMovementType)
+                .containsOnly(StockMovement.Type.CONSUMED);
+        assertThat(movements.getAllValues()).extracting(StockMovement::getMaterialLot).containsExactly(first, second);
+        assertThat(movements.getAllValues()).extracting(StockMovement::getQuantity)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("-300.00"), new BigDecimal("-200.00"));
+        assertThat(movements.getAllValues()).extracting(StockMovement::getReferenceId).containsOnly(77L);
+        assertThat(movements.getAllValues()).extracting(StockMovement::getBalanceAfter)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(BigDecimal.ZERO, new BigDecimal("200.00"));
     }
 
     private MaterialLot lot(String lotNumber, String quantity) {

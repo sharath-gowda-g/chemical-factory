@@ -139,8 +139,9 @@ class SupplierPortalApp {
             (this.statusFilter === 'ALL' || o.status === this.statusFilter) &&
             (!term ||
                 (o.poNumber || '').toLowerCase().includes(term) ||
-                (o.productCode || '').toLowerCase().includes(term) ||
-                (o.productName || '').toLowerCase().includes(term)));
+                this.orderLines(o).some(l =>
+                    (l.productCode || '').toLowerCase().includes(term) ||
+                    (l.productName || '').toLowerCase().includes(term))));
     }
 
     renderOrders() {
@@ -157,15 +158,63 @@ class SupplierPortalApp {
         tbody.innerHTML = rows.map(o => `
             <tr>
                 <td class="mono"><strong>${this.escape(o.poNumber)}</strong></td>
-                <td>${this.escape(o.productName || '')}<br><span class="text-muted mono" style="font-size: 0.78rem;">${this.escape(o.productCode)}</span></td>
-                <td class="mono">${this.formatNumber(o.orderedQuantity)} ${this.escape(o.unit || '')}</td>
-                <td class="mono">${this.formatMoney(o.unitPrice)}</td>
+                <td>${this.chemicalCell(o)}</td>
+                <td class="mono">${this.quantityCell(o)}</td>
+                <td class="mono">${this.unitPriceCell(o)}</td>
                 <td class="mono"><strong>${this.formatMoney(o.totalAmount)}</strong></td>
                 <td>${this.formatDate(o.orderDate)}</td>
                 <td>${this.formatDate(o.expectedDeliveryDate)}</td>
                 <td>${this.statusBadge(o.status)}</td>
                 <td><button class="btn btn-outline btn-sm" data-po-id="${Number(o.id)}">View</button></td>
             </tr>`).join('');
+    }
+
+    /** Lines of a purchase order; single-line responses without `lines` fall back to the legacy fields. */
+    orderLines(order) {
+        if (!order) return [];
+        if (Array.isArray(order.lines) && order.lines.length > 0) return order.lines;
+        if (order.productCode == null) return [];
+        return [{
+            lineNumber: 1, productCode: order.productCode, productName: order.productName,
+            orderedQuantity: order.orderedQuantity, unit: order.unit, unitPrice: order.unitPrice,
+            lineAmount: order.totalAmount, fullyReceived: order.status === 'RECEIVED'
+        }];
+    }
+
+    chemicalCell(o) {
+        const lines = this.orderLines(o);
+        if (lines.length === 0) return '<span class="text-muted">—</span>';
+        if (lines.length === 1) {
+            const l = lines[0];
+            return `${this.escape(l.productName || '')}<br><span class="text-muted mono" style="font-size: 0.78rem;">${this.escape(l.productCode)}</span>`;
+        }
+        const names = lines.map(l => `${l.productName || l.productCode} (${l.productCode})`).join(', ');
+        const codes = lines.map(l => l.productCode).join(', ');
+        return `<span title="${this.escape(names)}"><strong>${lines.length} chemicals</strong></span><br><span class="text-muted mono" style="font-size: 0.78rem;">${this.escape(codes)}</span>`;
+    }
+
+    quantityCell(o) {
+        const lines = this.orderLines(o);
+        if (lines.length === 0) return '—';
+        if (lines.length === 1) return `${this.formatNumber(lines[0].orderedQuantity)} ${this.escape(lines[0].unit || '')}`;
+        const units = new Set(lines.map(l => l.unit || ''));
+        if (units.size === 1) {
+            const total = lines.reduce((sum, l) => sum + Number(l.orderedQuantity || 0), 0);
+            return `${this.formatNumber(total)} ${this.escape(lines[0].unit || '')} total`;
+        }
+        return `${lines.length} lines`;
+    }
+
+    unitPriceCell(o) {
+        const lines = this.orderLines(o);
+        if (lines.length === 0) return '—';
+        if (lines.length === 1) return this.formatMoney(lines[0].unitPrice);
+        const detail = lines.map(l => `${l.productCode}: ${this.formatMoney(l.unitPrice)}`).join('\n');
+        return `<span class="text-muted" title="${this.escape(detail)}">varies</span>`;
+    }
+
+    isLineReceived(line) {
+        return line.fullyReceived === true || Number(line.receivedQuantity || 0) > 0;
     }
 
     renderMessage(message) {
@@ -184,14 +233,41 @@ class SupplierPortalApp {
             document.getElementById('poDetailTitle').innerText = `Purchase Order ${o.poNumber}`;
             const row = (label, value) =>
                 `<div class="detail-row"><span>${label}</span><span>${value}</span></div>`;
+            const lines = this.orderLines(o);
+            const itemRows = lines.length > 1
+                ? [row('Chemicals', `${lines.length} lines`)]
+                : lines.map(l => [
+                    row('Chemical', `${this.escape(l.productName || '')} <span class="mono text-muted">(${this.escape(l.productCode)})</span>`),
+                    row('Quantity', `<span class="mono">${this.formatNumber(l.orderedQuantity)} ${this.escape(l.unit || '')}</span>`),
+                    row('Agreed unit price', `<span class="mono">${this.formatMoney(l.unitPrice)}</span>`)
+                ].join(''));
+            const linesTable = lines.length > 1 ? `
+                <div class="table-responsive" style="margin: 6px 0 10px 0;">
+                    <table class="data-table">
+                        <thead><tr><th>#</th><th>Chemical</th><th>Quantity</th><th>Unit Price</th><th>Amount</th><th>Received</th></tr></thead>
+                        <tbody>
+                            ${lines.map(l => `
+                                <tr>
+                                    <td class="mono">${this.escape(l.lineNumber)}</td>
+                                    <td>${this.escape(l.productName || '')}<br><span class="text-muted mono" style="font-size: 0.78rem;">${this.escape(l.productCode)}</span></td>
+                                    <td class="mono">${this.formatNumber(l.orderedQuantity)} ${this.escape(l.unit || '')}</td>
+                                    <td class="mono">${this.formatMoney(l.unitPrice)}</td>
+                                    <td class="mono">${this.formatMoney(l.lineAmount)}</td>
+                                    <td>${this.isLineReceived(l)
+                                        ? '<span class="badge badge-success">Received</span>'
+                                        : (o.status === 'CANCELLED' ? '<span class="text-muted">—</span>' : '<span class="badge badge-warning">Awaiting</span>')}</td>
+                                </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>` : '';
             document.getElementById('poDetailBody').innerHTML = [
                 row('Status', this.statusBadge(o.status)),
-                row('Chemical', `${this.escape(o.productName || '')} <span class="mono text-muted">(${this.escape(o.productCode)})</span>`),
-                row('Quantity', `<span class="mono">${this.formatNumber(o.orderedQuantity)} ${this.escape(o.unit || '')}</span>`),
-                row('Agreed unit price', `<span class="mono">${this.formatMoney(o.unitPrice)}</span>`),
+                ...itemRows,
+                linesTable,
                 row('Order total', `<strong class="mono">${this.formatMoney(o.totalAmount)}</strong>`),
                 row('Order date', this.formatDate(o.orderDate)),
                 row('Deliver by', this.formatDate(o.expectedDeliveryDate)),
+                o.status === 'CANCELLED' && o.cancellationReason ? row('Cancellation reason', this.escape(o.cancellationReason)) : '',
                 row('Notes from the factory', this.escape(o.notes || '—'))
             ].join('');
             document.getElementById('modalPoDetail').classList.add('active');

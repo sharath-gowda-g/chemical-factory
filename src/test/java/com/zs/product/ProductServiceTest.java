@@ -164,15 +164,6 @@ class ProductServiceTest {
     }
 
     @Test
-    @DisplayName("Should add QC released quantity to the product's cumulative safety stock")
-    void recordQcReleasedQuantity_addsAndSaves() {
-        productService.recordQcReleasedQuantity(product, new BigDecimal("250.00"));
-
-        assertThat(product.getSafetyStockQuantity()).isEqualByComparingTo("750.00");
-        verify(productRepository).save(product);
-    }
-
-    @Test
     @DisplayName("Should seed default products when repository is empty")
     void seedDefaultProductsIfEmpty_whenEmpty_savesAllDefaults() {
         when(productRepository.count()).thenReturn(0L);
