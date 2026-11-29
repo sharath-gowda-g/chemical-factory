@@ -258,6 +258,16 @@ class ApiEndToEndContractTest {
         assertThat(data(adminGet("/inventory/lots", 200))).isEmpty();
     }
 
+    @Test
+    @DisplayName("Health probes are public and report UP without exposing details")
+    void healthProbes_arePublic() throws Exception {
+        for (String path : new String[]{"/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"}) {
+            JsonNode health = json(mockMvc.perform(get(path)).andExpect(status().isOk()));
+            assertThat(health.get("status").asText()).as(path).isEqualTo("UP");
+            assertThat(health.has("components")).as(path + " hides details").isFalse();
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private String loginAs(String email, String password) throws Exception {

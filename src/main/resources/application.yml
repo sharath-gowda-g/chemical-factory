@@ -21,9 +21,15 @@ spring:
       maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
       minimum-idle: ${DB_POOL_MIN_IDLE:2}
       connection-timeout: 10000
+  flyway:
+    # Schema changes are versioned migrations in src/main/resources/db/migration.
+    # Databases created before Flyway are adopted as version 1 (the baseline schema).
+    baseline-on-migrate: true
+    baseline-version: 1
   jpa:
     hibernate:
-      ddl-auto: update
+      # Hibernate never changes the schema; it only checks that it matches the entities.
+      ddl-auto: validate
     show-sql: false
     open-in-view: false
   mail:
@@ -68,6 +74,23 @@ app:
   otp:
     # Print OTP codes to the log. Local development only.
     log-codes: ${OTP_LOG_CODES:false}
+
+management:
+  health:
+    mail:
+      # Email is non-critical (failures are handled gracefully); an SMTP outage must not mark
+      # instances unhealthy and take them out of the load balancer.
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      # Liveness/readiness groups for load balancers and orchestrators; never expose details publicly.
+      probes:
+        enabled: true
+      show-details: never
 
 springdoc:
   api-docs:

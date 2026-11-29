@@ -11,11 +11,32 @@ services:
       - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      # Creates the test database on first initialisation of a new volume.
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d chemical_factory_db"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  # Optional containerised application. Not started by a plain `docker compose up -d`;
+  # run it with:  JWT_SECRET=... docker compose --profile app up -d --build
+  app:
+    profiles: ["app"]
+    build: .
+    container_name: chemical-factory-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/chemical_factory_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      JWT_SECRET: ${JWT_SECRET:-}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+    ports:
+      - "8080:8080"
 
 volumes:
   postgres_data:
