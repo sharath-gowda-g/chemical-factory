@@ -180,6 +180,9 @@ com.zs
 ### Database
 The full schema, with an entity-relationship diagram, the table-by-table design, data flow, lifecycles and design rules, is documented in **[docs/DATABASE.md](docs/DATABASE.md)**. In short: orders are header + lines, stock is a set of lots with an append-only movement ledger, and every dispatch records exactly which lot fulfilled which order line.
 
+### Object-oriented design
+How inheritance, polymorphism, abstraction and encapsulation are used in this code base, with real examples and the recommended next improvement, is explained in simple words in **[docs/OOP_CONCEPTS.md](docs/OOP_CONCEPTS.md)**.
+
 ### Key Technical Patterns
 * **Modular Monolith with enforced boundaries**: each module's repositories are used only inside that module; other modules call its service API (e.g. `InventoryStockService`, `ProductService.getProductEntity`). `ArchitectureTest` (ArchUnit) fails the build if this is violated.
 * **Acyclic module dependencies**: `product → inventory(stock)`, `procurement → product, supplier`, `inventory(receiving) → procurement`, `sales → customer, product, inventory, costing`, `costing(analysis) → sales`, `quality → inventory, product`, `portal → customer, product, sales`.
