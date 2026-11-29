@@ -123,7 +123,7 @@ class ApiEndToEndContractTest {
         assertMoney(soView, "grossProfit", "2600");
 
         // Dispatch is blocked until enough stock is QC-released.
-        JsonNode blocked = error(adminPostRaw("/sales-orders/" + soId + "/deliver", null));
+        JsonNode blocked = error(adminPostRaw("/sales-orders/" + soId + "/deliver", null).andExpect(status().isConflict()));
         assertThat(blocked.get("message").asText()).contains("Insufficient released stock");
 
         adminPost("/qc-inspections", Map.of("materialLotId", lot2.get("id").asLong(), "status", "PASSED"), 201);
@@ -162,7 +162,7 @@ class ApiEndToEndContractTest {
         }
 
         // A delivered order cannot be dispatched twice.
-        JsonNode twice = error(adminPostRaw("/sales-orders/" + soId + "/deliver", null));
+        JsonNode twice = error(adminPostRaw("/sales-orders/" + soId + "/deliver", null).andExpect(status().isConflict()));
         assertThat(twice.get("message").asText()).contains("already delivered");
     }
 
@@ -205,7 +205,7 @@ class ApiEndToEndContractTest {
     }
 
     @Test
-    @DisplayName("Error contract: validation 400, not found 404, duplicate 409")
+    @DisplayName("Error contract: validation/malformed 400, not found 404, duplicate 409")
     void errorResponses_contract() throws Exception {
         JsonNode invalid = error(perform(post(API + "/products"), adminToken, Map.of())
                 .andExpect(status().isBadRequest()));
@@ -220,6 +220,29 @@ class ApiEndToEndContractTest {
         Map<String, Object> product = Map.of("code", "E2E-DUP-" + runId, "name", "Dup");
         adminPost("/products", product, 201);
         perform(post(API + "/products"), adminToken, product).andExpect(status().isConflict());
+
+        JsonNode malformed = error(mockMvc.perform(post(API + "/products")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{not json"))
+                .andExpect(status().isBadRequest()));
+        assertThat(malformed.get("message").asText()).isEqualTo("Malformed or unreadable request body.");
+
+        error(perform(get(API + "/products/not-a-number"), adminToken, null).andExpect(status().isBadRequest()));
+        error(perform(get(API + "/no-such-endpoint"), adminToken, null).andExpect(status().isNotFound()));
+    }
+
+    @Test
+    @DisplayName("Login failures are 401 with one generic message (no account enumeration)")
+    void loginFailures_areGeneric401() throws Exception {
+        JsonNode wrongPassword = error(perform(post(API + "/auth/login"), null,
+                Map.of("email", "admin@chemicalfactory.com", "password", "wrong-password"))
+                .andExpect(status().isUnauthorized()));
+        JsonNode unknownUser = error(perform(post(API + "/auth/login"), null,
+                Map.of("email", "nobody-" + runId + "@example.invalid", "password", "whatever1"))
+                .andExpect(status().isUnauthorized()));
+
+        assertThat(wrongPassword.get("message").asText()).isEqualTo("Invalid email or password.");
+        assertThat(unknownUser.get("message").asText()).isEqualTo(wrongPassword.get("message").asText());
     }
 
     @Test

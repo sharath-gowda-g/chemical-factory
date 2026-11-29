@@ -1,5 +1,6 @@
 package com.zs.auth;
 
+import com.zs.common.exception.InvalidRequestException;
 import com.zs.auth.model.OtpVerification;
 import com.zs.auth.repository.OtpVerificationRepository;
 import com.zs.auth.service.EmailNotificationService;
@@ -78,7 +79,7 @@ class OtpServiceTest {
         )).thenReturn(Optional.of(validOtp));
 
         assertThatThrownBy(() -> otpService.verifyOtp("test@chemicalfactory.com", "123456", "REGISTRATION"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidRequestException.class)
                 .hasMessageContaining("expired");
     }
 
@@ -90,7 +91,7 @@ class OtpServiceTest {
         )).thenReturn(Optional.of(validOtp));
 
         assertThatThrownBy(() -> otpService.verifyOtp("test@chemicalfactory.com", "999999", "REGISTRATION"))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(InvalidRequestException.class)
                 .hasMessageContaining("Invalid verification code");
 
         assertThat(validOtp.getAttempts()).isEqualTo(1);

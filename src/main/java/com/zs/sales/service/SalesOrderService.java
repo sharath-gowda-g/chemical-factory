@@ -2,6 +2,7 @@ package com.zs.sales.service;
 
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.SalesOrderStatus;
+import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.customer.model.Customer;
@@ -149,7 +150,7 @@ public class SalesOrderService {
      * @param id The sales order database ID.
      * @return Updated SalesOrderResponse with DELIVERED status.
      * @throws ResourceNotFoundException If sales order is not found.
-     * @throws IllegalStateException     If order is not in CONFIRMED status or stock is insufficient.
+     * @throws BusinessRuleViolationException If order is not in CONFIRMED status or stock is insufficient.
      */
     @Transactional
     public SalesOrderResponse deliverSalesOrder(Long id) {
@@ -157,10 +158,10 @@ public class SalesOrderService {
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", id));
 
         if (salesOrder.getStatus() == SalesOrderStatus.DELIVERED) {
-            throw new IllegalStateException("Sales order " + salesOrder.getOrderNumber() + " is already delivered.");
+            throw new BusinessRuleViolationException("Sales order " + salesOrder.getOrderNumber() + " is already delivered.");
         }
         if (salesOrder.getStatus() == SalesOrderStatus.CANCELLED) {
-            throw new IllegalStateException("Cannot deliver cancelled sales order " + salesOrder.getOrderNumber());
+            throw new BusinessRuleViolationException("Cannot deliver cancelled sales order " + salesOrder.getOrderNumber());
         }
 
         Product product = salesOrder.getProduct();
@@ -174,7 +175,7 @@ public class SalesOrderService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         if (totalAvailable.compareTo(remainingToDeduct) < 0) {
-            throw new IllegalStateException(String.format(
+            throw new BusinessRuleViolationException(String.format(
                     "Insufficient released stock to dispatch order %s. Required: %s %s, Available: %s %s. Complete QC release first.",
                     salesOrder.getOrderNumber(), remainingToDeduct, salesOrder.getUnit(), totalAvailable, salesOrder.getUnit()
             ));
