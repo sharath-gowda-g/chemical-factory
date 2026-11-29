@@ -5,6 +5,47 @@
 
 const API_BASE = '/api/v1';
 
+/**
+ * The add modals for products, customers and suppliers double as edit modals.
+ * `locked` fields identify the record and cannot be changed once it exists.
+ */
+const ENTITY_FORMS = {
+    product: {
+        modal: 'modalProduct', form: 'formProduct', title: 'modalProductTitle', submit: 'btnProductSubmit',
+        activeGroup: 'prodActiveGroup', active: 'prodActive', locked: ['prodCode', 'prodUom'],
+        list: 'products', endpoint: '/products', codeField: 'code',
+        createTitle: 'Register Manufactured Chemical Product / Recipe', createSubmit: 'Save Chemical Product',
+        editTitle: 'Edit Chemical Product',
+        fill: p => ({
+            prodCode: p.code, prodUom: p.unitOfMeasure, prodName: p.name,
+            prodRawMatCost: p.rawMaterialCost, prodProdCost: p.productionCost,
+            prodBenchmarkPrice: p.benchmarkSellingPrice, prodRawMaterialsDesc: p.rawMaterialsDescription
+        })
+    },
+    customer: {
+        modal: 'modalCustomer', form: 'formCustomer', title: 'modalCustomerTitle', submit: 'btnCustomerSubmit',
+        activeGroup: 'custActiveGroup', active: 'custActive', locked: ['custCode'],
+        list: 'customers', endpoint: '/customers', codeField: 'customerCode',
+        createTitle: 'Register Customer Account', createSubmit: 'Save Customer',
+        editTitle: 'Edit Customer Account',
+        fill: c => ({
+            custCode: c.customerCode, custName: c.name, custGst: c.gstNumber,
+            custEmail: c.email, custAddress: c.address
+        })
+    },
+    supplier: {
+        modal: 'modalSupplier', form: 'formSupplier', title: 'modalSupplierTitle', submit: 'btnSupplierSubmit',
+        activeGroup: 'suppActiveGroup', active: 'suppActive', locked: ['suppCode'],
+        list: 'suppliers', endpoint: '/suppliers', codeField: 'supplierCode',
+        createTitle: 'Register Approved Chemical Vendor', createSubmit: 'Save Supplier',
+        editTitle: 'Edit Chemical Vendor',
+        fill: s => ({
+            suppCode: s.supplierCode, suppName: s.name, suppEmail: s.email,
+            suppAddress: s.address, suppDistanceKm: s.distanceKm
+        })
+    }
+};
+
 class ChemicalFactoryApp {
     constructor() {
         window.app = this;
@@ -18,6 +59,16 @@ class ChemicalFactoryApp {
         this.materialRequirements = [];
         this.costingAnalyses = [];
         this.currentLotFilter = 'ALL';
+
+        // Edit mode of the product / customer / supplier modals (null = creating a new record)
+        this.editingIds = { product: null, customer: null, supplier: null };
+        // Order targeted by the shared "Cancel with reason" modal: { kind: 'sales' | 'po', id }
+        this.cancelTarget = null;
+
+        // Administration tab
+        this.adminUsers = [];
+        this.resetPasswordUserId = null;
+        this.audit = { page: 0, size: 50, totalPages: 0, totalElements: 0 };
         
         // Search filters
         this.searchTerm = {
@@ -140,11 +191,13 @@ class ChemicalFactoryApp {
         });
 
         // Modal Openers
-        document.getElementById('btnOpenProductModal')?.addEventListener('click', () => this.openModal('modalProduct'));
-        document.getElementById('btnOpenCustomerModal')?.addEventListener('click', () => this.openModal('modalCustomer'));
-        document.getElementById('btnOpenSupplierModal')?.addEventListener('click', () => this.openModal('modalSupplier'));
+        document.getElementById('btnOpenProductModal')?.addEventListener('click', () => this.openEntityModal('product'));
+        document.getElementById('btnOpenCustomerModal')?.addEventListener('click', () => this.openEntityModal('customer'));
+        document.getElementById('btnOpenSupplierModal')?.addEventListener('click', () => this.openEntityModal('supplier'));
         document.getElementById('btnOpenSalesModal')?.addEventListener('click', () => this.openSalesModal());
         document.getElementById('btnOpenPoModal')?.addEventListener('click', () => this.openPoModal());
+        document.getElementById('poProductId')?.addEventListener('change', () => this.loadPoSupplierOffers());
+        document.getElementById('poSupplierId')?.addEventListener('change', () => this.applyPoOffer());
         document.getElementById('btnOpenQcModal')?.addEventListener('click', () => this.openQcModal());
 
         // Form Submissions
@@ -152,9 +205,29 @@ class ChemicalFactoryApp {
         document.getElementById('formCustomer')?.addEventListener('submit', (e) => this.handleCustomerSubmit(e));
         document.getElementById('formSupplier')?.addEventListener('submit', (e) => this.handleSupplierSubmit(e));
         document.getElementById('formSupplierLogin')?.addEventListener('submit', (e) => this.handleSupplierLoginSubmit(e));
+        document.getElementById('formSupplierCatalog')?.addEventListener('submit', (e) => this.handleSupplierCatalogSubmit(e));
         document.getElementById('formSalesOrder')?.addEventListener('submit', (e) => this.handleSalesOrderSubmit(e));
         document.getElementById('formPurchaseOrder')?.addEventListener('submit', (e) => this.handlePoSubmit(e));
         document.getElementById('formQcInspection')?.addEventListener('submit', (e) => this.handleQcSubmit(e));
+        document.getElementById('formCancelOrder')?.addEventListener('submit', (e) => this.handleCancelOrderSubmit(e));
+        document.getElementById('cancelReason')?.addEventListener('input', (e) => {
+            const counter = document.getElementById('cancelReasonCount');
+            if (counter) counter.innerText = e.target.value.length;
+        });
+
+        // Administration tab (admin only; the server enforces this too)
+        document.getElementById('formAdminResetPassword')?.addEventListener('submit', (e) => this.handleAdminResetPasswordSubmit(e));
+        document.getElementById('btnReloadUsers')?.addEventListener('click', () => this.loadAdminUsers());
+        document.getElementById('formAuditFilter')?.addEventListener('submit', (e) => {
+            e.preventDefault();
+            this.loadAuditLog(0);
+        });
+        document.getElementById('btnAuditClear')?.addEventListener('click', () => {
+            document.getElementById('formAuditFilter').reset();
+            this.loadAuditLog(0);
+        });
+        document.getElementById('btnAuditPrev')?.addEventListener('click', () => this.loadAuditLog(this.audit.page - 1));
+        document.getElementById('btnAuditNext')?.addEventListener('click', () => this.loadAuditLog(this.audit.page + 1));
 
         // Smart QC Purity validation
         document.getElementById('qcPurity')?.addEventListener('input', (e) => {
@@ -248,7 +321,7 @@ class ChemicalFactoryApp {
         if (!isoString) return '<span class="text-muted">—</span>';
         try {
             const date = new Date(isoString);
-            if (isNaN(date.getTime())) return `<span class="mono">${isoString}</span>`;
+            if (isNaN(date.getTime())) return `<span class="mono">${this.esc(isoString)}</span>`;
             
             // Format: "Aug 27, 2026 12:20:15 PM"
             const options = {
@@ -262,7 +335,7 @@ class ChemicalFactoryApp {
             };
             return `<span class="mono timestamp-badge">${date.toLocaleString('en-US', options)}</span>`;
         } catch (e) {
-            return `<span class="mono">${isoString}</span>`;
+            return `<span class="mono">${this.esc(isoString)}</span>`;
         }
     }
 
@@ -300,7 +373,8 @@ class ChemicalFactoryApp {
             procurement: ['Material Requirement Planning (MRP) & Purchase Orders', 'Auto-calculate shortages and issue approved supplier replenishment POs'],
             inventory: ['Factory Inventory & Quarantine Bay', 'Segregation zone for incoming raw chemicals and released active stock'],
             quality: ['Quality Control (QC) & COA Lab', 'Perform analytical assay tests, verify purity/pH, and issue release certificates'],
-            costing: ['Profit & Loss Ledger (P&L)', 'Sales order profitability, gross margins, and multi-lot FIFO cost audits']
+            costing: ['Profit & Loss Ledger (P&L)', 'Sales order profitability, gross margins, and multi-lot FIFO cost audits'],
+            admin: ['Administration', 'User accounts, sign-in lockouts and the security audit trail']
         };
 
         if (titles[tabId]) {
@@ -310,6 +384,9 @@ class ChemicalFactoryApp {
 
         if (tabId === 'costing') {
             this.renderCostingOrders();
+        }
+        if (tabId === 'admin' && this.isAdmin()) {
+            this.loadAdminData();
         }
     }
 
@@ -332,10 +409,13 @@ class ChemicalFactoryApp {
         }
     }
 
+    /** Logout button: revokes all of the user's sessions server-side, then signs out locally. */
     logout() {
-        localStorage.removeItem('chemical_factory_jwt_token');
-        localStorage.removeItem('chemical_factory_jwt_user');
-        window.location.href = '/login.html';
+        Account.logout();
+    }
+
+    isAdmin() {
+        return this.getCurrentUser()?.role === 'ROLE_ADMIN';
     }
 
     updateUserHeader() {
@@ -376,8 +456,10 @@ class ChemicalFactoryApp {
             });
 
             if (res.status === 401) {
-                // Missing, invalid or expired token: the session is over.
-                this.logout();
+                // Missing, invalid or expired token: the session is over and there is nothing
+                // to revoke server-side, so just clear it locally.
+                Account.clearSession();
+                window.location.href = '/login.html';
                 throw new Error('Authentication required. Please sign in.');
             }
             if (res.status === 403) {
@@ -543,9 +625,9 @@ class ChemicalFactoryApp {
                     <td><strong class="text-warning">₹${inventoryValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
                     <td><span class="badge badge-success">RELEASED / READY</span></td>
                     <td>
-                        <button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${p.id})">
+                        ${this.isActiveRecord(p) ? `<button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${Number(p.id)})">
                             Create Deal
-                        </button>
+                        </button>` : this.inactiveBadge(p)}
                     </td>
                 </tr>
             `;
@@ -565,7 +647,7 @@ class ChemicalFactoryApp {
         }
 
         if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="11" class="text-center text-muted">No matching chemicals found. <button class="btn btn-outline btn-sm ml-2" onclick="app.openModal('modalProduct')">+ Register Chemical</button></td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="11" class="text-center text-muted">No matching chemicals found. <button class="btn btn-outline btn-sm ml-2" onclick="app.openEntityModal('product')">+ Register Chemical</button></td></tr>`;
             return;
         }
 
@@ -578,12 +660,14 @@ class ChemicalFactoryApp {
             const benchmarkPrice = parseFloat(p.benchmarkSellingPrice || 0);
             const stdProfit = benchmarkPrice - stdCost;
             const stdMargin = benchmarkPrice > 0 ? ((stdProfit / benchmarkPrice) * 100).toFixed(1) : 0;
+            const active = this.isActiveRecord(p);
+            const uom = this.esc(p.unitOfMeasure);
 
             return `
                 <tr>
-                    <td class="mono"><strong>${p.code}</strong></td>
-                    <td><strong>${p.name}</strong></td>
-                    <td><span class="badge badge-info">${p.unitOfMeasure}</span></td>
+                    <td class="mono"><strong>${this.esc(p.code)}</strong></td>
+                    <td><strong>${this.esc(p.name)}</strong> ${this.inactiveBadge(p)}</td>
+                    <td><span class="badge badge-info">${uom}</span></td>
                     <td>₹${rawMat.toFixed(2)}</td>
                     <td>₹${prodCost.toFixed(2)}</td>
                     <td><strong class="text-warning">₹${stdCost.toFixed(2)}</strong></td>
@@ -593,15 +677,16 @@ class ChemicalFactoryApp {
                             ${stdProfit >= 0 ? '+' : '-'}₹${Math.abs(stdProfit).toFixed(2)} (${stdMargin}%)
                         </span>
                     </td>
-                    <td><span class="text-muted" style="font-size: 0.85rem;">${p.rawMaterialsDescription || '—'}</span></td>
+                    <td><span class="text-muted" style="font-size: 0.85rem;">${this.esc(p.rawMaterialsDescription || '—')}</span></td>
                     <td>
-                        <strong style="color: ${avail > 0 ? '#34d399' : '#f87171'}">${avail.toLocaleString('en-IN')} ${p.unitOfMeasure}</strong>
+                        <strong style="color: ${avail > 0 ? '#34d399' : '#f87171'}">${avail.toLocaleString('en-IN')} ${uom}</strong>
                         ${quar > 0 ? `<br><small style="color: #fbbf24;">(${quar.toLocaleString('en-IN')} in QC)</small>` : ''}
                     </td>
-                    <td>
-                        <button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${p.id})">
+                    <td style="white-space: nowrap;">
+                        ${active ? `<button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${Number(p.id)})">
                             Create Deal
-                        </button>
+                        </button>` : ''}
+                        <button class="btn btn-outline btn-sm" onclick="app.openEntityModal('product', ${Number(p.id)})">Edit</button>
                     </td>
                 </tr>
             `;
@@ -613,15 +698,16 @@ class ChemicalFactoryApp {
         const custTbody = document.querySelector('#customersTable tbody');
         if (custTbody) {
             if (this.customers.length === 0) {
-                custTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No customers registered.</td></tr>';
+                custTbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No customers registered.</td></tr>';
             } else {
                 custTbody.innerHTML = this.customers.map(c => `
                     <tr>
-                        <td class="mono"><strong>${c.customerCode}</strong></td>
-                        <td><strong>${c.name}</strong></td>
-                        <td>${c.gstNumber ? `<span class="badge" style="background: rgba(14, 165, 233, 0.12); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.25); font-family: monospace;">${c.gstNumber}</span>` : '<span class="text-muted">—</span>'}</td>
-                        <td>${c.email || '—'}</td>
-                        <td>${c.address || '—'}</td>
+                        <td class="mono"><strong>${this.esc(c.customerCode)}</strong></td>
+                        <td><strong>${this.esc(c.name)}</strong> ${this.inactiveBadge(c)}</td>
+                        <td>${c.gstNumber ? `<span class="badge" style="background: rgba(14, 165, 233, 0.12); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.25); font-family: monospace;">${this.esc(c.gstNumber)}</span>` : '<span class="text-muted">—</span>'}</td>
+                        <td>${this.esc(c.email || '—')}</td>
+                        <td>${this.esc(c.address || '—')}</td>
+                        <td><button class="btn btn-outline btn-sm" onclick="app.openEntityModal('customer', ${Number(c.id)})">Edit</button></td>
                     </tr>
                 `).join('');
             }
@@ -631,15 +717,19 @@ class ChemicalFactoryApp {
         const suppTbody = document.querySelector('#suppliersTable tbody');
         if (suppTbody) {
             if (this.suppliers.length === 0) {
-                suppTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No suppliers registered.</td></tr>';
+                suppTbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No suppliers registered.</td></tr>';
             } else {
                 const isAdmin = this.getCurrentUser()?.role === 'ROLE_ADMIN';
                 suppTbody.innerHTML = this.suppliers.map(s => `
                     <tr>
-                        <td class="mono"><strong>${s.supplierCode}</strong></td>
-                        <td>${s.name}</td>
-                        <td>${s.email || '—'}</td>
-                        <td>${s.address || '—'}</td>
+                        <td class="mono"><strong>${this.esc(s.supplierCode)}</strong></td>
+                        <td>${this.esc(s.name)} ${this.inactiveBadge(s)}</td>
+                        <td>${this.esc(s.email || '—')}</td>
+                        <td>${s.distanceKm != null ? parseFloat(s.distanceKm) + ' km' : '—'}</td>
+                        <td style="white-space: nowrap;">
+                            <button class="btn btn-outline btn-sm" onclick="app.openSupplierCatalog(${Number(s.id)})">Catalog</button>
+                            <button class="btn btn-outline btn-sm" onclick="app.openEntityModal('supplier', ${Number(s.id)})">Edit</button>
+                        </td>
                         ${isAdmin ? `<td><button class="btn btn-outline btn-sm" onclick="app.openSupplierLoginModal(${Number(s.id)})">Create Login</button></td>` : ''}
                     </tr>
                 `).join('');
@@ -702,6 +792,9 @@ class ChemicalFactoryApp {
                         <button class="btn btn-primary btn-sm" onclick="app.deliverSalesOrder(${so.id})">
                             Dispatch Order
                         </button>
+                        <button class="btn btn-outline btn-sm" onclick="app.openCancelOrderModal('sales', ${Number(so.id)})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
+                            Cancel
+                        </button>
                     </div>
                 `;
             } else {
@@ -710,21 +803,21 @@ class ChemicalFactoryApp {
 
             const cust = this.customers.find(c => c.customerCode === so.customerCode || c.id === so.customerId);
             const customerDisplay = cust 
-                ? `<div><strong>${cust.name}</strong><br><small class="mono text-muted" style="font-size: 0.72rem;">${so.customerCode}${cust.gstNumber ? ` • <span style="color: #38bdf8;">${cust.gstNumber}</span>` : ''}</small></div>`
-                : `<span class="mono"><strong>${so.customerCode}</strong></span>`;
+                ? `<div><strong>${this.esc(cust.name)}</strong><br><small class="mono text-muted" style="font-size: 0.72rem;">${this.esc(so.customerCode)}${cust.gstNumber ? ` • <span style="color: #38bdf8;">${this.esc(cust.gstNumber)}</span>` : ''}</small></div>`
+                : `<span class="mono"><strong>${this.esc(so.customerCode)}</strong></span>`;
 
             return `
                 <tr>
-                    <td class="mono"><strong>${so.orderNumber}</strong></td>
+                    <td class="mono"><strong>${this.esc(so.orderNumber)}</strong></td>
                     <td>${customerDisplay}</td>
-                    <td><span class="badge badge-info">${so.productCode}</span></td>
-                    <td><strong>${so.orderedQuantity} ${so.unit || ''}</strong></td>
+                    <td><span class="badge badge-info">${this.esc(so.productCode)}</span></td>
+                    <td><strong>${this.esc(so.orderedQuantity)} ${this.esc(so.unit || '')}</strong></td>
                     <td>₹${unitPrice.toFixed(2)}</td>
                     <td class="text-muted">₹${unitCost.toFixed(2)}</td>
                     <td><strong>₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
                     <td class="text-muted">₹${totalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                     <td>${profitBadge}</td>
-                    <td>${this.getStatusBadge(so.status)}</td>
+                    <td>${this.statusCell(so)}</td>
                     <td>${this.formatDateTime(so.createdAt)}</td>
                     <td>${actionHtml}</td>
                 </tr>
@@ -867,25 +960,35 @@ class ChemicalFactoryApp {
             } else {
                 poTbody.innerHTML = filtered.map(po => `
                     <tr>
-                        <td class="mono"><strong>${po.poNumber}</strong></td>
-                        <td>${po.supplierCode}</td>
-                        <td><span class="badge badge-info">${po.productCode}</span></td>
-                        <td><strong>${po.orderedQuantity} ${po.unit || ''}</strong></td>
+                        <td class="mono"><strong>${this.esc(po.poNumber)}</strong></td>
+                        <td>${this.esc(po.supplierCode)}</td>
+                        <td><span class="badge badge-info">${this.esc(po.productCode)}</span></td>
+                        <td><strong>${this.esc(po.orderedQuantity)} ${this.esc(po.unit || '')}</strong></td>
                         <td>₹${parseFloat(po.unitPrice || 0).toFixed(2)}</td>
                         <td><strong>₹${parseFloat(po.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
-                        <td>${this.getStatusBadge(po.status)}</td>
+                        <td>${this.statusCell(po)}</td>
                         <td>${this.formatDateTime(po.createdAt)}</td>
-                        <td>
-                            ${po.status !== 'RECEIVED' ? `
-                                <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${po.id})">
-                                    Receive into Quarantine
-                                </button>
-                            ` : '<span class="text-muted">Received</span>'}
-                        </td>
+                        <td>${this.purchaseOrderActions(po)}</td>
                     </tr>
                 `).join('');
             }
         }
+    }
+
+    purchaseOrderActions(po) {
+        if (po.status === 'RECEIVED') return '<span class="text-muted">Received</span>';
+        if (po.status === 'CANCELLED') return '<span class="text-muted">Cancelled</span>';
+        return `
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                <button class="btn btn-primary btn-sm" onclick="app.receiveLot(${Number(po.id)})">
+                    Receive into Quarantine
+                </button>
+                ${po.status === 'APPROVED' ? `
+                    <button class="btn btn-outline btn-sm" onclick="app.openCancelOrderModal('po', ${Number(po.id)})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">
+                        Cancel
+                    </button>` : ''}
+            </div>
+        `;
     }
 
     renderInventory() {
@@ -1070,7 +1173,7 @@ class ChemicalFactoryApp {
                         ` : '<span class="badge" style="background: rgba(148, 163, 184, 0.1); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.2);">Pending Dispatch</span>'}
                     </td>
                     <td>${isDelivered ? `<strong>${marginPct.toFixed(1)}%</strong>` : '<span class="text-muted">—</span>'}</td>
-                    <td>${this.getStatusBadge(so.status)}</td>
+                    <td>${this.statusCell(so)}</td>
                     <td>
                         <button class="btn btn-outline btn-sm" onclick="app.openOrderCostingModal(${so.id})">
                             View Tier Details
@@ -1189,7 +1292,7 @@ class ChemicalFactoryApp {
     // --- Badges & Formatting ---
     getStatusBadge(status) {
         if (!status) return '—';
-        const str = status.toString();
+        const str = this.esc(status);
         if (['RELEASED', 'APPROVED', 'PASSED', 'COMPLETED', 'DELIVERED', 'DISPATCHED'].includes(str)) {
             return `<span class="badge badge-success">${str}</span>`;
         }
@@ -1221,19 +1324,22 @@ class ChemicalFactoryApp {
         const prodSelect = document.getElementById('soProductId');
         const priceInput = document.getElementById('soUnitPrice');
 
+        // Inactive customers and products cannot be used for new orders (the server rejects them).
+        const customers = this.customers.filter(c => this.isActiveRecord(c));
+        const products = this.products.filter(p => this.isActiveRecord(p));
         if (custSelect) {
-            custSelect.innerHTML = this.customers.length > 0 
-                ? this.customers.map(c => `<option value="${c.id}">${c.customerCode} — ${c.name}</option>`).join('')
-                : '<option disabled>No customers registered. Add a customer first.</option>';
+            custSelect.innerHTML = customers.length > 0 
+                ? customers.map(c => `<option value="${Number(c.id)}">${this.esc(c.customerCode)} — ${this.esc(c.name)}</option>`).join('')
+                : '<option disabled>No active customers. Add or reactivate a customer first.</option>';
         }
         if (prodSelect) {
-            prodSelect.innerHTML = this.products.length > 0
-                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name} (₹${parseFloat(p.benchmarkSellingPrice || p.standardCost || 0).toFixed(2)}/${p.unitOfMeasure})</option>`).join('')
-                : '<option disabled>No products registered. Add a chemical product first.</option>';
+            prodSelect.innerHTML = products.length > 0
+                ? products.map(p => `<option value="${Number(p.id)}">${this.esc(p.code)} — ${this.esc(p.name)} (₹${parseFloat(p.benchmarkSellingPrice || p.standardCost || 0).toFixed(2)}/${this.esc(p.unitOfMeasure)})</option>`).join('')
+                : '<option disabled>No active products. Add or reactivate a chemical product first.</option>';
         }
 
-        if (this.products.length > 0 && priceInput) {
-            const firstProd = this.products[0];
+        if (products.length > 0 && priceInput) {
+            const firstProd = products[0];
             priceInput.value = parseFloat(firstProd.benchmarkSellingPrice || firstProd.standardCost || 18.00).toFixed(2);
         }
 
@@ -1260,47 +1366,69 @@ class ChemicalFactoryApp {
         }
     }
 
-    openPoModal() {
-        const suppSelect = document.getElementById('poSupplierId');
+    async openPoModal() {
         const prodSelect = document.getElementById('poProductId');
-        const priceInput = document.getElementById('poUnitPrice');
         const notesInput = document.getElementById('poNotes');
 
-        if (suppSelect) {
-            suppSelect.innerHTML = this.suppliers.length > 0
-                ? this.suppliers.map(s => `<option value="${s.id}">${s.supplierCode} — ${s.name}</option>`).join('')
-                : '<option disabled>No suppliers registered. Add a supplier first.</option>';
-        }
         if (prodSelect) {
-            prodSelect.innerHTML = this.products.length > 0
-                ? this.products.map(p => `<option value="${p.id}">${p.code} — ${p.name} (₹${parseFloat(p.rawMaterialCost || p.standardCost || 0).toFixed(2)}/${p.unitOfMeasure})</option>`).join('')
-                : '<option disabled>No products registered.</option>';
-        }
-        if (this.products.length > 0 && priceInput) {
-            const firstProd = this.products[0];
-            priceInput.value = parseFloat(firstProd.rawMaterialCost || firstProd.standardCost || 8.00).toFixed(2);
+            const products = this.products.filter(p => this.isActiveRecord(p));
+            prodSelect.innerHTML = products.length > 0
+                ? products.map(p => `<option value="${Number(p.id)}">${this.esc(p.code)} — ${this.esc(p.name)}</option>`).join('')
+                : '<option disabled>No active products registered.</option>';
         }
         if (notesInput) {
             notesInput.value = '';
         }
-
         this.openModal('modalPurchaseOrder');
+        await this.loadPoSupplierOffers();
     }
 
-    openPoModalWithShortage(productCode, shortageQuantity, requirementNumber, salesOrderNumber) {
-        this.openPoModal();
+    /** Fills the supplier list with the suppliers that supply the selected chemical (cheapest first). */
+    async loadPoSupplierOffers() {
+        const productId = parseInt(document.getElementById('poProductId')?.value);
+        const suppSelect = document.getElementById('poSupplierId');
+        this.poOffers = [];
+        if (!suppSelect || isNaN(productId)) return;
+        suppSelect.innerHTML = '<option disabled selected>Loading suppliers...</option>';
+        try {
+            this.poOffers = await this.api(`/suppliers/offers?productId=${productId}`) || [];
+        } catch (err) {
+            this.poOffers = [];
+        }
+        suppSelect.innerHTML = this.poOffers.length > 0
+            ? this.poOffers.map(o => `<option value="${o.supplierId}">${o.supplierCode} — ${o.supplierName} (₹${parseFloat(o.unitPrice).toFixed(2)}, max ${parseFloat(o.maxSupplyQuantity)} ${o.unit}${o.distanceKm != null ? ', ' + parseFloat(o.distanceKm) + ' km' : ''})</option>`).join('')
+            : '<option value="" disabled selected>No supplier supplies this chemical. Add it to a supplier\'s catalog first.</option>';
+        this.applyPoOffer();
+    }
+
+    /** Pre-fills the price from the chosen supplier's catalog and shows its maximum supply quantity. */
+    applyPoOffer() {
+        const supplierId = parseInt(document.getElementById('poSupplierId')?.value);
+        const offer = (this.poOffers || []).find(o => o.supplierId === supplierId);
+        const priceInput = document.getElementById('poUnitPrice');
+        const qtyInput = document.getElementById('poQuantity');
+        const hint = document.getElementById('poOfferHint');
+        if (offer) {
+            if (priceInput) priceInput.value = parseFloat(offer.unitPrice).toFixed(2);
+            if (qtyInput) qtyInput.max = offer.maxSupplyQuantity;
+            if (hint) hint.innerText = `Catalog price ₹${parseFloat(offer.unitPrice).toFixed(2)}/${offer.unit}; this supplier can supply at most ${parseFloat(offer.maxSupplyQuantity)} ${offer.unit} per order.`;
+        } else {
+            if (qtyInput) qtyInput.removeAttribute('max');
+            if (hint) hint.innerText = '';
+        }
+    }
+
+    async openPoModalWithShortage(productCode, shortageQuantity, requirementNumber, salesOrderNumber) {
+        await this.openPoModal();
         const prodSelect = document.getElementById('poProductId');
         const qtyInput = document.getElementById('poQuantity');
-        const priceInput = document.getElementById('poUnitPrice');
         const notesInput = document.getElementById('poNotes');
 
         if (prodSelect) {
             const prod = this.products.find(p => p.code === productCode);
             if (prod) {
                 prodSelect.value = prod.id;
-                if (priceInput) {
-                    priceInput.value = parseFloat(prod.rawMaterialCost || prod.standardCost || 8.00).toFixed(2);
-                }
+                await this.loadPoSupplierOffers();
             }
         }
         if (qtyInput && shortageQuantity) {
@@ -1428,69 +1556,432 @@ class ChemicalFactoryApp {
     }
 
     // --- Action Handlers ---
+    // --- Product / customer / supplier: create and edit share one modal each ---
+    openEntityModal(kind, id = null) {
+        const cfg = ENTITY_FORMS[kind];
+        const record = id == null ? null : this[cfg.list].find(r => r.id === id);
+        if (id != null && !record) return;
+
+        document.getElementById(cfg.form).reset();
+        this.editingIds[kind] = record ? record.id : null;
+
+        document.getElementById(cfg.title).innerText = record ? `${cfg.editTitle} — ${record[cfg.codeField]}` : cfg.createTitle;
+        document.getElementById(cfg.submit).innerText = record ? 'Save Changes' : cfg.createSubmit;
+        cfg.locked.forEach(fieldId => {
+            const el = document.getElementById(fieldId);
+            if (!el) return;
+            if (el.tagName === 'SELECT') el.disabled = !!record;
+            else el.readOnly = !!record;
+            el.title = record ? 'Cannot be changed after creation' : '';
+        });
+        document.getElementById(cfg.activeGroup).style.display = record ? '' : 'none';
+        document.getElementById(cfg.active).checked = record ? this.isActiveRecord(record) : true;
+
+        if (record) {
+            Object.entries(cfg.fill(record)).forEach(([fieldId, value]) => {
+                const el = document.getElementById(fieldId);
+                if (el) el.value = value ?? '';
+            });
+        }
+        this.openModal(cfg.modal);
+    }
+
+    /** POSTs a new record or PUTs the one being edited, then refreshes the console. */
+    async saveEntity(kind, createPayload, updatePayload, describe) {
+        const cfg = ENTITY_FORMS[kind];
+        const id = this.editingIds[kind];
+        const isEdit = id != null;
+        try {
+            const res = isEdit
+                ? await this.api(`${cfg.endpoint}/${id}`, { method: 'PUT', body: JSON.stringify(updatePayload) })
+                : await this.api(cfg.endpoint, { method: 'POST', body: JSON.stringify(createPayload) });
+            const label = describe(res);
+            this.showToast(`${label} ${isEdit ? 'updated' : 'created'}!`, 'success');
+            this.logActivity(isEdit
+                ? `Updated ${label}${this.isActiveRecord(res) ? '' : ' (inactive)'}`
+                : `Registered ${label}`, isEdit ? 'info' : 'success');
+            this.closeModal(cfg.modal);
+            document.getElementById(cfg.form).reset();
+            this.editingIds[kind] = null;
+            await this.loadAllData();
+        } catch (err) {}
+    }
+
+    editingRecord(kind) {
+        const id = this.editingIds[kind];
+        return id == null ? null : this[ENTITY_FORMS[kind].list].find(r => r.id === id) || null;
+    }
+
     async handleProductSubmit(e) {
         e.preventDefault();
         const rawMat = parseFloat(document.getElementById('prodRawMatCost')?.value || 0);
         const prodCost = parseFloat(document.getElementById('prodProdCost')?.value || 0);
         const benchmark = parseFloat(document.getElementById('prodBenchmarkPrice')?.value || 0);
+        const existing = this.editingRecord('product');
 
-        const payload = {
-            code: document.getElementById('prodCode').value.trim(),
+        const fields = {
             name: document.getElementById('prodName').value.trim(),
-            unitOfMeasure: document.getElementById('prodUom').value,
             rawMaterialCost: rawMat,
             productionCost: prodCost,
             standardCost: rawMat + prodCost,
             benchmarkSellingPrice: benchmark,
             rawMaterialsDescription: document.getElementById('prodRawMaterialsDesc')?.value?.trim() || ''
         };
-
-        try {
-            const res = await this.api('/products', { method: 'POST', body: JSON.stringify(payload) });
-            this.showToast(`Chemical ${res.code} created!`, 'success');
-            this.logActivity(`Registered new chemical product: ${res.code} (${res.name}) - Std Cost: ₹${res.standardCost}`, 'success');
-            this.closeModal('modalProduct');
-            document.getElementById('formProduct').reset();
-            await this.loadAllData();
-        } catch (err) {}
+        await this.saveEntity('product',
+            {
+                code: document.getElementById('prodCode').value.trim(),
+                unitOfMeasure: document.getElementById('prodUom').value,
+                ...fields
+            },
+            {
+                ...fields,
+                // Not editable in this form: send back the current value so it is kept.
+                safetyStockQuantity: existing?.safetyStockQuantity,
+                active: document.getElementById('prodActive').checked
+            },
+            res => `chemical ${res.code} (${res.name})`);
     }
 
     async handleCustomerSubmit(e) {
         e.preventDefault();
-        const payload = {
-            customerCode: document.getElementById('custCode').value.trim(),
+        const existing = this.editingRecord('customer');
+        const fields = {
             name: document.getElementById('custName').value.trim(),
             gstNumber: document.getElementById('custGst') ? document.getElementById('custGst').value.trim().toUpperCase() : null,
             email: document.getElementById('custEmail').value.trim(),
             address: document.getElementById('custAddress').value.trim()
         };
-
-        try {
-            const res = await this.api('/customers', { method: 'POST', body: JSON.stringify(payload) });
-            this.showToast(`Customer ${res.customerCode} created!`, 'success');
-            this.logActivity(`Onboarded customer: ${res.customerCode} (${res.name})`, 'info');
-            this.closeModal('modalCustomer');
-            document.getElementById('formCustomer').reset();
-            await this.loadAllData();
-        } catch (err) {}
+        await this.saveEntity('customer',
+            { customerCode: document.getElementById('custCode').value.trim(), ...fields },
+            { ...fields, phone: existing?.phone, active: document.getElementById('custActive').checked },
+            res => `customer ${res.customerCode} (${res.name})`);
     }
 
     async handleSupplierSubmit(e) {
         e.preventDefault();
-        const payload = {
-            supplierCode: document.getElementById('suppCode').value.trim(),
+        const existing = this.editingRecord('supplier');
+        const distance = document.getElementById('suppDistanceKm')?.value;
+        const fields = {
             name: document.getElementById('suppName').value.trim(),
             email: document.getElementById('suppEmail').value.trim(),
-            address: document.getElementById('suppAddress') ? document.getElementById('suppAddress').value.trim() : null
+            address: document.getElementById('suppAddress') ? document.getElementById('suppAddress').value.trim() : null,
+            distanceKm: distance !== undefined && distance !== '' ? parseFloat(distance) : null
         };
+        await this.saveEntity('supplier',
+            { supplierCode: document.getElementById('suppCode').value.trim(), ...fields },
+            { ...fields, phone: existing?.phone, active: document.getElementById('suppActive').checked },
+            res => `supplier ${res.supplierCode} (${res.name})`);
+    }
 
+    // --- Cancel a sales order (CONFIRMED) or purchase order (APPROVED) with a reason ---
+    openCancelOrderModal(kind, id) {
+        const isSales = kind === 'sales';
+        const order = (isSales ? this.salesOrders : this.purchaseOrders).find(o => o.id === id);
+        if (!order) return;
+        this.cancelTarget = { kind, id };
+
+        const number = isSales ? order.orderNumber : order.poNumber;
+        const qty = `${order.orderedQuantity} ${order.unit || ''}`.trim();
+        document.getElementById('cancelOrderTitle').innerText = isSales
+            ? `Cancel Sales Order ${number}`
+            : `Cancel Purchase Order ${number}`;
+        document.getElementById('cancelOrderDescription').innerText = isSales
+            ? `The order from ${order.customerCode} for ${qty} of ${order.productCode} will be cancelled and will not be dispatched. This cannot be undone.`
+            : `The purchase of ${qty} of ${order.productCode} from ${order.supplierCode} will be cancelled and can no longer be received. This cannot be undone.`;
+        document.getElementById('formCancelOrder').reset();
+        document.getElementById('cancelReasonCount').innerText = '0';
+        this.openModal('modalCancelOrder');
+        document.getElementById('cancelReason').focus();
+    }
+
+    async handleCancelOrderSubmit(e) {
+        e.preventDefault();
+        if (!this.cancelTarget) return;
+        const reason = document.getElementById('cancelReason').value.trim();
+        if (!reason) {
+            this.showToast('Please enter a reason for the cancellation.', 'error');
+            return;
+        }
+        if (reason.length > 500) {
+            this.showToast('The reason can be at most 500 characters.', 'error');
+            return;
+        }
+
+        const { kind, id } = this.cancelTarget;
+        const endpoint = kind === 'sales' ? `/sales-orders/${id}/cancel` : `/purchase-orders/${id}/cancel`;
+        const btn = document.getElementById('btnCancelOrderSubmit');
+        if (btn) btn.disabled = true;
         try {
-            const res = await this.api('/suppliers', { method: 'POST', body: JSON.stringify(payload) });
-            this.showToast(`Supplier ${res.supplierCode} registered!`, 'success');
-            this.logActivity(`Registered raw material supplier: ${res.supplierCode} (${res.name})`, 'info');
-            this.closeModal('modalSupplier');
-            document.getElementById('formSupplier').reset();
+            const res = await this.api(endpoint, { method: 'POST', body: JSON.stringify({ reason }) });
+            const number = kind === 'sales' ? res.orderNumber : res.poNumber;
+            this.showToast(`${kind === 'sales' ? 'Sales order' : 'Purchase order'} ${number} cancelled.`, 'success');
+            this.logActivity(`Cancelled ${kind === 'sales' ? 'sales order' : 'purchase order'} ${number}: ${res.cancellationReason || reason}`, 'warning');
+            this.closeModal('modalCancelOrder');
+            this.cancelTarget = null;
             await this.loadAllData();
+        } catch (err) {
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    // --- Administration: users and audit log (admin only; the server enforces this too) ---
+    async loadAdminData() {
+        if (!this.isAdmin()) return;
+        await Promise.allSettled([this.loadAdminUsers(), this.loadAuditLog(0)]);
+    }
+
+    async loadAdminUsers() {
+        if (!this.isAdmin()) return;
+        const tbody = document.querySelector('#adminUsersTable tbody');
+        try {
+            this.adminUsers = await this.api('/admin/users') || [];
+        } catch (err) {
+            if (tbody) tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted">${this.esc(err.message)}</td></tr>`;
+            return;
+        }
+        this.renderAdminUsers();
+    }
+
+    isOwnAccount(user) {
+        const me = this.getCurrentUser() || {};
+        if (me.userId != null && user.id === me.userId) return true;
+        return !!(user.email && me.email && user.email.toLowerCase() === me.email.toLowerCase());
+    }
+
+    renderAdminUsers() {
+        const tbody = document.querySelector('#adminUsersTable tbody');
+        if (!tbody) return;
+        if (this.adminUsers.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No user accounts found.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = this.adminUsers.map(u => {
+            const id = Number(u.id);
+            const self = this.isOwnAccount(u);
+            const statusBadge = u.active
+                ? '<span class="badge badge-success">Active</span>'
+                : '<span class="badge badge-danger">Inactive</span>';
+            const verifiedBadge = u.emailVerified === false ? ' <span class="badge badge-warning">Unverified</span>' : '';
+            const lockedCell = u.locked
+                ? `<span class="badge badge-warning">Locked</span><br>${this.formatDateTime(u.lockedUntil)}`
+                : '<span class="text-muted">—</span>';
+            const toggleBtn = u.active
+                ? `<button class="btn btn-outline btn-sm" onclick="app.setUserActive(${id}, false)" ${self ? 'disabled title="You cannot deactivate your own account"' : ''}>Deactivate</button>`
+                : `<button class="btn btn-outline btn-sm" onclick="app.setUserActive(${id}, true)">Activate</button>`;
+            return `
+                <tr>
+                    <td class="mono">${this.esc(u.email)}${self ? ' <span class="badge badge-info">You</span>' : ''}</td>
+                    <td>${this.esc(u.fullName || '—')}</td>
+                    <td><span class="badge badge-info">${this.esc(u.role)}</span></td>
+                    <td>${this.esc(u.companyName || '—')}</td>
+                    <td>${statusBadge}${verifiedBadge}</td>
+                    <td>${lockedCell}</td>
+                    <td>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                            ${toggleBtn}
+                            ${u.locked ? `<button class="btn btn-outline btn-sm" onclick="app.unlockUser(${id})">Unlock</button>` : ''}
+                            <button class="btn btn-outline btn-sm" onclick="app.openAdminResetPassword(${id})">Reset Password</button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    replaceAdminUser(updated) {
+        if (!updated) return;
+        const idx = this.adminUsers.findIndex(u => u.id === updated.id);
+        if (idx >= 0) this.adminUsers[idx] = updated;
+        this.renderAdminUsers();
+    }
+
+    async setUserActive(userId, active) {
+        try {
+            const res = await this.api(`/admin/users/${userId}/status`, { method: 'PATCH', body: JSON.stringify({ active }) });
+            this.showToast(`${res.email} ${active ? 'activated' : 'deactivated'}.`, 'success');
+            this.logActivity(`User ${res.email} ${active ? 'activated' : 'deactivated'}`, active ? 'info' : 'warning');
+            this.replaceAdminUser(res);
+        } catch (err) {}
+    }
+
+    async unlockUser(userId) {
+        try {
+            const res = await this.api(`/admin/users/${userId}/unlock`, { method: 'POST' });
+            this.showToast(`${res.email} unlocked.`, 'success');
+            this.logActivity(`Cleared sign-in lockout for ${res.email}`, 'info');
+            this.replaceAdminUser(res);
+        } catch (err) {}
+    }
+
+    openAdminResetPassword(userId) {
+        const user = this.adminUsers.find(u => u.id === userId);
+        if (!user) return;
+        this.resetPasswordUserId = user.id;
+        document.getElementById('formAdminResetPassword').reset();
+        document.getElementById('adminResetUserEmail').innerText = user.email;
+        this.showAdminResetError(null);
+        this.openModal('modalAdminResetPassword');
+        document.getElementById('adminResetNewPassword').focus();
+    }
+
+    showAdminResetError(message) {
+        const el = document.getElementById('adminResetError');
+        if (!el) return;
+        el.innerText = message || '';
+        el.style.display = message ? 'block' : 'none';
+    }
+
+    async handleAdminResetPasswordSubmit(e) {
+        e.preventDefault();
+        const newPassword = document.getElementById('adminResetNewPassword').value;
+        const confirmPassword = document.getElementById('adminResetConfirmPassword').value;
+        const weak = Account.validatePassword(newPassword);
+        if (weak) {
+            this.showAdminResetError(weak);
+            return;
+        }
+        if (newPassword !== confirmPassword) {
+            this.showAdminResetError('The passwords do not match.');
+            return;
+        }
+        this.showAdminResetError(null);
+        try {
+            const res = await this.api(`/admin/users/${this.resetPasswordUserId}/reset-password`, {
+                method: 'POST',
+                body: JSON.stringify({ newPassword })
+            });
+            this.showToast(`Password reset for ${res.email}.`, 'success');
+            this.logActivity(`Administrator reset the password of ${res.email}`, 'warning');
+            this.closeModal('modalAdminResetPassword');
+            this.resetPasswordUserId = null;
+            this.replaceAdminUser(res);
+        } catch (err) {
+            this.showAdminResetError(err.message);
+        }
+    }
+
+    readAuditFilters() {
+        return {
+            action: document.getElementById('auditFilterAction')?.value.trim() || '',
+            entityType: document.getElementById('auditFilterEntityType')?.value.trim() || '',
+            actor: document.getElementById('auditFilterActor')?.value.trim() || ''
+        };
+    }
+
+    async loadAuditLog(page = 0) {
+        if (!this.isAdmin()) return;
+        const params = new URLSearchParams({ page: String(Math.max(0, page)), size: String(this.audit.size) });
+        Object.entries(this.readAuditFilters()).forEach(([key, value]) => {
+            if (value) params.set(key, value);
+        });
+        const tbody = document.querySelector('#auditLogTable tbody');
+        try {
+            const data = await this.api(`/admin/audit-log?${params}`) || {};
+            this.audit.page = data.page ?? Math.max(0, page);
+            this.audit.totalPages = data.totalPages ?? 0;
+            this.audit.totalElements = data.totalElements ?? 0;
+            this.renderAuditLog(data.content || []);
+        } catch (err) {
+            if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted">${this.esc(err.message)}</td></tr>`;
+        }
+    }
+
+    renderAuditLog(entries) {
+        const tbody = document.querySelector('#auditLogTable tbody');
+        if (tbody) {
+            tbody.innerHTML = entries.length === 0
+                ? '<tr><td colspan="8" class="text-center text-muted">No audit entries match the filters.</td></tr>'
+                : entries.map(a => `
+                    <tr>
+                        <td>${this.formatDateTime(a.occurredAt)}</td>
+                        <td class="mono">${this.esc(a.actorEmail || '—')}</td>
+                        <td>${a.actorRole ? `<span class="badge badge-info">${this.esc(a.actorRole)}</span>` : '<span class="text-muted">—</span>'}</td>
+                        <td><strong class="mono">${this.esc(a.action)}</strong></td>
+                        <td>${this.esc(a.entityType || '—')}</td>
+                        <td class="mono">${this.esc(a.entityId ?? '—')}</td>
+                        <td style="white-space: normal; max-width: 360px;">${this.esc(a.details || '')}</td>
+                        <td class="mono">${this.esc(a.ipAddress || '—')}</td>
+                    </tr>
+                `).join('');
+        }
+
+        const { page, totalPages, totalElements } = this.audit;
+        const info = document.getElementById('auditPageInfo');
+        if (info) {
+            info.innerText = totalElements === 0
+                ? 'No entries'
+                : `Page ${page + 1} of ${Math.max(totalPages, 1)} · ${totalElements.toLocaleString('en-IN')} entries`;
+        }
+        const prev = document.getElementById('btnAuditPrev');
+        const next = document.getElementById('btnAuditNext');
+        if (prev) prev.disabled = page <= 0;
+        if (next) next.disabled = page + 1 >= totalPages;
+    }
+
+    // --- Supplier catalog: chemicals a supplier can supply, price and max supply per order ---
+    async openSupplierCatalog(supplierId) {
+        const supplier = this.suppliers.find(s => s.id === supplierId);
+        if (!supplier) return;
+        document.getElementById('formSupplierCatalog').reset();
+        document.getElementById('catalogSupplierId').value = supplier.id;
+        document.getElementById('supplierCatalogTitle').innerText = `Catalog — ${supplier.name} (${supplier.supplierCode})`;
+        document.getElementById('catalogProductId').innerHTML = this.products
+            .map(p => `<option value="${p.id}">${p.code} — ${p.name} (${p.unitOfMeasure})</option>`).join('');
+        this.openModal('modalSupplierCatalog');
+        await this.renderSupplierCatalog(supplier.id);
+    }
+
+    async renderSupplierCatalog(supplierId) {
+        const tbody = document.querySelector('#supplierCatalogTable tbody');
+        try {
+            const entries = await this.api(`/suppliers/${supplierId}/products`) || [];
+            const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            tbody.innerHTML = entries.length === 0
+                ? '<tr><td colspan="4" class="text-center text-muted">This supplier has no chemicals yet. It will not be used for sourcing.</td></tr>'
+                : entries.map(e => `
+                    <tr>
+                        <td><strong class="mono">${esc(e.productCode)}</strong> — ${esc(e.productName)}</td>
+                        <td class="mono">₹${parseFloat(e.unitPrice).toFixed(2)} / ${esc(e.unit)}</td>
+                        <td class="mono">${parseFloat(e.maxSupplyQuantity)} ${esc(e.unit)}</td>
+                        <td style="white-space: nowrap;">
+                            <button class="btn btn-outline btn-sm" onclick="app.editSupplierCatalogEntry(${Number(e.productId)}, ${Number(e.unitPrice)}, ${Number(e.maxSupplyQuantity)})">Edit</button>
+                            <button class="btn btn-outline btn-sm" onclick="app.removeSupplierCatalogEntry(${Number(supplierId)}, ${Number(e.productId)})">Remove</button>
+                        </td>
+                    </tr>`).join('');
+        } catch (err) {
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">Could not load catalog.</td></tr>';
+        }
+    }
+
+    editSupplierCatalogEntry(productId, unitPrice, maxSupplyQuantity) {
+        document.getElementById('catalogProductId').value = productId;
+        document.getElementById('catalogUnitPrice').value = unitPrice;
+        document.getElementById('catalogMaxQuantity').value = maxSupplyQuantity;
+    }
+
+    async handleSupplierCatalogSubmit(e) {
+        e.preventDefault();
+        const supplierId = parseInt(document.getElementById('catalogSupplierId').value);
+        const productId = parseInt(document.getElementById('catalogProductId').value);
+        const payload = {
+            unitPrice: parseFloat(document.getElementById('catalogUnitPrice').value),
+            maxSupplyQuantity: parseFloat(document.getElementById('catalogMaxQuantity').value)
+        };
+        try {
+            const res = await this.api(`/suppliers/${supplierId}/products/${productId}`, { method: 'PUT', body: JSON.stringify(payload) });
+            this.showToast(`${res.supplierCode} supplies ${res.productCode} at ₹${parseFloat(res.unitPrice).toFixed(2)}, max ${parseFloat(res.maxSupplyQuantity)} ${res.unit}`, 'success');
+            this.logActivity(`Supplier catalog updated: ${res.supplierCode} → ${res.productCode}`, 'info');
+            document.getElementById('formSupplierCatalog').reset();
+            await this.renderSupplierCatalog(supplierId);
+        } catch (err) {}
+    }
+
+    async removeSupplierCatalogEntry(supplierId, productId) {
+        try {
+            await this.api(`/suppliers/${supplierId}/products/${productId}`, { method: 'DELETE' });
+            this.showToast('Chemical removed from supplier catalog', 'success');
+            await this.renderSupplierCatalog(supplierId);
         } catch (err) {}
     }
 
@@ -1543,6 +2034,11 @@ class ChemicalFactoryApp {
         try {
             const res = await this.api('/sales-orders', { method: 'POST', body: JSON.stringify(payload) });
             this.showToast(`Sales Order ${res.orderNumber} confirmed!`, 'success');
+            if (res.procurementMessage) {
+                const uncovered = res.procurementMessage.includes('NOT COVERED') || res.procurementMessage.includes('No supplier');
+                this.showToast(res.procurementMessage, uncovered ? 'warning' : 'info');
+                this.logActivity(`Auto-sourcing for ${res.orderNumber}: ${res.procurementMessage}`, uncovered ? 'warning' : 'info');
+            }
             this.logActivity(`Sales order created: ${res.orderNumber} for ${res.orderedQuantity} ${res.unit} of ${res.productCode} (Revenue: ₹${res.totalAmount})`, 'success');
             this.closeModal('modalSalesOrder');
             await this.loadAllData();
@@ -1711,19 +2207,51 @@ class ChemicalFactoryApp {
     }
 
     // --- Helpers ---
+    /** Escapes a user- or server-provided value for safe use inside innerHTML. */
+    esc(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    /** Products, customers and suppliers expose `isActive`; anything not explicitly inactive counts as active. */
+    isActiveRecord(record) {
+        if (!record) return false;
+        if (record.isActive != null) return record.isActive !== false;
+        return record.active !== false;
+    }
+
+    inactiveBadge(record) {
+        return this.isActiveRecord(record)
+            ? ''
+            : '<span class="badge badge-danger" title="Inactive: cannot be used for new orders">Inactive</span>';
+    }
+
+    /** Status badge, plus the cancellation reason (tooltip and caption) for cancelled orders. */
+    statusCell(order) {
+        const badge = this.getStatusBadge(order.status);
+        if (order.status !== 'CANCELLED' || !order.cancellationReason) return badge;
+        const reason = this.esc(order.cancellationReason);
+        return `<span title="Cancelled: ${reason}">${badge}</span><small class="cancel-reason">Reason: ${reason}</small>`;
+    }
+
     showToast(message, type = 'info') {
         const container = document.getElementById('toastContainer');
         if (!container) return;
 
         const toast = document.createElement('div');
         toast.className = `toast toast-${type}`;
-        toast.innerHTML = `<span>${message}</span>`;
+        // Text only: messages can contain user-entered values (codes, names), never render them as HTML.
+        const text = document.createElement('span');
+        text.textContent = message;
+        toast.appendChild(text);
         container.appendChild(toast);
 
+        // Longer messages (e.g. auto-sourcing summaries) stay readable for longer.
+        const visibleMs = Math.min(12000, Math.max(4000, String(message).length * 60));
         setTimeout(() => {
             toast.style.opacity = '0';
             setTimeout(() => toast.remove(), 300);
-        }, 4000);
+        }, visibleMs);
     }
 
     logActivity(msg, level = 'info') {
@@ -1733,7 +2261,14 @@ class ChemicalFactoryApp {
         const now = new Date().toLocaleTimeString();
         const entry = document.createElement('div');
         entry.className = `log-entry log-${level}`;
-        entry.innerHTML = `<span class="log-time">${now}</span><span class="log-msg">${msg}</span>`;
+        // Text only: messages contain server and user-entered values.
+        const time = document.createElement('span');
+        time.className = 'log-time';
+        time.textContent = now;
+        const text = document.createElement('span');
+        text.className = 'log-msg';
+        text.textContent = msg;
+        entry.append(time, text);
         container.insertBefore(entry, container.firstChild);
     }
 

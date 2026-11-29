@@ -1,5 +1,6 @@
 package com.zs.auth.security;
 
+import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -14,6 +15,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Optional;
 
 /**
  * Filter that intercepts incoming HTTP requests to validate JWT tokens and authenticate users.
@@ -30,22 +32,34 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         try {
-            String jwt = resolveToken(request);
-            if (StringUtils.hasText(jwt) && jwtTokenProvider.validateToken(jwt)) {
-                String email = jwtTokenProvider.getEmailFromToken(jwt);
-                UserDetails userDetails = userDetailsService.loadUserByUsername(email);
-
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
-                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-            }
+            authenticate(request);
         } catch (Exception e) {
             logger.warn("Cannot set user authentication: " + e.getMessage());
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * Authenticates the request from a valid, non-revoked bearer token. A token issued before the
+     * user's last logout, password change or deactivation carries an outdated token version and is
+     * ignored, so the request continues unauthenticated (and protected endpoints return 401).
+     */
+    private void authenticate(HttpServletRequest request) {
+        String jwt = resolveToken(request);
+        Optional<Claims> claims = StringUtils.hasText(jwt) ? jwtTokenProvider.parseValidClaims(jwt) : Optional.empty();
+        if (claims.isEmpty()) {
+            return;
+        }
+        UserDetails userDetails = userDetailsService.loadUserByUsername(claims.get().getSubject());
+        if (userDetails instanceof AppUserDetails app
+                && app.getTokenVersion() != JwtTokenProvider.tokenVersionOf(claims.get())) {
+            return;
+        }
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
+        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 
     private String resolveToken(HttpServletRequest request) {

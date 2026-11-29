@@ -136,6 +136,12 @@ public class ChemicalFactoryFlowIntegrationTest {
         assertThat(req.getShortageQuantity()).isEqualByComparingTo(new BigDecimal("500.00"));
         assertThat(req.getStatus()).isEqualTo(RequirementStatus.PURCHASE_REQUISITION_RAISED);
 
+        // The supplier must list the chemical in its catalog before it can be ordered from.
+        supplierService.saveCatalogEntry(supplier.getId(), product.getId(), com.zs.supplier.dto.SupplierProductRequest.builder()
+                .unitPrice(new BigDecimal("18.50"))
+                .maxSupplyQuantity(new BigDecimal("1000"))
+                .build());
+
         // Step 6: Issue Purchase Order for 500L Shortage to Approved Supplier
         PurchaseOrderResponse po = purchaseOrderService.createPurchaseOrder(PurchaseOrderRequest.builder()
                 .poNumber("PO-" + runId)

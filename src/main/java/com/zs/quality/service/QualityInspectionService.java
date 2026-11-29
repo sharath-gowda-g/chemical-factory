@@ -1,5 +1,6 @@
 package com.zs.quality.service;
 
+import com.zs.audit.Audited;
 import com.zs.common.enums.InspectionStatus;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -47,6 +48,8 @@ public class QualityInspectionService {
      * @throws ResourceNotFoundException  If materialLotId is invalid.
      */
     @Transactional
+    @Audited(action = "QC_INSPECTION_RECORDED", entityType = "QualityInspection",
+            details = "#result.lotNumber + ' ' + #result.status + ' (purity ' + #result.purityPercentage + ', pH ' + #result.phValue + ')'")
     public QualityInspectionResponse createInspection(QualityInspectionRequest request) {
         MaterialLot lot = inventoryStockService.getLotForUpdate(request.getMaterialLotId());
 

@@ -1,5 +1,7 @@
 package com.zs.product.service;
 
+import com.zs.product.dto.ProductUpdateRequest;
+import com.zs.audit.Audited;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -40,6 +42,7 @@ public class ProductService {
      * @throws DuplicateResourceException If a product with the same code already exists.
      */
     @Transactional
+    @Audited(action = "PRODUCT_CREATED", entityType = "Product", details = "#result.code + ' ' + #result.name")
     public ProductResponse createProduct(ProductRequest request) {
         if (productRepository.existsByCode(request.getCode())) {
             throw new DuplicateResourceException("Product", "code", request.getCode());
@@ -66,6 +69,31 @@ public class ProductService {
 
         Product saved = productRepository.save(product);
         return mapToResponse(saved);
+    }
+
+    /**
+     * Updates a product's name, costs, prices, description and active flag. Code and unit of measure
+     * never change. Deactivating a product blocks new orders and hides it from the customer catalog.
+     *
+     * @throws ResourceNotFoundException If product is not found.
+     */
+    @Transactional
+    @Audited(action = "PRODUCT_UPDATED", entityType = "Product",
+            details = "#result.code + ': cost ' + #request.rawMaterialCost + '+' + #request.productionCost"
+                    + " + ' sell ' + #request.benchmarkSellingPrice + (#request.active ? '' : ' (INACTIVE)')")
+    public ProductResponse updateProduct(Long id, ProductUpdateRequest request) {
+        Product product = getProductEntity(id);
+        product.setName(request.getName().trim());
+        product.setRawMaterialCost(request.getRawMaterialCost());
+        product.setProductionCost(request.getProductionCost());
+        product.setStandardCost(request.getStandardCost());
+        product.setBenchmarkSellingPrice(request.getBenchmarkSellingPrice());
+        if (request.getSafetyStockQuantity() != null) {
+            product.setSafetyStockQuantity(request.getSafetyStockQuantity());
+        }
+        product.setRawMaterialsDescription(request.getRawMaterialsDescription());
+        product.setIsActive(request.getActive());
+        return mapToResponse(productRepository.save(product));
     }
 
     /**
@@ -235,6 +263,18 @@ public class ProductService {
     @Transactional(readOnly = true)
     public Product getProductEntity(Long id) {
         return productRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Product", "id", id));
+    }
+
+    /**
+     * Loads a product and row-locks it for the rest of the transaction, so that concurrent work on
+     * the same chemical (e.g. automatic sourcing for two simultaneous orders) runs one at a time.
+     *
+     * @throws ResourceNotFoundException If product is not found.
+     */
+    @Transactional
+    public Product lockProductForUpdate(Long id) {
+        return productRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Product", "id", id));
     }
 

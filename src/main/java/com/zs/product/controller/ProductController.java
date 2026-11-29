@@ -1,5 +1,7 @@
 package com.zs.product.controller;
 
+import com.zs.product.dto.ProductUpdateRequest;
+import org.springframework.web.bind.annotation.PutMapping;
 import com.zs.common.response.ApiResponse;
 import com.zs.product.dto.ProductRequest;
 import com.zs.product.dto.ProductResponse;
@@ -79,5 +81,12 @@ public class ProductController {
     public ResponseEntity<ApiResponse<List<ProductResponse>>> getAllProducts() {
         List<ProductResponse> response = productService.getAllProducts();
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PutMapping("/{id}")
+    @Operation(summary = "Update a product (code and unit of measure cannot change); set active=false to stop selling it")
+    public ResponseEntity<ApiResponse<ProductResponse>> updateProduct(@PathVariable Long id,
+                                                                      @Valid @RequestBody ProductUpdateRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(productService.updateProduct(id, request), "Product updated"));
     }
 }

@@ -27,6 +27,9 @@ public class UserSummaryResponse {
     private Boolean emailVerified;
     private LocalDateTime createdAt;
     private Long supplierId;
+    /** True while sign-in is refused after too many failed attempts. */
+    private Boolean locked;
+    private LocalDateTime lockedUntil;
 
     public static UserSummaryResponse from(User user) {
         return UserSummaryResponse.builder()
@@ -39,6 +42,8 @@ public class UserSummaryResponse {
                 .emailVerified(user.getIsEmailVerified())
                 .createdAt(user.getCreatedAt())
                 .supplierId(user.getSupplierId())
+                .locked(user.isLockedAt(LocalDateTime.now()))
+                .lockedUntil(user.isLockedAt(LocalDateTime.now()) ? user.getLockedUntil() : null)
                 .build();
     }
 }

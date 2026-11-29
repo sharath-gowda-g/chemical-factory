@@ -1,6 +1,9 @@
 package com.zs.supplier.controller;
 
+import com.zs.supplier.dto.SupplierUpdateRequest;
 import com.zs.common.response.ApiResponse;
+import com.zs.supplier.dto.SupplierProductRequest;
+import com.zs.supplier.dto.SupplierProductResponse;
 import com.zs.supplier.dto.SupplierRequest;
 import com.zs.supplier.dto.SupplierResponse;
 import com.zs.supplier.service.SupplierService;
@@ -10,11 +13,14 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -79,5 +85,40 @@ public class SupplierController {
     public ResponseEntity<ApiResponse<List<SupplierResponse>>> getAllSuppliers() {
         List<SupplierResponse> response = supplierService.getAllSuppliers();
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    // ------------------------------------------------------------------ supplier catalog
+
+    @GetMapping("/{id}/products")
+    @Operation(summary = "List the chemicals a supplier can supply, with price and maximum supply quantity")
+    public ResponseEntity<ApiResponse<List<SupplierProductResponse>>> getCatalog(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(supplierService.getCatalog(id)));
+    }
+
+    @PutMapping("/{id}/products/{productId}")
+    @Operation(summary = "Add a chemical to a supplier's catalog, or update its price and maximum supply quantity")
+    public ResponseEntity<ApiResponse<SupplierProductResponse>> saveCatalogEntry(
+            @PathVariable Long id, @PathVariable Long productId, @Valid @RequestBody SupplierProductRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(supplierService.saveCatalogEntry(id, productId, request)));
+    }
+
+    @DeleteMapping("/{id}/products/{productId}")
+    @Operation(summary = "Remove a chemical from a supplier's catalog")
+    public ResponseEntity<ApiResponse<Void>> removeCatalogEntry(@PathVariable Long id, @PathVariable Long productId) {
+        supplierService.removeCatalogEntry(id, productId);
+        return ResponseEntity.ok(ApiResponse.ok(null));
+    }
+
+    @GetMapping("/offers")
+    @Operation(summary = "All supplier offers for a chemical, cheapest first (nearest first on equal price)")
+    public ResponseEntity<ApiResponse<List<SupplierProductResponse>>> getOffersForProduct(@RequestParam Long productId) {
+        return ResponseEntity.ok(ApiResponse.ok(supplierService.getOffersForProduct(productId)));
+    }
+
+    @PutMapping("/{id}")
+    @Operation(summary = "Update a supplier (code cannot change); set active=false to exclude it from sourcing")
+    public ResponseEntity<ApiResponse<SupplierResponse>> updateSupplier(@PathVariable Long id,
+                                                                        @Valid @RequestBody SupplierUpdateRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(supplierService.updateSupplier(id, request), "Supplier updated"));
     }
 }

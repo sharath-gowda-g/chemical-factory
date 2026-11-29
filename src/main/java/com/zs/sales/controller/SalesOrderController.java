@@ -1,8 +1,10 @@
 package com.zs.sales.controller;
 
+import com.zs.common.dto.CancelRequest;
 import com.zs.common.response.ApiResponse;
 import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
+import com.zs.fulfillment.service.SalesOrderPlacementService;
 import com.zs.sales.service.SalesOrderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -29,6 +31,7 @@ import java.util.List;
 public class SalesOrderController {
 
     private final SalesOrderService salesOrderService;
+    private final SalesOrderPlacementService salesOrderPlacementService;
 
     /**
      * Creates a new customer sales order with line items.
@@ -37,9 +40,9 @@ public class SalesOrderController {
      * @return ApiResponse containing the created SalesOrderResponse.
      */
     @PostMapping
-    @Operation(summary = "Create a new sales order")
+    @Operation(summary = "Create a new sales order; any raw material shortage is sourced automatically (cheapest supplier first)")
     public ResponseEntity<ApiResponse<SalesOrderResponse>> createSalesOrder(@Valid @RequestBody SalesOrderRequest request) {
-        SalesOrderResponse response = salesOrderService.createSalesOrder(request);
+        SalesOrderResponse response = salesOrderPlacementService.placeStaffOrder(request);
         return new ResponseEntity<>(ApiResponse.created(response, "Sales order created successfully"), HttpStatus.CREATED);
     }
 
@@ -93,5 +96,12 @@ public class SalesOrderController {
     public ResponseEntity<ApiResponse<SalesOrderResponse>> deliverSalesOrder(@PathVariable Long id) {
         SalesOrderResponse response = salesOrderService.deliverSalesOrder(id);
         return ResponseEntity.ok(ApiResponse.ok(response, "Sales order dispatched and delivered successfully. Inventory deducted."));
+    }
+
+    @PostMapping("/{id}/cancel")
+    @Operation(summary = "Cancel a confirmed (not yet delivered) sales order, with a reason")
+    public ResponseEntity<ApiResponse<SalesOrderResponse>> cancelSalesOrder(@PathVariable Long id,
+                                                                            @Valid @RequestBody CancelRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(salesOrderService.cancelSalesOrder(id, request.getReason()), "Sales order cancelled"));
     }
 }

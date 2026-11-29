@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Supplier Portal — Chemical-Factory</title>
-    <link rel="stylesheet" href="css/style.css?v=30">
+    <link rel="stylesheet" href="css/style.css?v=41">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -46,6 +46,7 @@
                     <div id="supplierUserName" style="font-weight: 600; color: var(--text-primary); font-size: 0.95rem;"></div>
                     <div id="supplierUserEmail" style="font-size: 0.8rem; color: var(--text-muted);"></div>
                 </div>
+                <button class="btn btn-outline btn-sm" onclick="Account.openChangePassword()" style="padding: 6px 12px;">Change Password</button>
                 <button class="btn btn-outline btn-sm" onclick="supplierPortal.logout()" style="padding: 6px 12px;">Logout</button>
             </div>
         </header>
@@ -59,6 +60,18 @@
                 <div class="profile-item"><div class="label">Email</div><div class="value" id="profileEmail">—</div></div>
                 <div class="profile-item"><div class="label">Phone</div><div class="value" id="profilePhone">—</div></div>
                 <div class="profile-item"><div class="label">Address</div><div class="value" id="profileAddress">—</div></div>
+            </div>
+        </div>
+
+        <!-- Supplied chemicals -->
+        <div class="card mb-20" style="padding: 24px;">
+            <h3 style="font-size: 1.05rem; font-weight: 600; margin-bottom: 4px;">Chemicals You Supply</h3>
+            <p class="section-subtitle" style="margin-bottom: 14px;">Agreed price and the maximum quantity you can supply per order. Contact the factory to change them.</p>
+            <div class="table-responsive">
+                <table class="data-table" id="catalogTable">
+                    <thead><tr><th>Chemical</th><th>Price / Unit</th><th>Max Supply per Order</th></tr></thead>
+                    <tbody><tr><td colspan="3" class="empty-state">Loading...</td></tr></tbody>
+                </table>
             </div>
         </div>
 
@@ -128,6 +141,7 @@
         </div>
     </div>
 
-    <script src="js/supplier-portal.js?v=1"></script>
+    <script src="js/account.js?v=1"></script>
+    <script src="js/supplier-portal.js?v=3"></script>
 </body>
 </html>

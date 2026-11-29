@@ -3,6 +3,7 @@ package com.zs.supplierportal.service;
 import com.zs.auth.service.AuthService;
 import com.zs.procurement.dto.PurchaseOrderResponse;
 import com.zs.procurement.service.PurchaseOrderService;
+import com.zs.supplier.dto.SupplierProductResponse;
 import com.zs.supplier.dto.SupplierResponse;
 import com.zs.supplier.service.SupplierService;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,12 @@ public class SupplierPortalService {
     @Transactional(readOnly = true)
     public SupplierResponse getProfile(String accountEmail) {
         return supplierService.getSupplierById(authService.getLinkedSupplierId(accountEmail));
+    }
+
+    /** The chemicals this supplier is listed for, with its agreed price and maximum supply per order. */
+    @Transactional(readOnly = true)
+    public List<SupplierProductResponse> getMyCatalog(String accountEmail) {
+        return supplierService.getCatalog(authService.getLinkedSupplierId(accountEmail));
     }
 
     @Transactional(readOnly = true)

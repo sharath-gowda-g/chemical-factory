@@ -87,4 +87,8 @@ public class SalesOrder extends BaseEntity {
 
     @Column(name = "notes", length = 500)
     private String notes;
+
+    /** Why the order was cancelled (set only when status is CANCELLED). */
+    @Column(name = "cancellation_reason", length = 500)
+    private String cancellationReason;
 }

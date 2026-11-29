@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Sign In & Registration — Chemical Factory</title>
-    <link rel="stylesheet" href="css/style.css?v=40">
+    <link rel="stylesheet" href="css/style.css?v=41">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -163,6 +163,17 @@
             font-size: inherit;
             padding: 0;
         }
+        .link-row {
+            display: flex;
+            justify-content: flex-end;
+            margin: -6px 0 12px 0;
+        }
+        .field-hint {
+            display: block;
+            font-size: 0.76rem;
+            color: var(--text-muted, #9ca3af);
+            margin-top: 6px;
+        }
         .otp-resend:disabled {
             color: var(--text-muted);
             cursor: not-allowed;
@@ -198,6 +209,10 @@
                 <input type="password" id="loginPassword" placeholder="Password" required autocomplete="current-password">
             </div>
 
+            <div class="link-row">
+                <button type="button" class="otp-resend" onclick="switchView('forgot')" style="font-size: 0.82rem;">Forgot password?</button>
+            </div>
+
             <button type="submit" id="btnLoginSubmit" class="btn-submit">Sign In</button>
         </form>
 
@@ -214,8 +229,9 @@
             </div>
 
             <div class="form-group">
-                <label for="regPassword">Password (Min 6 characters)</label>
-                <input type="password" id="regPassword" placeholder="Create a secure password" minlength="6" required>
+                <label for="regPassword">Password</label>
+                <input type="password" id="regPassword" placeholder="Create a secure password" minlength="8" required autocomplete="new-password">
+                <small class="field-hint">At least 8 characters, with at least one letter and one digit.</small>
             </div>
 
             <div class="form-group">
@@ -254,6 +270,55 @@
 
             <div style="text-align: center; margin-top: 16px;">
                 <button type="button" class="otp-resend" onclick="switchView('login')" style="font-size: 0.82rem; color: var(--text-muted);">Back to Sign In</button>
+            </div>
+        </form>
+
+        <!-- VIEW 4: FORGOT PASSWORD (step 1: request a reset code) -->
+        <form id="formForgot" style="display: none;">
+            <p style="color: var(--text-secondary); font-size: 0.86rem; margin: 0 0 16px 0; line-height: 1.5;">
+                Enter the email address of your account. If it exists, we will email you a 6-digit reset code.
+            </p>
+            <div class="form-group">
+                <label for="forgotEmail">Email Address</label>
+                <input type="email" id="forgotEmail" placeholder="name@company.com" required autocomplete="username">
+            </div>
+
+            <button type="submit" id="btnForgotSubmit" class="btn-submit">Send Reset Code</button>
+
+            <div style="text-align: center; margin-top: 16px; display: flex; justify-content: space-between;">
+                <button type="button" class="otp-resend" onclick="switchView('login')" style="font-size: 0.82rem; color: var(--text-muted);">Back to Sign In</button>
+                <button type="button" class="otp-resend" onclick="goToResetStep()" style="font-size: 0.82rem;">I already have a code</button>
+            </div>
+        </form>
+
+        <!-- VIEW 5: RESET PASSWORD (step 2: code + new password) -->
+        <form id="formReset" style="display: none;">
+            <div class="form-group">
+                <label for="resetEmail">Email Address</label>
+                <input type="email" id="resetEmail" placeholder="name@company.com" required autocomplete="username">
+            </div>
+
+            <div class="form-group">
+                <label for="resetCode" style="text-align: center;">Enter 6-Digit Reset Code</label>
+                <input type="text" id="resetCode" class="otp-input" placeholder="••••••" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" required autocomplete="one-time-code">
+            </div>
+
+            <div class="form-group">
+                <label for="resetNewPassword">New Password</label>
+                <input type="password" id="resetNewPassword" minlength="8" required autocomplete="new-password">
+                <small class="field-hint">At least 8 characters, with at least one letter and one digit.</small>
+            </div>
+
+            <div class="form-group">
+                <label for="resetConfirmPassword">Confirm New Password</label>
+                <input type="password" id="resetConfirmPassword" minlength="8" required autocomplete="new-password">
+            </div>
+
+            <button type="submit" id="btnResetSubmit" class="btn-submit">Reset Password</button>
+
+            <div style="text-align: center; margin-top: 16px; display: flex; justify-content: space-between;">
+                <button type="button" class="otp-resend" onclick="switchView('login')" style="font-size: 0.82rem; color: var(--text-muted);">Back to Sign In</button>
+                <button type="button" id="btnResendReset" class="otp-resend" onclick="handleResendResetCode()" style="font-size: 0.82rem;">Resend Code</button>
             </div>
         </form>
     </div>
@@ -295,41 +360,53 @@
             alert.style.display = 'none';
         }
 
+        /** Mirrors the server's password rule. Returns an error message, or null when the password is acceptable. */
+        const PASSWORD_HINT = 'At least 8 characters, with at least one letter and one digit.';
+        function passwordProblem(password) {
+            if (password.length < 8 || !/\p{L}/u.test(password) || !/\d/.test(password)) {
+                return `Password is too weak. ${PASSWORD_HINT}`;
+            }
+            return null;
+        }
+
+        /** Reads a JSON body, tolerating empty or non-JSON error responses. */
+        async function readJson(res) {
+            try {
+                return await res.json();
+            } catch (e) {
+                return {};
+            }
+        }
+
+        const VIEWS = {
+            login:    { form: 'formLogin',    tabs: true,  subtitle: 'Sign in to your enterprise account' },
+            register: { form: 'formRegister', tabs: true,  subtitle: 'Register a new customer or factory account' },
+            otp:      { form: 'formOtp',      tabs: false, subtitle: 'Email OTP Verification' },
+            forgot:   { form: 'formForgot',   tabs: false, subtitle: 'Reset your password' },
+            reset:    { form: 'formReset',    tabs: false, subtitle: 'Choose a new password' }
+        };
+
         function switchView(view) {
             clearAlert();
             clearInterval(timerInterval);
 
-            const tabSwitch = document.getElementById('authTabSwitch');
-            const tabBtnLogin = document.getElementById('tabBtnLogin');
-            const tabBtnRegister = document.getElementById('tabBtnRegister');
+            const config = VIEWS[view];
+            if (!config) return;
 
-            const formLogin = document.getElementById('formLogin');
-            const formRegister = document.getElementById('formRegister');
-            const formOtp = document.getElementById('formOtp');
-            const subtitle = document.getElementById('authSubtitle');
+            Object.values(VIEWS).forEach(v => {
+                document.getElementById(v.form).style.display = v.form === config.form ? 'block' : 'none';
+            });
+            document.getElementById('authTabSwitch').style.display = config.tabs ? 'flex' : 'none';
+            document.getElementById('tabBtnLogin').classList.toggle('active', view === 'login');
+            document.getElementById('tabBtnRegister').classList.toggle('active', view === 'register');
+            document.getElementById('authSubtitle').innerText = config.subtitle;
 
-            if (view === 'login') {
-                tabSwitch.style.display = 'flex';
-                tabBtnLogin.classList.add('active');
-                tabBtnRegister.classList.remove('active');
-                formLogin.style.display = 'block';
-                formRegister.style.display = 'none';
-                formOtp.style.display = 'none';
-                subtitle.innerText = 'Sign in to your enterprise account';
-            } else if (view === 'register') {
-                tabSwitch.style.display = 'flex';
-                tabBtnLogin.classList.remove('active');
-                tabBtnRegister.classList.add('active');
-                formLogin.style.display = 'none';
-                formRegister.style.display = 'block';
-                formOtp.style.display = 'none';
-                subtitle.innerText = 'Register a new customer or factory account';
+            if (view === 'forgot') {
+                const loginEmail = document.getElementById('loginUsername').value.trim();
+                const forgotEmail = document.getElementById('forgotEmail');
+                if (loginEmail && !forgotEmail.value) forgotEmail.value = loginEmail;
+                forgotEmail.focus();
             } else if (view === 'otp') {
-                tabSwitch.style.display = 'none';
-                formLogin.style.display = 'none';
-                formRegister.style.display = 'none';
-                formOtp.style.display = 'block';
-                subtitle.innerText = 'Email OTP Verification';
                 document.getElementById('otpTargetEmail').innerText = currentEmail;
                 document.getElementById('otpCode').value = '';
                 document.getElementById('otpCode').focus();
@@ -378,7 +455,11 @@
                     body: JSON.stringify({ email, password })
                 });
 
-                const json = await res.json();
+                const json = await readJson(res);
+                if (res.status === 423) {
+                    // Account temporarily locked after repeated failures: the server says until when.
+                    throw new Error(json.message || 'Too many failed sign-in attempts. Please try again later.');
+                }
                 if (!res.ok) {
                     // Check if error is unverified email
                     if (json.message && json.message.toLowerCase().includes('not verified')) {
@@ -413,6 +494,12 @@
             const password = document.getElementById('regPassword').value;
             const companyName = document.getElementById('regCompanyName').value.trim();
             const btn = document.getElementById('btnRegisterSubmit');
+
+            const weak = passwordProblem(password);
+            if (weak) {
+                showAlert(weak);
+                return;
+            }
 
             btn.disabled = true;
             btn.innerText = 'Sending Code...';
@@ -514,6 +601,119 @@
                 resendBtn.innerText = 'Resend Code';
             }
         }
+        // --- FORGOT PASSWORD, STEP 1: REQUEST A RESET CODE ---
+        async function requestResetCode(email) {
+            const res = await fetch('/api/v1/auth/forgot-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const json = await readJson(res);
+            if (!res.ok) {
+                throw new Error(json.message || 'Could not send a reset code. Please try again.');
+            }
+            // The server answers the same way whether or not the account exists.
+            return json.message || 'If an account exists for that email, a reset code has been sent.';
+        }
+
+        function goToResetStep(email) {
+            const resetEmail = document.getElementById('resetEmail');
+            resetEmail.value = email || document.getElementById('forgotEmail').value.trim();
+            document.getElementById('resetCode').value = '';
+            document.getElementById('resetNewPassword').value = '';
+            document.getElementById('resetConfirmPassword').value = '';
+            switchView('reset');
+            (resetEmail.value ? document.getElementById('resetCode') : resetEmail).focus();
+        }
+
+        document.getElementById('formForgot').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            clearAlert();
+            const email = document.getElementById('forgotEmail').value.trim();
+            const btn = document.getElementById('btnForgotSubmit');
+
+            btn.disabled = true;
+            btn.innerText = 'Sending...';
+            try {
+                const message = await requestResetCode(email);
+                goToResetStep(email);
+                showAlert(message, 'success');
+            } catch (err) {
+                showAlert(err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Send Reset Code';
+            }
+        });
+
+        async function handleResendResetCode() {
+            clearAlert();
+            const email = document.getElementById('resetEmail').value.trim();
+            if (!email) {
+                showAlert('Please enter your email address first.');
+                return;
+            }
+            const btn = document.getElementById('btnResendReset');
+            btn.disabled = true;
+            btn.innerText = 'Sending...';
+            try {
+                showAlert(await requestResetCode(email), 'success');
+            } catch (err) {
+                showAlert(err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Resend Code';
+            }
+        }
+
+        // --- FORGOT PASSWORD, STEP 2: SET THE NEW PASSWORD ---
+        document.getElementById('formReset').addEventListener('submit', async function(e) {
+            e.preventDefault();
+            clearAlert();
+            const email = document.getElementById('resetEmail').value.trim();
+            const otpCode = document.getElementById('resetCode').value.trim();
+            const newPassword = document.getElementById('resetNewPassword').value;
+            const confirmPassword = document.getElementById('resetConfirmPassword').value;
+            const btn = document.getElementById('btnResetSubmit');
+
+            if (!/^[0-9]{6}$/.test(otpCode)) {
+                showAlert('Please enter the 6-digit reset code from your email.');
+                return;
+            }
+            const weak = passwordProblem(newPassword);
+            if (weak) {
+                showAlert(weak);
+                return;
+            }
+            if (newPassword !== confirmPassword) {
+                showAlert('The passwords do not match.');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerText = 'Resetting...';
+            try {
+                const res = await fetch('/api/v1/auth/reset-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, otpCode, newPassword })
+                });
+                const json = await readJson(res);
+                if (!res.ok) {
+                    throw new Error(json.message || 'Invalid or expired reset code.');
+                }
+                switchView('login');
+                document.getElementById('loginUsername').value = email;
+                document.getElementById('loginPassword').value = '';
+                document.getElementById('loginPassword').focus();
+                showAlert(json.message || 'Password has been reset. Please sign in.', 'success');
+            } catch (err) {
+                showAlert(err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = 'Reset Password';
+            }
+        });
     </script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 package com.zs.inventory.service;
 
+import com.zs.audit.Audited;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.inventory.dto.MaterialLotResponse;
@@ -37,6 +38,8 @@ public class InventoryService {
      * @return Created MaterialLotResponse object.
      */
     @Transactional
+    @Audited(action = "LOT_RECEIVED", entityType = "MaterialLot",
+            details = "#result.lotNumber + ': ' + #result.quantity + ' ' + #result.unit + ' into quarantine'")
     public MaterialLotResponse receiveLot(ReceiveLotRequest request) {
         PurchaseOrder po = purchaseOrderService.getPurchaseOrderEntity(request.getPurchaseOrderId());
 

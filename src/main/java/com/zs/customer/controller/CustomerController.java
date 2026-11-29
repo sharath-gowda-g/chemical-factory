@@ -1,5 +1,7 @@
 package com.zs.customer.controller;
 
+import com.zs.customer.dto.CustomerUpdateRequest;
+import org.springframework.web.bind.annotation.PutMapping;
 import com.zs.common.response.ApiResponse;
 import com.zs.customer.dto.CustomerRequest;
 import com.zs.customer.dto.CustomerResponse;
@@ -83,5 +85,12 @@ public class CustomerController {
     public ResponseEntity<ApiResponse<List<CustomerResponse>>> getAllCustomers() {
         List<CustomerResponse> response = customerService.getAllCustomers();
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PutMapping("/{id}")
+    @Operation(summary = "Update a customer (code cannot change); set active=false to block new orders")
+    public ResponseEntity<ApiResponse<CustomerResponse>> updateCustomer(@PathVariable Long id,
+                                                                        @Valid @RequestBody CustomerUpdateRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(customerService.updateCustomer(id, request), "Customer updated"));
     }
 }

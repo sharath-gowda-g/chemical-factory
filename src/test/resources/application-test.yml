@@ -13,6 +13,9 @@ spring:
     password: unused
 
 app:
+  seed:
+    # Demo accounts with well-known passwords; never in production.
+    demo-users: true
   jwt:
     # Test-only signing key (>= 32 bytes). Never used outside tests.
     secret: test-only-jwt-secret-key-at-least-32-bytes-long

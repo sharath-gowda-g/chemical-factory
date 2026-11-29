@@ -34,4 +34,5 @@ public class PurchaseOrderResponse {
     private String currency;
     private String notes;
     private LocalDateTime createdAt;
+    private String cancellationReason;
 }

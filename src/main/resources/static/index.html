@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Chemical Factory — Operations & Manufacturing Console</title>
-    <link rel="stylesheet" href="css/style.css?v=25">
+    <link rel="stylesheet" href="css/style.css?v=41">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -53,6 +53,9 @@
                 <button class="nav-item" data-tab="costing">
                     <span>Profit & Loss (P&L)</span>
                 </button>
+                <button class="nav-item admin-only" data-tab="admin">
+                    <span>Administration</span>
+                </button>
             </nav>
 
             <div class="sidebar-footer">
@@ -84,7 +87,8 @@
                     <div id="userProfileHeader" style="display: none; align-items: center; gap: 8px; margin-right: 8px;">
                         <span id="headerUserEmail" style="font-size: 0.82rem; color: var(--text-muted); font-weight: 500;">admin@chemicalfactory.com</span>
                         <span id="headerUserRole" class="badge badge-info" style="font-size: 0.72rem;">ROLE_MANUFACTURER</span>
-                        <button class="btn btn-outline btn-sm" onclick="app.logout()" title="Logout of current session" style="padding: 4px 8px; font-size: 0.78rem;">Logout</button>
+                        <button class="btn btn-outline btn-sm" onclick="Account.openChangePassword()" title="Change your password" style="padding: 4px 8px; font-size: 0.78rem;">Change Password</button>
+                        <button class="btn btn-outline btn-sm" onclick="app.logout()" title="Sign out of all sessions" style="padding: 4px 8px; font-size: 0.78rem;">Logout</button>
                     </div>
                     <button class="btn btn-outline admin-only" id="btnResetData" onclick="app.openResetModal()" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;" title="Clear all transactional data and reset database">
                         Reset Factory Data
@@ -329,10 +333,11 @@
                                         <th>GSTIN</th>
                                         <th>Email</th>
                                         <th>Delivery Address</th>
+                                        <th>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="5" class="text-center text-muted">No customers found.</td></tr>
+                                    <tr><td colspan="6" class="text-center text-muted">No customers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -354,12 +359,13 @@
                                         <th>Code</th>
                                         <th>Supplier Name</th>
                                         <th>Email</th>
-                                        <th>Address</th>
+                                        <th>Distance</th>
+                                        <th>Actions</th>
                                         <th class="admin-only">Portal Access</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="5" class="text-center text-muted">No suppliers found.</td></tr>
+                                    <tr><td colspan="6" class="text-center text-muted">No suppliers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -597,6 +603,79 @@
                     </div>
                 </div>
             </section>
+
+            <!-- TAB 9: ADMINISTRATION (admin only) -->
+            <section id="tab-admin" class="tab-pane">
+                <div class="card mb-20">
+                    <div class="card-header">
+                        <div>
+                            <h3>User Accounts</h3>
+                            <p class="section-subtitle">Activate or deactivate accounts, clear sign-in lockouts and set temporary passwords</p>
+                        </div>
+                        <button class="btn btn-outline btn-sm" id="btnReloadUsers">Reload</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="adminUsersTable">
+                            <thead>
+                                <tr>
+                                    <th>Email</th>
+                                    <th>Name</th>
+                                    <th>Role</th>
+                                    <th>Company</th>
+                                    <th>Status</th>
+                                    <th>Locked Until</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="7" class="text-center text-muted">Loading users...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Audit Log</h3>
+                            <p class="section-subtitle">Security and business events, newest first</p>
+                        </div>
+                        <form id="formAuditFilter" class="header-actions">
+                            <div class="search-box"><input type="text" id="auditFilterAction" placeholder="Action (e.g. LOGIN_FAILED)"></div>
+                            <div class="search-box"><input type="text" id="auditFilterEntityType" placeholder="Entity type"></div>
+                            <div class="search-box"><input type="text" id="auditFilterActor" placeholder="Actor email"></div>
+                            <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="btnAuditClear">Clear</button>
+                        </form>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="auditLogTable">
+                            <thead>
+                                <tr>
+                                    <th>Time</th>
+                                    <th>Actor</th>
+                                    <th>Role</th>
+                                    <th>Action</th>
+                                    <th>Entity</th>
+                                    <th>ID</th>
+                                    <th>Details</th>
+                                    <th>IP</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="8" class="text-center text-muted">Loading audit log...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="pager">
+                        <span class="text-muted" id="auditPageInfo" style="font-size: 0.85rem;">—</span>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-outline btn-sm" id="btnAuditPrev" disabled>&larr; Prev</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="btnAuditNext" disabled>Next &rarr;</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
         </main>
     </div>
 
@@ -604,7 +683,7 @@
     <div id="modalProduct" class="modal-overlay">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>Register Manufactured Chemical Product / Recipe</h3>
+                <h3 id="modalProductTitle">Register Manufactured Chemical Product / Recipe</h3>
                 <button class="btn-close" onclick="app.closeModal('modalProduct')">&times;</button>
             </div>
             <form id="formProduct">
@@ -646,10 +725,14 @@
                         <label>Raw Materials & Synthesis Route Description</label>
                         <input type="text" id="prodRawMaterialsDesc" placeholder="e.g. Chlorine Gas + Hydrogen Gas (Direct Synthesis)">
                     </div>
+                    <div class="form-group" id="prodActiveGroup" style="display: none;">
+                        <label class="checkbox-label"><input type="checkbox" id="prodActive"> Active (available for new sales and purchase orders)</label>
+                        <small class="form-hint">Inactive records stay in history but cannot be used for new orders.</small>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalProduct')">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save Chemical Product</button>
+                    <button type="submit" class="btn btn-primary" id="btnProductSubmit">Save Chemical Product</button>
                 </div>
             </form>
         </div>
@@ -659,7 +742,7 @@
     <div id="modalCustomer" class="modal-overlay">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>Register Customer Account</h3>
+                <h3 id="modalCustomerTitle">Register Customer Account</h3>
                 <button class="btn-close" onclick="app.closeModal('modalCustomer')">&times;</button>
             </div>
             <form id="formCustomer">
@@ -684,10 +767,14 @@
                         <label>Delivery Address</label>
                         <input type="text" id="custAddress" placeholder="Building 4, Industrial Biotech Zone, Bengaluru">
                     </div>
+                    <div class="form-group" id="custActiveGroup" style="display: none;">
+                        <label class="checkbox-label"><input type="checkbox" id="custActive"> Active (can place new sales orders)</label>
+                        <small class="form-hint">Inactive records stay in history but cannot be used for new orders.</small>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalCustomer')">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save Customer</button>
+                    <button type="submit" class="btn btn-primary" id="btnCustomerSubmit">Save Customer</button>
                 </div>
             </form>
         </div>
@@ -697,7 +784,7 @@
     <div id="modalSupplier" class="modal-overlay">
         <div class="modal-box">
             <div class="modal-header">
-                <h3>Register Approved Chemical Vendor</h3>
+                <h3 id="modalSupplierTitle">Register Approved Chemical Vendor</h3>
                 <button class="btn-close" onclick="app.closeModal('modalSupplier')">&times;</button>
             </div>
             <form id="formSupplier">
@@ -718,12 +805,65 @@
                         <label>Supplier Address / Location</label>
                         <input type="text" id="suppAddress" placeholder="e.g. 50 Chem Port Blvd, Industrial Area">
                     </div>
+                    <div class="form-group">
+                        <label>Distance from Factory (km) <span class="text-muted">(nearer supplier wins on equal price)</span></label>
+                        <input type="number" id="suppDistanceKm" min="0" step="0.1" placeholder="e.g. 42">
+                    </div>
+                    <div class="form-group" id="suppActiveGroup" style="display: none;">
+                        <label class="checkbox-label"><input type="checkbox" id="suppActive"> Active (can receive new purchase orders)</label>
+                        <small class="form-hint">Inactive records stay in history but cannot be used for new orders.</small>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalSupplier')">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save Supplier</button>
+                    <button type="submit" class="btn btn-primary" id="btnSupplierSubmit">Save Supplier</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- MODAL: SUPPLIER CATALOG (chemicals, prices, max supply) -->
+    <div id="modalSupplierCatalog" class="modal-overlay">
+        <div class="modal-box modal-lg">
+            <div class="modal-header">
+                <h3 id="supplierCatalogTitle">Supplier Catalog</h3>
+                <button class="btn-close" onclick="app.closeModal('modalSupplierCatalog')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="section-subtitle" style="margin-bottom: 12px;">
+                    Chemicals this supplier can supply. Automatic sourcing orders from the cheapest supplier first,
+                    up to its maximum supply per order, then the next cheapest.
+                </p>
+                <div class="table-responsive mb-20">
+                    <table class="data-table" id="supplierCatalogTable">
+                        <thead>
+                            <tr><th>Chemical</th><th>Price / Unit</th><th>Max Supply per Order</th><th></th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <form id="formSupplierCatalog">
+                    <input type="hidden" id="catalogSupplierId">
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label>Chemical <span class="required">*</span></label>
+                            <select id="catalogProductId" required></select>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Price per Unit (₹) <span class="required">*</span></label>
+                            <input type="number" id="catalogUnitPrice" min="0.01" step="0.01" required>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label>Max Supply per Order <span class="required">*</span></label>
+                            <input type="number" id="catalogMaxQuantity" min="0.01" step="any" required>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Save Chemical to Catalog</button>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalSupplierCatalog')">Close</button>
+            </div>
         </div>
     </div>
 
@@ -830,12 +970,13 @@
             <form id="formPurchaseOrder">
                 <div class="modal-body">
                     <div class="form-group">
-                        <label>Raw Material Supplier <span class="required">*</span></label>
-                        <select id="poSupplierId" required></select>
-                    </div>
-                    <div class="form-group">
                         <label>Raw Material Chemical <span class="required">*</span></label>
                         <select id="poProductId" required></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Raw Material Supplier <span class="required">*</span> <span class="text-muted">(only suppliers who supply this chemical, cheapest first)</span></label>
+                        <select id="poSupplierId" required></select>
+                        <p id="poOfferHint" class="section-subtitle" style="margin: 6px 0 0 0;"></p>
                     </div>
                     <div class="form-row">
                         <div class="form-group flex-1">
@@ -1032,6 +1173,61 @@
         </div>
     </div>
 
+    <!-- MODAL: CANCEL SALES ORDER / PURCHASE ORDER (shared) -->
+    <div id="modalCancelOrder" class="modal-overlay">
+        <div class="modal-box" style="max-width: 500px;">
+            <div class="modal-header">
+                <h3 id="cancelOrderTitle">Cancel Order</h3>
+                <button class="btn-close" onclick="app.closeModal('modalCancelOrder')">&times;</button>
+            </div>
+            <form id="formCancelOrder">
+                <div class="modal-body">
+                    <p id="cancelOrderDescription" style="margin: 0 0 14px 0; font-size: 0.9rem; line-height: 1.5; color: var(--text-primary);"></p>
+                    <div class="form-group">
+                        <label for="cancelReason">Reason for cancellation <span class="required">*</span></label>
+                        <textarea id="cancelReason" rows="3" maxlength="500" required placeholder="e.g. Customer withdrew the order"></textarea>
+                        <small class="form-hint"><span id="cancelReasonCount">0</span> / 500 characters</small>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalCancelOrder')">Keep Order</button>
+                    <button type="submit" class="btn btn-danger" id="btnCancelOrderSubmit">Cancel Order</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: ADMIN RESET USER PASSWORD -->
+    <div id="modalAdminResetPassword" class="modal-overlay">
+        <div class="modal-box" style="max-width: 460px;">
+            <div class="modal-header">
+                <h3>Reset User Password</h3>
+                <button class="btn-close" onclick="app.closeModal('modalAdminResetPassword')">&times;</button>
+            </div>
+            <form id="formAdminResetPassword">
+                <div class="modal-body">
+                    <p style="margin: 0 0 14px 0; font-size: 0.9rem; color: var(--text-primary);">
+                        Set a new password for <strong id="adminResetUserEmail" class="mono"></strong>. Share it with the user securely.
+                    </p>
+                    <p id="adminResetError" class="form-error" style="display: none;"></p>
+                    <div class="form-group">
+                        <label for="adminResetNewPassword">New Password <span class="required">*</span></label>
+                        <input type="password" id="adminResetNewPassword" minlength="8" required autocomplete="new-password">
+                        <small class="form-hint">At least 8 characters, with at least one letter and one digit.</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="adminResetConfirmPassword">Confirm New Password <span class="required">*</span></label>
+                        <input type="password" id="adminResetConfirmPassword" minlength="8" required autocomplete="new-password">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalAdminResetPassword')">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Reset Password</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- MODAL: CONFIRM DATA RESET -->
     <div id="modalResetConfirm" class="modal-overlay">
         <div class="modal-box" style="max-width: 500px;">
@@ -1056,6 +1252,7 @@
         </div>
     </div>
 
-    <script src="js/app.js?v=27"></script>
+    <script src="js/account.js?v=1"></script>
+    <script src="js/app.js?v=28"></script>
 </body>
 </html>

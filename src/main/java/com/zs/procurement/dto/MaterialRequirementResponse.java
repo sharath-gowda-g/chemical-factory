@@ -28,5 +28,7 @@ public class MaterialRequirementResponse {
     private BigDecimal shortageQuantity;
     private UnitOfMeasure unit;
     private RequirementStatus status;
+    /** Calculation details and, for new orders, the automatic sourcing outcome. */
+    private String notes;
     private LocalDateTime createdAt;
 }

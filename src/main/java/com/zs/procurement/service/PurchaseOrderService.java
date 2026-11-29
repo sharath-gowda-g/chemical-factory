@@ -1,7 +1,10 @@
 package com.zs.procurement.service;
 
+import com.zs.common.exception.BusinessRuleViolationException;
+import com.zs.audit.Audited;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.exception.DuplicateResourceException;
+import com.zs.common.exception.InvalidRequestException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.procurement.dto.PurchaseOrderRequest;
 import com.zs.procurement.dto.PurchaseOrderResponse;
@@ -10,6 +13,7 @@ import com.zs.procurement.repository.PurchaseOrderRepository;
 import com.zs.product.model.Product;
 import com.zs.product.service.ProductService;
 import com.zs.supplier.model.Supplier;
+import com.zs.supplier.model.SupplierProduct;
 import com.zs.supplier.service.SupplierService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
@@ -43,8 +47,13 @@ public class PurchaseOrderService {
      * @return Created PurchaseOrderResponse.
      * @throws DuplicateResourceException If poNumber already exists.
      * @throws ResourceNotFoundException  If supplierId or productId is invalid.
+     * @throws InvalidRequestException    If the supplier does not supply the chemical, or the quantity
+     *                                    exceeds the supplier's maximum supply quantity.
      */
     @Transactional
+    @Audited(action = "PURCHASE_ORDER_CREATED", entityType = "PurchaseOrder",
+            details = "#result.poNumber + ': ' + #result.orderedQuantity + ' ' + #result.unit + ' ' + #result.productCode"
+                    + " + ' from ' + #result.supplierCode + ' @ ' + #result.unitPrice")
     public PurchaseOrderResponse createPurchaseOrder(PurchaseOrderRequest request) {
         String poNumber = (request.getPoNumber() != null && !request.getPoNumber().isBlank())
                 ? request.getPoNumber().trim().toUpperCase()
@@ -54,9 +63,10 @@ public class PurchaseOrderService {
             throw new DuplicateResourceException("PurchaseOrder", "poNumber", poNumber);
         }
 
-        Supplier supplier = supplierService.getSupplierEntity(request.getSupplierId());
-
-        Product product = productService.getProductEntity(request.getProductId());
+        SupplierProduct offer = supplierService.requireOffer(
+                request.getSupplierId(), request.getProductId(), request.getOrderedQuantity());
+        Supplier supplier = offer.getSupplier();
+        Product product = offer.getProduct();
 
         LocalDate orderDate = request.getOrderDate() != null ? request.getOrderDate() : LocalDate.now();
         LocalDate expectedDeliveryDate = request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7);
@@ -147,7 +157,59 @@ public class PurchaseOrderService {
         return mapToResponse(po);
     }
 
+    /**
+     * Cancels a purchase order that has not been received yet.
+     *
+     * @throws BusinessRuleViolationException If the order is not APPROVED (e.g. already received).
+     */
+    @Transactional
+    @Audited(action = "PURCHASE_ORDER_CANCELLED", entityType = "PurchaseOrder",
+            details = "#result.poNumber + ': ' + #reason")
+    public PurchaseOrderResponse cancelPurchaseOrder(Long id, String reason) {
+        PurchaseOrder po = getPurchaseOrderEntity(id);
+        if (po.getStatus() != PurchaseOrderStatus.APPROVED) {
+            throw new BusinessRuleViolationException("Only purchase orders not yet received can be cancelled; "
+                    + po.getPoNumber() + " is " + po.getStatus() + ".");
+        }
+        po.setStatus(PurchaseOrderStatus.CANCELLED);
+        po.setCancellationReason(reason.trim());
+        return mapToResponse(purchaseOrderRepository.save(po));
+    }
+
     // ------------------------------------------------------------------ module API for other modules
+
+    /**
+     * Places a purchase order automatically from a supplier's catalog offer, at the offer's price.
+     * Used by procurement planning when a customer order creates a shortage.
+     */
+    @Transactional
+    @Audited(action = "PURCHASE_ORDER_AUTO_PLACED", entityType = "PurchaseOrder",
+            details = "#poNumber + ': ' + #quantity + ' ' + #offer.product.code + ' from ' + #offer.supplier.supplierCode"
+                    + " + ' @ ' + #offer.unitPrice")
+    public PurchaseOrder createFromOffer(SupplierProduct offer, BigDecimal quantity, String poNumber, String notes) {
+        LocalDate orderDate = LocalDate.now();
+        PurchaseOrder po = PurchaseOrder.builder()
+                .poNumber(poNumber)
+                .supplier(offer.getSupplier())
+                .product(offer.getProduct())
+                .orderedQuantity(quantity)
+                .unit(offer.getProduct().getUnitOfMeasure())
+                .unitPrice(offer.getUnitPrice())
+                .totalAmount(quantity.multiply(offer.getUnitPrice()))
+                .orderDate(orderDate)
+                .expectedDeliveryDate(orderDate.plusDays(7))
+                .status(PurchaseOrderStatus.APPROVED)
+                .currency("INR")
+                .notes(notes)
+                .build();
+        return purchaseOrderRepository.save(po);
+    }
+
+    /** Quantity of a chemical on purchase orders placed but not yet received. */
+    @Transactional(readOnly = true)
+    public BigDecimal getOpenOrderedQuantity(Long productId) {
+        return purchaseOrderRepository.sumOrderedQuantity(productId, PurchaseOrderStatus.APPROVED);
+    }
 
     /**
      * Loads a purchase order entity for use by other modules (e.g. inventory receiving).
@@ -189,6 +251,7 @@ public class PurchaseOrderService {
                 .expectedDeliveryDate(po.getExpectedDeliveryDate())
                 .currency(po.getCurrency())
                 .notes(po.getNotes())
+                .cancellationReason(po.getCancellationReason())
                 .createdAt(po.getCreatedAt())
                 .build();
     }

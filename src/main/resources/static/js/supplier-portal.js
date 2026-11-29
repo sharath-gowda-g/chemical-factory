@@ -28,7 +28,7 @@ class SupplierPortalApp {
             return;
         }
         this.bindEvents();
-        await Promise.all([this.loadProfile(), this.loadOrders()]);
+        await Promise.all([this.loadProfile(), this.loadCatalog(), this.loadOrders()]);
     }
 
     // ------------------------------------------------------------------ auth
@@ -58,9 +58,7 @@ class SupplierPortalApp {
     }
 
     logout() {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
-        window.location.href = '/login.html';
+        Account.logout();
     }
 
     async api(path) {
@@ -68,7 +66,9 @@ class SupplierPortalApp {
             headers: { 'Authorization': `Bearer ${localStorage.getItem(TOKEN_KEY)}` }
         });
         if (res.status === 401) {
-            this.logout();
+            // The token is already invalid: sign out locally without calling the server.
+            Account.clearSession();
+            window.location.href = '/login.html';
             throw new Error('Your session has expired. Please sign in again.');
         }
         const json = await res.json().catch(() => ({}));
@@ -91,6 +91,23 @@ class SupplierPortalApp {
             document.getElementById('profileAddress').innerText = s.address || '—';
         } catch (err) {
             this.showToast(err.message, 'error');
+        }
+    }
+
+    async loadCatalog() {
+        const tbody = document.querySelector('#catalogTable tbody');
+        try {
+            const entries = await this.api('/products') || [];
+            tbody.innerHTML = entries.length === 0
+                ? '<tr><td colspan="3" class="empty-state">No chemicals are listed for you yet.</td></tr>'
+                : entries.map(e => `
+                    <tr>
+                        <td><strong class="mono">${this.escape(e.productCode)}</strong> — ${this.escape(e.productName)}</td>
+                        <td class="mono">${this.formatMoney(e.unitPrice)} / ${this.escape(e.unit)}</td>
+                        <td class="mono">${this.formatNumber(e.maxSupplyQuantity)} ${this.escape(e.unit)}</td>
+                    </tr>`).join('');
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="3" class="empty-state">${this.escape(err.message)}</td></tr>`;
         }
     }
 

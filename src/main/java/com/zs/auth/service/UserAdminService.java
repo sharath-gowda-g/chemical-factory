@@ -1,5 +1,6 @@
 package com.zs.auth.service;
 
+import com.zs.audit.Audited;
 import com.zs.auth.dto.CreateUserRequest;
 import com.zs.auth.dto.UserSummaryResponse;
 import com.zs.auth.model.User;
@@ -17,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -46,6 +48,7 @@ public class UserAdminService {
      * @throws ResourceNotFoundException  if the named supplier does not exist.
      */
     @Transactional
+    @Audited(action = "USER_CREATED", entityType = "User", details = "#result.email + ' as ' + #result.role")
     public UserSummaryResponse createUser(CreateUserRequest request) {
         String email = request.getEmail().trim().toLowerCase();
         if (userRepository.existsByEmailIgnoreCase(email)) {
@@ -81,6 +84,50 @@ public class UserAdminService {
         User saved = userRepository.save(user);
         log.info("Administrator provisioned user {} with role {}", saved.getEmail(), saved.getRole());
         return UserSummaryResponse.from(saved);
+    }
+
+    /**
+     * Activates or deactivates an account. Deactivation signs the user out everywhere immediately.
+     *
+     * @param actingAdminEmail the administrator making the change (cannot deactivate themselves)
+     */
+    @Transactional
+    @Audited(action = "USER_STATUS_CHANGED", entityType = "User",
+            details = "#result.email + (#active ? ' activated' : ' deactivated')")
+    public UserSummaryResponse setActive(Long userId, boolean active, String actingAdminEmail) {
+        User user = requireUser(userId);
+        if (!active && user.getEmail().equalsIgnoreCase(actingAdminEmail)) {
+            throw new InvalidRequestException("You cannot deactivate your own account.");
+        }
+        user.setIsActive(active);
+        if (!active) {
+            user.revokeAllSessions();
+        }
+        return UserSummaryResponse.from(userRepository.save(user));
+    }
+
+    /** Lifts a failed-sign-in lockout. */
+    @Transactional
+    @Audited(action = "USER_UNLOCKED", entityType = "User", details = "#result.email")
+    public UserSummaryResponse unlock(Long userId) {
+        User user = requireUser(userId);
+        user.setLockedUntil(null);
+        user.setFailedLoginAttempts(0);
+        return UserSummaryResponse.from(userRepository.save(user));
+    }
+
+    /** Sets a temporary password for a user; clears any lockout and signs them out everywhere. */
+    @Transactional
+    @Audited(action = "USER_PASSWORD_RESET_BY_ADMIN", entityType = "User", details = "#result.email")
+    public UserSummaryResponse resetPassword(Long userId, String newPassword) {
+        User user = requireUser(userId);
+        user.changePasswordHash(passwordEncoder.encode(newPassword), LocalDateTime.now());
+        return UserSummaryResponse.from(userRepository.save(user));
+    }
+
+    private User requireUser(Long userId) {
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "id", userId));
     }
 
     @Transactional(readOnly = true)

@@ -87,7 +87,8 @@ public class SecurityConfig {
                         // --- Public: health probes for load balancers / orchestrators (no details exposed) ---
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 
-                        // --- Public: authentication flow (register / OTP / login / me) ---
+                        // --- Authentication: session management needs a signed-in user; the rest is public ---
+                        .requestMatchers("/api/v1/auth/logout", "/api/v1/auth/change-password").authenticated()
                         .requestMatchers("/api/v1/auth/**").permitAll()
 
                         // --- Customer portal ---

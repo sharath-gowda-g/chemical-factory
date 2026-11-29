@@ -46,3 +46,6 @@ bin/
 ### Local secrets (never commit) ###
 /config/application-local.yml
 .env
+
+### Database backups (never commit) ###
+/backups/

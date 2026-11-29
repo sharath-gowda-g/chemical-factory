@@ -1,5 +1,6 @@
 package com.zs.procurement.controller;
 
+import com.zs.common.dto.CancelRequest;
 import com.zs.common.response.ApiResponse;
 import com.zs.procurement.dto.PurchaseOrderRequest;
 import com.zs.procurement.dto.PurchaseOrderResponse;
@@ -79,5 +80,12 @@ public class PurchaseOrderController {
     public ResponseEntity<ApiResponse<List<PurchaseOrderResponse>>> getAllPurchaseOrders() {
         List<PurchaseOrderResponse> response = purchaseOrderService.getAllPurchaseOrders();
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PostMapping("/{id}/cancel")
+    @Operation(summary = "Cancel a purchase order that has not been received yet, with a reason")
+    public ResponseEntity<ApiResponse<PurchaseOrderResponse>> cancelPurchaseOrder(@PathVariable Long id,
+                                                                                  @Valid @RequestBody CancelRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(purchaseOrderService.cancelPurchaseOrder(id, request.getReason()), "Purchase order cancelled"));
     }
 }

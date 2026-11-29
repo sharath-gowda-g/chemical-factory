@@ -53,9 +53,11 @@ class CustomerPortalApp {
         const nameDisplay = document.getElementById('customerNameDisplay');
         const emailDisplay = document.getElementById('customerEmailDisplay');
         const logoutBtn = document.getElementById('btnCustomerLogout');
+        const changePasswordBtn = document.getElementById('btnCustomerChangePassword');
 
         if (loggedInInfo) loggedInInfo.style.display = 'block';
         if (logoutBtn) logoutBtn.style.display = 'inline-block';
+        if (changePasswordBtn) changePasswordBtn.style.display = 'inline-block';
         if (nameDisplay) nameDisplay.innerText = user.companyName || user.fullName || 'Valued Customer';
         if (emailDisplay) emailDisplay.innerText = user.email;
 
@@ -71,9 +73,7 @@ class CustomerPortalApp {
     }
 
     logout() {
-        localStorage.removeItem('chemical_factory_jwt_token');
-        localStorage.removeItem('chemical_factory_jwt_user');
-        window.location.href = '/login.html';
+        Account.logout();
     }
 
     bindEvents() {
@@ -237,8 +237,9 @@ class CustomerPortalApp {
             });
 
             if (res.status === 401) {
-                // Session expired or missing: placing an order requires a signed-in customer.
-                this.logout();
+                // Session expired or missing: the token is already invalid, so just sign out locally.
+                Account.clearSession();
+                window.location.href = '/login.html';
                 return;
             }
 

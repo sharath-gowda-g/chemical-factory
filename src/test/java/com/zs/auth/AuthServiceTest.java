@@ -6,7 +6,9 @@ import com.zs.auth.model.User;
 import com.zs.auth.repository.UserRepository;
 import com.zs.auth.security.JwtTokenProvider;
 import com.zs.auth.service.AuthService;
+import com.zs.auth.service.LoginAttemptService;
 import com.zs.auth.service.OtpService;
+import com.zs.audit.service.AuditService;
 import com.zs.common.exception.DuplicateResourceException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,6 +47,12 @@ class AuthServiceTest {
 
     @Mock
     private OtpService otpService;
+
+    @Mock
+    private LoginAttemptService loginAttemptService;
+
+    @Mock
+    private AuditService auditService;
 
     @InjectMocks
     private AuthService authService;
@@ -145,7 +153,7 @@ class AuthServiceTest {
         when(otpService.verifyOtp("admin@chemicalfactory.com", "582914", "REGISTRATION")).thenReturn(true);
         when(userRepository.findByEmailIgnoreCase("admin@chemicalfactory.com")).thenReturn(Optional.of(user));
         when(userRepository.save(any(User.class))).thenReturn(user);
-        when(jwtTokenProvider.generateToken("admin@chemicalfactory.com", "ROLE_MANUFACTURER", "Factory Admin"))
+        when(jwtTokenProvider.generateToken("admin@chemicalfactory.com", "ROLE_MANUFACTURER", "Factory Admin", 0))
                 .thenReturn("mocked.jwt.token");
         when(jwtTokenProvider.getExpirationMs()).thenReturn(86400000L);
 
@@ -162,7 +170,7 @@ class AuthServiceTest {
         Authentication auth = mock(Authentication.class);
         when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class))).thenReturn(auth);
         when(userRepository.findByEmailIgnoreCase("admin@chemicalfactory.com")).thenReturn(Optional.of(user));
-        when(jwtTokenProvider.generateToken("admin@chemicalfactory.com", "ROLE_MANUFACTURER", "Factory Admin"))
+        when(jwtTokenProvider.generateToken("admin@chemicalfactory.com", "ROLE_MANUFACTURER", "Factory Admin", 0))
                 .thenReturn("mocked.jwt.token");
         when(jwtTokenProvider.getExpirationMs()).thenReturn(86400000L);
 

@@ -1,5 +1,9 @@
 package com.zs.procurement;
 
+import static org.mockito.Mockito.never;
+import com.zs.common.exception.InvalidRequestException;
+import static org.mockito.ArgumentMatchers.eq;
+import com.zs.supplier.model.SupplierProduct;
 import org.springframework.data.domain.Sort;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
@@ -93,8 +97,9 @@ class PurchaseOrderServiceTest {
     @DisplayName("Should create approved purchase order with calculated totals")
     void createPurchaseOrder_success() {
         when(purchaseOrderRepository.existsByPoNumber("PO-2001")).thenReturn(false);
-        when(supplierService.getSupplierEntity(1L)).thenReturn(supplier);
-        when(productService.getProductEntity(2L)).thenReturn(product);
+        SupplierProduct offer = SupplierProduct.builder().supplier(supplier).product(product)
+                .unitPrice(new BigDecimal("8.00")).maxSupplyQuantity(new BigDecimal("100000")).build();
+        when(supplierService.requireOffer(eq(1L), eq(2L), any(BigDecimal.class))).thenReturn(offer);
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenReturn(purchaseOrder);
 
         PurchaseOrderResponse response = purchaseOrderService.createPurchaseOrder(poRequest);
@@ -123,7 +128,7 @@ class PurchaseOrderServiceTest {
     @DisplayName("Should throw ResourceNotFoundException when supplier does not exist")
     void createPurchaseOrder_supplierNotFound_throwsException() {
         when(purchaseOrderRepository.existsByPoNumber("PO-2001")).thenReturn(false);
-        when(supplierService.getSupplierEntity(1L))
+        when(supplierService.requireOffer(eq(1L), eq(2L), any(BigDecimal.class)))
                 .thenThrow(new ResourceNotFoundException("Supplier", "id", 1L));
 
         assertThatThrownBy(() -> purchaseOrderService.createPurchaseOrder(poRequest))
@@ -171,5 +176,33 @@ class PurchaseOrderServiceTest {
 
         assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
         verify(purchaseOrderRepository).save(purchaseOrder);
+    }
+
+    @Test
+    @DisplayName("Rejects a manual purchase order the supplier's catalog does not allow")
+    void createPurchaseOrder_notInSupplierCatalog_throws() {
+        when(purchaseOrderRepository.existsByPoNumber("PO-2001")).thenReturn(false);
+        when(supplierService.requireOffer(eq(1L), eq(2L), any(BigDecimal.class)))
+                .thenThrow(new InvalidRequestException("Supplier SUPP-1 does not supply CHEM-1."));
+
+        assertThatThrownBy(() -> purchaseOrderService.createPurchaseOrder(poRequest))
+                .isInstanceOf(InvalidRequestException.class);
+        verify(purchaseOrderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Places an automatic purchase order at the supplier offer's price")
+    void createFromOffer_usesOfferPrice() {
+        SupplierProduct offer = SupplierProduct.builder().supplier(supplier).product(product)
+                .unitPrice(new BigDecimal("8.00")).maxSupplyQuantity(new BigDecimal("900")).build();
+        when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        PurchaseOrder po = purchaseOrderService.createFromOffer(offer, new BigDecimal("900"), "PO-AUTO-1-1", "auto");
+
+        assertThat(po.getPoNumber()).isEqualTo("PO-AUTO-1-1");
+        assertThat(po.getUnitPrice()).isEqualByComparingTo("8.00");
+        assertThat(po.getTotalAmount()).isEqualByComparingTo("7200");
+        assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.APPROVED);
+        assertThat(po.getSupplier()).isSameAs(supplier);
     }
 }

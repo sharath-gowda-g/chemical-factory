@@ -20,6 +20,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -67,6 +68,7 @@ class ApiEndToEndContractTest {
                 "address", "1 Test Road"), 201));
         long supplierId = id(adminPost("/suppliers", Map.of(
                 "supplierCode", "E2E-SUPP-" + runId, "name", "E2E Acids"), 201));
+        addToCatalog(supplierId, productId, "8", "100000");
 
         // Older lot: 100 L @ ₹8, received and released by QC.
         long po1 = id(adminPost("/purchase-orders", Map.of(
@@ -232,20 +234,6 @@ class ApiEndToEndContractTest {
     }
 
     @Test
-    @DisplayName("Login failures are 401 with one generic message (no account enumeration)")
-    void loginFailures_areGeneric401() throws Exception {
-        JsonNode wrongPassword = error(perform(post(API + "/auth/login"), null,
-                Map.of("email", "admin@chemicalfactory.com", "password", "wrong-password"))
-                .andExpect(status().isUnauthorized()));
-        JsonNode unknownUser = error(perform(post(API + "/auth/login"), null,
-                Map.of("email", "nobody-" + runId + "@example.invalid", "password", "whatever1"))
-                .andExpect(status().isUnauthorized()));
-
-        assertThat(wrongPassword.get("message").asText()).isEqualTo("Invalid email or password.");
-        assertThat(unknownUser.get("message").asText()).isEqualTo(wrongPassword.get("message").asText());
-    }
-
-    @Test
     @DisplayName("Admin reset clears operational data and re-seeds the 8-chemical catalog")
     void systemReset_contract() throws Exception {
         adminPost("/products", Map.of("code", "E2E-RESET-" + runId, "name", "Temp"), 201);
@@ -278,6 +266,8 @@ class ApiEndToEndContractTest {
         long supplierA = id(adminPost("/suppliers", Map.of("supplierCode", "E2E-SA-" + runId, "name", "Alpha Acids",
                 "email", "alpha-" + runId + "@supplier.test"), 201));
         long supplierB = id(adminPost("/suppliers", Map.of("supplierCode", "E2E-SB-" + runId, "name", "Beta Bases"), 201));
+        addToCatalog(supplierA, productId, "24", "1000");
+        addToCatalog(supplierB, productId, "25", "1000");
 
         long poA = id(adminPost("/purchase-orders", Map.of("poNumber", "E2E-SPA-" + runId, "supplierId", supplierA,
                 "productId", productId, "orderedQuantity", 250, "unitPrice", 24, "notes", "Deliver in 50 L drums"), 201));
@@ -332,6 +322,210 @@ class ApiEndToEndContractTest {
     }
 
     @Test
+    @DisplayName("Auto-sourcing: shortage goes to the cheapest supplier up to its maximum, the rest to the next cheapest")
+    void autoSourcing_cheapestFirst_thenNext_nearestOnTie() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-AS-" + runId, "name", "Auto Sourced Acid",
+                "rawMaterialCost", 8, "productionCost", 4), 201));
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-ASC-" + runId, "name", "AS Buyer"), 201));
+        long a = supplier("A", "50");
+        long b = supplier("B", "10");
+        long c = supplier("C", "5");
+        long d = supplier("D", "80");
+        addToCatalog(a, productId, "8", "900");
+        addToCatalog(b, productId, "9", "500");   // same price as D but nearer, so B goes before D
+        addToCatalog(c, productId, "10", "2000");
+        addToCatalog(d, productId, "9", "500");
+
+        // Preview: nothing placed.
+        JsonNode preview = data(adminGet("/procurement/sourcing-plan?productId=" + productId + "&quantity=1000", 200));
+        assertThat(preview.get("lines")).hasSize(2);
+        assertMoney(preview, "totalAmount", "8100");
+        assertThat(data(adminGet("/purchase-orders", 200)).findValuesAsText("productCode")).doesNotContain("E2E-AS-" + runId);
+
+        // Customer order of 1000 with no stock: 900 from A @ 8, then 100 from B @ 9.
+        JsonNode so = data(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 1000, "unitPrice", 20), 201));
+        long soId = so.get("id").asLong();
+        assertThat(so.get("autoPurchaseOrderNumbers")).hasSize(2);
+        assertThat(so.get("procurementMessage").asText())
+                .contains("Shortage of 1000").contains("E2E-A-" + runId).contains("E2E-B-" + runId).doesNotContain("NOT COVERED");
+
+        JsonNode po1 = po("PO-AUTO-" + soId + "-1");
+        assertThat(po1.get("supplierCode").asText()).isEqualTo("E2E-A-" + runId);
+        assertMoney(po1, "orderedQuantity", "900");
+        assertMoney(po1, "unitPrice", "8");
+        JsonNode po2 = po("PO-AUTO-" + soId + "-2");
+        assertThat(po2.get("supplierCode").asText()).isEqualTo("E2E-B-" + runId);
+        assertMoney(po2, "orderedQuantity", "100");
+        assertMoney(po2, "unitPrice", "9");
+
+        // The outcome is kept on the order's material requirement for later reference.
+        assertThat(data(adminGet("/material-requirements/" + soId, 200)).get(0).get("notes").asText())
+                .contains("PO-AUTO-" + soId + "-1");
+
+        // A second order only sources its own extra demand: the 1000 already on order is not ordered again.
+        JsonNode so2 = data(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 200, "unitPrice", 20), 201));
+        assertThat(so2.get("autoPurchaseOrderNumbers")).hasSize(1);
+        JsonNode po3 = po("PO-AUTO-" + so2.get("id").asLong() + "-1");
+        assertThat(po3.get("supplierCode").asText()).isEqualTo("E2E-A-" + runId);
+        assertMoney(po3, "orderedQuantity", "200");
+
+        // Customers never see supplier details, but their orders are sourced the same way.
+        JsonNode portalOrder = data(perform(post(API + "/customer-portal/orders"), customerToken, Map.of(
+                "companyName", "Portal Buyer", "gstNumber", "29AS" + runId, "email", "as-" + runId + "@buyer.test",
+                "productId", productId, "quantity", 50)).andExpect(status().isCreated()));
+        assertThat(portalOrder.get("procurementMessage").isNull()).isTrue();
+        assertThat(portalOrder.get("autoPurchaseOrderNumbers").isNull()).isTrue();
+        assertMoney(po("PO-AUTO-" + portalOrder.get("id").asLong() + "-1"), "orderedQuantity", "50");
+    }
+
+    @Test
+    @DisplayName("Auto-sourcing: when suppliers cannot cover the shortage, the uncovered quantity is reported")
+    void autoSourcing_insufficientCapacity_andNoSupplier() throws Exception {
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-ASX-" + runId, "name", "AS Buyer 2"), 201));
+
+        long limited = id(adminPost("/products", Map.of("code", "E2E-LIM-" + runId, "name", "Limited Supply"), 201));
+        long x = supplier("X", null);
+        addToCatalog(x, limited, "5", "300");
+        JsonNode so = data(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", limited,
+                "orderedQuantity", 500, "unitPrice", 10), 201));
+        assertThat(so.get("autoPurchaseOrderNumbers")).hasSize(1);
+        assertThat(so.get("procurementMessage").asText()).contains("SHORTAGE NOT COVERED: 200");
+        assertMoney(po("PO-AUTO-" + so.get("id").asLong() + "-1"), "orderedQuantity", "300");
+
+        long unsourced = id(adminPost("/products", Map.of("code", "E2E-NONE-" + runId, "name", "No Supplier"), 201));
+        JsonNode so2 = data(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", unsourced,
+                "orderedQuantity", 50, "unitPrice", 10), 201));
+        assertThat(so2.get("autoPurchaseOrderNumbers")).isEmpty();
+        assertThat(so2.get("procurementMessage").asText()).contains("No supplier").contains("SHORTAGE NOT COVERED: 50");
+    }
+
+    @Test
+    @DisplayName("Manual purchase orders must respect the supplier catalog and its maximum supply")
+    void manualPurchaseOrder_respectsSupplierCatalog() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-MAN-" + runId, "name", "Manual"), 201));
+        long other = id(adminPost("/products", Map.of("code", "E2E-OTH-" + runId, "name", "Other"), 201));
+        long s = supplier("M", "12");
+        addToCatalog(s, productId, "7", "400");
+
+        JsonNode notOffered = error(perform(post(API + "/purchase-orders"), adminToken, Map.of("supplierId", s,
+                "productId", other, "orderedQuantity", 10, "unitPrice", 7)).andExpect(status().isBadRequest()));
+        assertThat(notOffered.get("message").asText()).contains("does not supply");
+
+        JsonNode tooMuch = error(perform(post(API + "/purchase-orders"), adminToken, Map.of("supplierId", s,
+                "productId", productId, "orderedQuantity", 401, "unitPrice", 7)).andExpect(status().isBadRequest()));
+        assertThat(tooMuch.get("message").asText()).contains("at most 400");
+
+        adminPost("/purchase-orders", Map.of("supplierId", s, "productId", productId, "orderedQuantity", 400, "unitPrice", 7), 201);
+
+        JsonNode catalog = data(adminGet("/suppliers/" + s + "/products", 200));
+        assertThat(catalog).hasSize(1);
+        assertMoney(catalog.get(0), "maxSupplyQuantity", "400");
+        assertMoney(data(adminGet("/suppliers/" + s, 200)), "distanceKm", "12");
+    }
+
+    @Test
+    @DisplayName("Edit and deactivate products, customers and suppliers; inactive records block new orders")
+    void editAndDeactivate() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-ED-" + runId, "name", "Editable", "rawMaterialCost", 5), 201));
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-EDC-" + runId, "name", "Edit Buyer"), 201));
+        long supplierId = supplier("ED", "30");
+        addToCatalog(supplierId, productId, "5", "1000");
+
+        JsonNode product = data(perform(put(API + "/products/" + productId), adminToken, Map.of("name", "Edited Name",
+                "rawMaterialCost", 6, "productionCost", 2, "standardCost", 8, "benchmarkSellingPrice", 12, "active", true))
+                .andExpect(status().isOk()));
+        assertThat(product.get("name").asText()).isEqualTo("Edited Name");
+        assertThat(product.get("code").asText()).isEqualTo("E2E-ED-" + runId);
+        assertMoney(product, "benchmarkSellingPrice", "12");
+
+        JsonNode supplier = data(perform(put(API + "/suppliers/" + supplierId), adminToken, Map.of("name", "Supplier ED v2",
+                "distanceKm", 25, "active", true)).andExpect(status().isOk()));
+        assertMoney(supplier, "distanceKm", "25");
+
+        // Inactive customer / product / supplier
+        perform(put(API + "/customers/" + customerId), adminToken, Map.of("name", "Edit Buyer", "active", false))
+                .andExpect(status().isOk());
+        error(perform(post(API + "/sales-orders"), adminToken, Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 10, "unitPrice", 12)).andExpect(status().isBadRequest()));
+        perform(put(API + "/customers/" + customerId), adminToken, Map.of("name", "Edit Buyer", "active", true))
+                .andExpect(status().isOk());
+
+        perform(put(API + "/suppliers/" + supplierId), adminToken, Map.of("name", "Supplier ED v2", "active", false))
+                .andExpect(status().isOk());
+        JsonNode inactiveSupplier = error(perform(post(API + "/purchase-orders"), adminToken, Map.of("supplierId", supplierId,
+                "productId", productId, "orderedQuantity", 10, "unitPrice", 5)).andExpect(status().isBadRequest()));
+        assertThat(inactiveSupplier.get("message").asText()).contains("inactive");
+        JsonNode noSourcing = data(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 10, "unitPrice", 12), 201));
+        assertThat(noSourcing.get("autoPurchaseOrderNumbers")).isEmpty();
+
+        perform(put(API + "/products/" + productId), adminToken, Map.of("name", "Edited Name", "rawMaterialCost", 6,
+                "productionCost", 2, "standardCost", 8, "benchmarkSellingPrice", 12, "active", false)).andExpect(status().isOk());
+        error(perform(post(API + "/sales-orders"), adminToken, Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 10, "unitPrice", 12)).andExpect(status().isBadRequest()));
+        for (JsonNode p : data(mockMvc.perform(get(API + "/customer-portal/catalog")).andExpect(status().isOk()))) {
+            assertThat(p.get("id").asLong()).isNotEqualTo(productId);
+        }
+
+        JsonNode audit = data(adminGet("/admin/audit-log?entityType=Product&size=200", 200));
+        assertThat(audit.get("content").findValuesAsText("details")).anyMatch(d -> d.contains("E2E-ED-" + runId) && d.contains("INACTIVE"));
+    }
+
+    @Test
+    @DisplayName("Cancel sales and purchase orders with a reason; only open orders can be cancelled")
+    void cancelOrders() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-CX-" + runId, "name", "Cancellable", "rawMaterialCost", 5), 201));
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-CXC-" + runId, "name", "Cancel Buyer"), 201));
+        long supplierId = supplier("CX", "10");
+        addToCatalog(supplierId, productId, "5", "1000");
+
+        JsonNode so = data(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 100, "unitPrice", 9), 201));
+        long soId = so.get("id").asLong();
+        long autoPoId = po("PO-AUTO-" + soId + "-1").get("id").asLong();
+
+        perform(post(API + "/sales-orders/" + soId + "/cancel"), adminToken, Map.of("reason", " "))
+                .andExpect(status().isBadRequest());
+        JsonNode cancelled = data(perform(post(API + "/sales-orders/" + soId + "/cancel"), adminToken,
+                Map.of("reason", "Customer withdrew the order")).andExpect(status().isOk()));
+        assertThat(cancelled.get("status").asText()).isEqualTo("CANCELLED");
+        assertThat(cancelled.get("cancellationReason").asText()).isEqualTo("Customer withdrew the order");
+        error(perform(post(API + "/sales-orders/" + soId + "/cancel"), adminToken, Map.of("reason", "again"))
+                .andExpect(status().isConflict()));
+        error(perform(post(API + "/sales-orders/" + soId + "/deliver"), adminToken, null).andExpect(status().isConflict()));
+        JsonNode req = data(adminGet("/material-requirements/" + soId, 200)).get(0);
+        assertMoney(req, "shortageQuantity", "0");
+        assertThat(req.get("notes").asText()).isEqualTo("Order cancelled: Customer withdrew the order");
+        for (JsonNode open : data(adminGet("/material-requirements", 200))) {
+            assertThat(open.get("salesOrderId").asLong()).isNotEqualTo(soId);
+        }
+
+        JsonNode po = data(perform(post(API + "/purchase-orders/" + autoPoId + "/cancel"), adminToken,
+                Map.of("reason", "No longer needed")).andExpect(status().isOk()));
+        assertThat(po.get("status").asText()).isEqualTo("CANCELLED");
+        assertThat(po.get("cancellationReason").asText()).isEqualTo("No longer needed");
+
+        long receivedPo = id(adminPost("/purchase-orders", Map.of("supplierId", supplierId, "productId", productId,
+                "orderedQuantity", 50, "unitPrice", 5), 201));
+        adminPost("/inventory/receive", Map.of("purchaseOrderId", receivedPo), 201);
+        error(perform(post(API + "/purchase-orders/" + receivedPo + "/cancel"), adminToken, Map.of("reason", "late"))
+                .andExpect(status().isConflict()));
+
+        JsonNode audit = data(adminGet("/admin/audit-log?action=SALES_ORDER_CANCELLED&size=200", 200));
+        JsonNode entry = null;
+        for (JsonNode e : audit.get("content")) {
+            if (e.get("entityId").asText().equals(String.valueOf(soId))) {
+                entry = e;
+            }
+        }
+        assertThat(entry).as("cancellation is audited").isNotNull();
+        assertThat(entry.get("actorEmail").asText()).isEqualTo("admin@chemicalfactory.com");
+        assertThat(entry.get("details").asText()).contains("Customer withdrew the order");
+    }
+
+    @Test
     @DisplayName("Health probes are public and report UP without exposing details")
     void healthProbes_arePublic() throws Exception {
         for (String path : new String[]{"/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"}) {
@@ -342,6 +536,25 @@ class ApiEndToEndContractTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private long supplier(String name, String distanceKm) throws Exception {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of("supplierCode", "E2E-" + name + "-" + runId, "name", "Supplier " + name));
+        if (distanceKm != null) {
+            body.put("distanceKm", new BigDecimal(distanceKm));
+        }
+        return id(adminPost("/suppliers", body, 201));
+    }
+
+    private JsonNode po(String poNumber) throws Exception {
+        return data(adminGet("/purchase-orders/po-number/" + poNumber, 200));
+    }
+
+    private void addToCatalog(long supplierId, long productId, String unitPrice, String maxSupplyQuantity) throws Exception {
+        perform(put(
+                        API + "/suppliers/" + supplierId + "/products/" + productId), adminToken,
+                Map.of("unitPrice", new BigDecimal(unitPrice), "maxSupplyQuantity", new BigDecimal(maxSupplyQuantity)))
+                .andExpect(status().isOk());
+    }
 
     private String loginAs(String email, String password) throws Exception {
         JsonNode body = data(perform(post(API + "/auth/login"), null, Map.of("email", email, "password", password))

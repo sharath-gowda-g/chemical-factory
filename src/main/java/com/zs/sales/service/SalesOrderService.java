@@ -1,5 +1,8 @@
 package com.zs.sales.service;
 
+import com.zs.sales.event.SalesOrderCancelledEvent;
+import com.zs.common.exception.InvalidRequestException;
+import com.zs.audit.Audited;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.exception.DuplicateResourceException;
@@ -60,6 +63,9 @@ public class SalesOrderService {
      * @throws ResourceNotFoundException  If customerId or productId is invalid.
      */
     @Transactional
+    @Audited(action = "SALES_ORDER_CREATED", entityType = "SalesOrder",
+            details = "#result.orderNumber + ': ' + #result.orderedQuantity + ' ' + #result.unit + ' ' + #result.productCode"
+                    + " + ' for ' + #result.customerCode + ' @ ' + #result.unitPrice")
     public SalesOrderResponse createSalesOrder(SalesOrderRequest request) {
         String orderNumber = (request.getOrderNumber() != null && !request.getOrderNumber().isBlank())
                 ? request.getOrderNumber().trim().toUpperCase()
@@ -71,6 +77,12 @@ public class SalesOrderService {
 
         Customer customer = customerService.getCustomerEntity(request.getCustomerId());
         Product product = productService.getProductEntity(request.getProductId());
+        if (!Boolean.TRUE.equals(customer.getIsActive())) {
+            throw new InvalidRequestException("Customer " + customer.getCustomerCode() + " is inactive.");
+        }
+        if (!Boolean.TRUE.equals(product.getIsActive())) {
+            throw new InvalidRequestException("Product " + product.getCode() + " is inactive and cannot be ordered.");
+        }
 
         LocalDate orderDate = request.getOrderDate() != null ? request.getOrderDate() : LocalDate.now();
         LocalDate expectedDeliveryDate = request.getExpectedDeliveryDate() != null ? request.getExpectedDeliveryDate() : orderDate.plusDays(7);
@@ -139,15 +151,15 @@ public class SalesOrderService {
     public List<SalesOrderResponse> getAllSalesOrders() {
         List<SalesOrder> orders = salesOrderRepository.findAll(OLDEST_FIRST);
         Set<Long> openProductIds = orders.stream()
-                .filter(o -> o.getStatus() != SalesOrderStatus.DELIVERED)
+                .filter(SalesOrderService::isOpen)
                 .map(o -> o.getProduct().getId())
                 .collect(Collectors.toSet());
         Map<Long, FifoLots> stock = inventoryStockService.getFifoLots(openProductIds);
 
         return orders.stream()
-                .map(o -> o.getStatus() == SalesOrderStatus.DELIVERED
-                        ? mapToResponse(o, null)
-                        : mapToResponse(o, project(o, stock.getOrDefault(o.getProduct().getId(), FifoLots.EMPTY))))
+                .map(o -> isOpen(o)
+                        ? mapToResponse(o, project(o, stock.getOrDefault(o.getProduct().getId(), FifoLots.EMPTY)))
+                        : mapToResponse(o, null))
                 .collect(Collectors.toList());
     }
 
@@ -165,6 +177,8 @@ public class SalesOrderService {
      * @throws BusinessRuleViolationException If the order is delivered/cancelled or stock is insufficient.
      */
     @Transactional
+    @Audited(action = "SALES_ORDER_DELIVERED", entityType = "SalesOrder",
+            details = "#result.orderNumber + ': realized cost ' + #result.totalCost + ', profit ' + #result.grossProfit")
     public SalesOrderResponse deliverSalesOrder(Long id) {
         SalesOrder salesOrder = getSalesOrderEntity(id);
 
@@ -206,6 +220,28 @@ public class SalesOrderService {
         return mapToResponse(saved, null);
     }
 
+    /**
+     * Cancels a confirmed (not yet delivered) order. Its material requirements are released; purchase
+     * orders already placed are kept and can be cancelled separately.
+     *
+     * @throws BusinessRuleViolationException If the order is not CONFIRMED.
+     */
+    @Transactional
+    @Audited(action = "SALES_ORDER_CANCELLED", entityType = "SalesOrder",
+            details = "#result.orderNumber + ': ' + #reason")
+    public SalesOrderResponse cancelSalesOrder(Long id, String reason) {
+        SalesOrder order = getSalesOrderEntity(id);
+        if (order.getStatus() != SalesOrderStatus.CONFIRMED) {
+            throw new BusinessRuleViolationException("Only confirmed orders can be cancelled; "
+                    + order.getOrderNumber() + " is " + order.getStatus() + ".");
+        }
+        order.setStatus(SalesOrderStatus.CANCELLED);
+        order.setCancellationReason(reason.trim());
+        SalesOrder saved = salesOrderRepository.save(order);
+        eventPublisher.publishEvent(new SalesOrderCancelledEvent(saved.getId(), saved.getOrderNumber(), saved.getCancellationReason()));
+        return mapToResponse(saved, null);
+    }
+
     // ------------------------------------------------------------------ module API for other modules
 
     /**
@@ -219,6 +255,12 @@ public class SalesOrderService {
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", id));
     }
 
+    /** Quantity of a chemical demanded by confirmed (not yet delivered) sales orders. */
+    @Transactional(readOnly = true)
+    public BigDecimal getOpenDemandQuantity(Long productId) {
+        return salesOrderRepository.sumOrderedQuantity(productId, SalesOrderStatus.CONFIRMED);
+    }
+
     /** All sales order entities with customer and product loaded, for other modules' reporting. */
     @Transactional(readOnly = true)
     public List<SalesOrder> getAllSalesOrderEntities() {
@@ -227,13 +269,18 @@ public class SalesOrderService {
 
     // ------------------------------------------------------------------ mapping
 
+    /** Open orders (confirmed, not delivered or cancelled) show a live cost projection. */
+    private static boolean isOpen(SalesOrder order) {
+        return order.getStatus() == SalesOrderStatus.CONFIRMED;
+    }
+
     private ProfitCalculationResponse project(SalesOrder order, FifoLots stock) {
         return profitCalculationService.computeProfit(order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice(), stock);
     }
 
-    /** Maps an order; open orders get a live FIFO cost projection, delivered orders keep realized figures. */
+    /** Maps an order; open orders get a live FIFO cost projection, delivered and cancelled orders keep stored figures. */
     private SalesOrderResponse mapToResponse(SalesOrder order) {
-        ProfitCalculationResponse projection = order.getStatus() != SalesOrderStatus.DELIVERED
+        ProfitCalculationResponse projection = isOpen(order)
                 ? profitCalculationService.computeProfit(order.getProduct(), order.getOrderedQuantity(), order.getUnitPrice())
                 : null;
         return mapToResponse(order, projection);
@@ -271,6 +318,7 @@ public class SalesOrderService {
                 .profitMarginPercentage(profitMarginPercentage)
                 .status(order.getStatus())
                 .createdAt(order.getCreatedAt())
+                .cancellationReason(order.getCancellationReason())
                 .build();
     }
 }

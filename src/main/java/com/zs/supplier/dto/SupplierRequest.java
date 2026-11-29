@@ -1,11 +1,14 @@
 package com.zs.supplier.dto;
 
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
 import lombok.Setter;
 
 @Getter
@@ -26,4 +29,7 @@ public class SupplierRequest {
 
     private String phone;
     private String address;
+
+    @PositiveOrZero(message = "Distance must be zero or more")
+    private BigDecimal distanceKm;
 }

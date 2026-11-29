@@ -74,6 +74,17 @@ app:
   otp:
     # Print OTP codes to the log. Local development only.
     log-codes: ${OTP_LOG_CODES:false}
+  seed:
+    # Demo accounts with well-known passwords (admin@chemicalfactory.com / customer@apexpharma.com).
+    # Local development and tests only — never in production.
+    demo-users: ${SEED_DEMO_USERS:false}
+  bootstrap:
+    # Creates the first administrator when none exists (production setup).
+    admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
+    admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+  security:
+    max-failed-logins: ${MAX_FAILED_LOGINS:5}
+    lockout-duration: ${LOCKOUT_DURATION:PT15M}
 
 management:
   health:

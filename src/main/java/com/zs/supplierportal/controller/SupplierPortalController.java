@@ -2,6 +2,7 @@ package com.zs.supplierportal.controller;
 
 import com.zs.common.response.ApiResponse;
 import com.zs.procurement.dto.PurchaseOrderResponse;
+import com.zs.supplier.dto.SupplierProductResponse;
 import com.zs.supplier.dto.SupplierResponse;
 import com.zs.supplierportal.service.SupplierPortalService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -31,6 +32,12 @@ public class SupplierPortalController {
     @Operation(summary = "The signed-in supplier's company profile")
     public ResponseEntity<ApiResponse<SupplierResponse>> getProfile(Authentication authentication) {
         return ResponseEntity.ok(ApiResponse.ok(supplierPortalService.getProfile(authentication.getName())));
+    }
+
+    @GetMapping("/products")
+    @Operation(summary = "Chemicals the signed-in supplier supplies, with price and maximum supply per order")
+    public ResponseEntity<ApiResponse<List<SupplierProductResponse>>> getMyCatalog(Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.ok(supplierPortalService.getMyCatalog(authentication.getName())));
     }
 
     @GetMapping("/purchase-orders")

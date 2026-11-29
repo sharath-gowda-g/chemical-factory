@@ -28,10 +28,11 @@ public class CustomUserDetailsService implements UserDetailsService {
             throw new UsernameNotFoundException("User account is inactive: " + email);
         }
 
-        return new org.springframework.security.core.userdetails.User(
+        return new AppUserDetails(
                 user.getEmail(),
                 user.getPasswordHash(),
-                List.of(new SimpleGrantedAuthority(user.getRole().name()))
+                List.of(new SimpleGrantedAuthority(user.getRole().name())),
+                user.getTokenVersion() != null ? user.getTokenVersion() : 0
         );
     }
 }

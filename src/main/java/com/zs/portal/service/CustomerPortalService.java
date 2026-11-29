@@ -8,7 +8,7 @@ import com.zs.product.dto.ProductResponse;
 import com.zs.product.service.ProductService;
 import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
-import com.zs.sales.service.SalesOrderService;
+import com.zs.fulfillment.service.SalesOrderPlacementService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,7 +25,7 @@ public class CustomerPortalService {
 
     private final CustomerService customerService;
     private final ProductService productService;
-    private final SalesOrderService salesOrderService;
+    private final SalesOrderPlacementService salesOrderPlacementService;
 
     /**
      * Places a customer order from the self-service B2B Customer Portal.
@@ -62,7 +62,7 @@ public class CustomerPortalService {
                 .notes(request.getNotes() != null ? request.getNotes() : "Customer Portal Web Order (" + normGst + ")")
                 .build();
 
-        return salesOrderService.createSalesOrder(soRequest);
+        return salesOrderPlacementService.placeCustomerOrder(soRequest);
     }
 
     /**

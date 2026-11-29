@@ -5,6 +5,8 @@ import com.zs.auth.enums.Role;
 import com.zs.auth.model.User;
 import com.zs.auth.repository.UserRepository;
 import com.zs.auth.security.JwtTokenProvider;
+import com.zs.audit.service.AuditService;
+import com.zs.common.exception.AccountLockedException;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.InvalidRequestException;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -13,10 +15,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 @Service
@@ -32,6 +36,12 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider jwtTokenProvider;
     private final OtpService otpService;
+    private final LoginAttemptService loginAttemptService;
+    private final AuditService auditService;
+
+    static final String OTP_REGISTRATION = "REGISTRATION";
+    static final String OTP_PASSWORD_RESET = "PASSWORD_RESET";
+    static final String FORGOT_PASSWORD_MESSAGE = "If an account exists for that email, a reset code has been sent.";
 
     @Transactional
     public RegisterResponse register(RegisterRequest request) {
@@ -64,7 +74,7 @@ public class AuthService {
         }
 
         // Generate and dispatch verification OTP
-        otpService.generateAndSendOtp(email, "REGISTRATION");
+        otpService.generateAndSendOtp(email, OTP_REGISTRATION);
 
         return RegisterResponse.builder()
                 .email(email)
@@ -79,7 +89,7 @@ public class AuthService {
         String email = request.getEmail().trim().toLowerCase();
 
         // Validate OTP code
-        otpService.verifyOtp(email, request.getOtpCode(), "REGISTRATION");
+        otpService.verifyOtp(email, request.getOtpCode(), OTP_REGISTRATION);
 
         User user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
@@ -90,8 +100,9 @@ public class AuthService {
 
         log.info("Email verified successfully for user: {}", email);
 
-        String token = jwtTokenProvider.generateToken(saved.getEmail(), saved.getRole().name(), saved.getFullName());
-        return mapToAuthResponse(saved, token);
+        auditService.recordIndependently(saved.getEmail(), saved.getRole().name(), "USER_REGISTERED", "User", saved.getId(),
+                "Self-registered and verified email");
+        return issueToken(saved);
     }
 
     @Transactional
@@ -105,7 +116,7 @@ public class AuthService {
             throw new InvalidRequestException("Account is already verified. Please sign in.");
         }
 
-        otpService.generateAndSendOtp(email, "REGISTRATION");
+        otpService.generateAndSendOtp(email, OTP_REGISTRATION);
 
         return RegisterResponse.builder()
                 .email(email)
@@ -115,23 +126,103 @@ public class AuthService {
                 .build();
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * Signs a user in.
+     * <ul>
+     *   <li>Unknown email and wrong password both give the same 401, so accounts cannot be discovered.</li>
+     *   <li>Repeated failures lock the account temporarily ({@link LoginAttemptService}); a locked
+     *       account is refused with 423 before the password is even checked.</li>
+     * </ul>
+     */
+    @Transactional
     public AuthResponse login(LoginRequest request) {
         String email = request.getEmail().trim().toLowerCase();
+        Optional<User> existing = userRepository.findByEmailIgnoreCase(email);
 
-        // Verify credentials first. Unknown email and wrong password both surface as the same
-        // BadCredentialsException (HTTP 401) so the endpoint cannot be used to discover accounts.
-        authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(email, request.getPassword()));
+        if (existing.isPresent() && existing.get().isLockedAt(LocalDateTime.now())) {
+            auditService.recordIndependently(email, null, "LOGIN_REFUSED_LOCKED", "User", existing.get().getId(), null);
+            throw new AccountLockedException(existing.get().getLockedUntil());
+        }
 
-        User user = userRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
+        try {
+            authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(email, request.getPassword()));
+        } catch (AuthenticationException e) {
+            loginAttemptService.recordFailure(email);
+            throw e;
+        }
 
+        User user = existing.orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
         if (!Boolean.TRUE.equals(user.getIsEmailVerified())) {
             throw new InvalidRequestException("Email address is not verified. Please verify your OTP to activate account.");
         }
 
-        String token = jwtTokenProvider.generateToken(user.getEmail(), user.getRole().name(), user.getFullName());
-        return mapToAuthResponse(user, token);
+        loginAttemptService.recordSuccess(user);
+        auditService.recordIndependently(user.getEmail(), user.getRole().name(), "LOGIN_SUCCESS", "User", user.getId(), null);
+        return issueToken(user);
+    }
+
+    /** Signs the user out everywhere: every token issued so far stops working. */
+    @Transactional
+    public void logout(String email) {
+        User user = requireUser(email);
+        user.revokeAllSessions();
+        userRepository.save(user);
+        auditService.recordIndependently(user.getEmail(), user.getRole().name(), "LOGOUT", "User", user.getId(),
+                "All sessions revoked");
+    }
+
+    /**
+     * Changes the signed-in user's password. All existing sessions are revoked; the returned
+     * token keeps the current session signed in.
+     *
+     * @throws InvalidRequestException if the current password is wrong.
+     */
+    @Transactional
+    public AuthResponse changePassword(String email, ChangePasswordRequest request) {
+        User user = requireUser(email);
+        if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+            throw new InvalidRequestException("Current password is incorrect.");
+        }
+        user.changePasswordHash(passwordEncoder.encode(request.getNewPassword()), LocalDateTime.now());
+        User saved = userRepository.save(user);
+        auditService.recordIndependently(saved.getEmail(), saved.getRole().name(), "PASSWORD_CHANGED", "User", saved.getId(),
+                "Changed by the user; other sessions revoked");
+        return issueToken(saved);
+    }
+
+    /**
+     * Starts a password reset by emailing a verification code. The response is the same whether
+     * or not the account exists, so this cannot be used to discover accounts.
+     */
+    @Transactional
+    public String requestPasswordReset(ForgotPasswordRequest request) {
+        String email = request.getEmail().trim().toLowerCase();
+        userRepository.findByEmailIgnoreCase(email)
+                .filter(u -> Boolean.TRUE.equals(u.getIsActive()) && Boolean.TRUE.equals(u.getIsEmailVerified()))
+                .ifPresent(user -> {
+                    otpService.generateAndSendOtp(email, OTP_PASSWORD_RESET);
+                    auditService.recordIndependently(email, user.getRole().name(), "PASSWORD_RESET_REQUESTED", "User",
+                            user.getId(), null);
+                });
+        return FORGOT_PASSWORD_MESSAGE;
+    }
+
+    /**
+     * Completes a password reset with the emailed code. Clears any lockout and revokes all sessions.
+     *
+     * @throws InvalidRequestException if the code is wrong or expired.
+     */
+    @Transactional
+    public void resetPassword(ResetPasswordRequest request) {
+        String email = request.getEmail().trim().toLowerCase();
+        User user = userRepository.findByEmailIgnoreCase(email)
+                .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
+                .orElseThrow(() -> new InvalidRequestException("Invalid or expired verification code."));
+        otpService.verifyOtp(email, request.getOtpCode(), OTP_PASSWORD_RESET);
+        user.changePasswordHash(passwordEncoder.encode(request.getNewPassword()), LocalDateTime.now());
+        userRepository.save(user);
+        auditService.recordIndependently(email, user.getRole().name(), "PASSWORD_RESET", "User", user.getId(),
+                "Reset with emailed code; all sessions revoked");
     }
 
     /**
@@ -154,7 +245,18 @@ public class AuthService {
         User user = userRepository.findByEmailIgnoreCase(email.trim().toLowerCase())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
 
-        String token = jwtTokenProvider.generateToken(user.getEmail(), user.getRole().name(), user.getFullName());
+        return issueToken(user);
+    }
+
+    private User requireUser(String email) {
+        return userRepository.findByEmailIgnoreCase(email.trim().toLowerCase())
+                .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+    }
+
+    /** Issues a token bound to the user's current token version. */
+    private AuthResponse issueToken(User user) {
+        String token = jwtTokenProvider.generateToken(user.getEmail(), user.getRole().name(), user.getFullName(),
+                user.getTokenVersion() != null ? user.getTokenVersion() : 0);
         return mapToAuthResponse(user, token);
     }
 

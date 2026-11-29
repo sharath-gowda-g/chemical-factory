@@ -250,6 +250,12 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/auth/resend-otp` | Resend a fresh OTP verification code. | Public |
 | `POST` | `/api/v1/auth/login` | Authenticate with email/password and obtain JWT access token. | Public |
 | `GET` | `/api/v1/auth/me` | Fetch authenticated user profile and roles. | Authenticated |
+| `POST` | `/api/v1/auth/forgot-password` | Email a reset code (same response whether or not the account exists). | Public |
+| `POST` | `/api/v1/auth/reset-password` | Set a new password with the emailed code; signs out all sessions. | Public |
+| `POST` | `/api/v1/auth/change-password` | Change own password; returns a new token, other sessions are signed out. | Authenticated |
+| `POST` | `/api/v1/auth/logout` | Sign out everywhere (revokes every token issued to the user). | Authenticated |
+
+Passwords must be at least 8 characters with a letter and a digit. Five consecutive failed sign-ins lock an account for 15 minutes (HTTP 423); configurable with `MAX_FAILED_LOGINS` / `LOCKOUT_DURATION`.
 
 ### 8.2. Customer Self-Service Portal (`/api/v1/customer-portal`)
 | Method | Endpoint | Description | Access |
@@ -264,6 +270,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `GET` | `/api/v1/products` | List all chemical products with real-time stock levels. | Manufacturer |
 | `GET` | `/api/v1/products/{id}` | Get chemical details by database ID. | Manufacturer |
 | `GET` | `/api/v1/products/code/{code}` | Look up chemical product by unique code. | Manufacturer |
+| `PUT` | `/api/v1/products/{id}` | Edit name, costs, prices, description; `active=false` stops selling it (code and unit are fixed). | Manufacturer |
 
 ### 8.4. Customer Accounts (`/api/v1/customers`)
 | Method | Endpoint | Description | Access |
@@ -272,6 +279,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `GET` | `/api/v1/customers` | List all registered customer accounts. | Manufacturer |
 | `GET` | `/api/v1/customers/{id}` | Get customer account details by ID. | Manufacturer |
 | `GET` | `/api/v1/customers/code/{customerCode}` | Look up a customer by unique code. | Manufacturer |
+| `PUT` | `/api/v1/customers/{id}` | Edit details; `active=false` blocks new orders. | Manufacturer |
 
 ### 8.5. Raw Material Suppliers (`/api/v1/suppliers`)
 | Method | Endpoint | Description | Access |
@@ -280,6 +288,14 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `GET` | `/api/v1/suppliers` | List all registered suppliers. | Manufacturer |
 | `GET` | `/api/v1/suppliers/{id}` | Get supplier details by ID. | Manufacturer |
 | `GET` | `/api/v1/suppliers/code/{supplierCode}` | Look up a supplier by unique code. | Manufacturer |
+| `PUT` | `/api/v1/suppliers/{id}` | Edit details and distance; `active=false` excludes it from sourcing and POs. | Manufacturer |
+| `GET` | `/api/v1/suppliers/{id}/products` | Supplier catalog: chemicals it supplies, price per unit, max supply per order. | Manufacturer |
+| `PUT` | `/api/v1/suppliers/{id}/products/{productId}` | Add or update a catalog entry (`unitPrice`, `maxSupplyQuantity`). | Manufacturer |
+| `DELETE` | `/api/v1/suppliers/{id}/products/{productId}` | Remove a chemical from a supplier's catalog. | Manufacturer |
+| `GET` | `/api/v1/suppliers/offers?productId=` | All offers for a chemical, cheapest first (nearest first on equal price). | Manufacturer |
+| `GET` | `/api/v1/procurement/sourcing-plan?productId=&quantity=` | Preview how a quantity would be sourced; places nothing. | Manufacturer |
+
+**Automatic sourcing.** When a sales order is placed (console or customer portal), the net shortage of its chemical is computed across all open orders (confirmed demand − released and quarantine stock − quantity on open purchase orders). It is filled from the supplier catalog: the cheapest supplier up to its maximum supply per order, then the next cheapest, and so on; on equal price the nearest supplier (`distanceKm`) goes first. One purchase order (`PO-AUTO-<order id>-<n>`) is placed per supplier. Any quantity no supplier can cover is reported in the order response (`procurementMessage`, staff only) and on the order's material requirement. Manual purchase orders are only allowed for chemicals in the supplier's catalog and up to its maximum supply.
 
 ### 8.6. Sales & Order Intake (`/api/v1/sales-orders`)
 | Method | Endpoint | Description | Access |
@@ -289,6 +305,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `GET` | `/api/v1/sales-orders/{id}` | Get sales order details by ID. | Manufacturer |
 | `GET` | `/api/v1/sales-orders/order-number/{orderNumber}` | Look up a sales order by order number. | Manufacturer |
 | `POST` | `/api/v1/sales-orders/{id}/deliver` | Fulfill and dispatch order via FIFO inventory deduction. | Manufacturer |
+| `POST` | `/api/v1/sales-orders/{id}/cancel` | Cancel a confirmed order with a `reason`. | Manufacturer |
 
 ### 8.7. Material Requirement Planning (`/api/v1/material-requirements`)
 | Method | Endpoint | Description | Access |
@@ -302,6 +319,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/purchase-orders` | Issue purchase order to supplier for shortage replenishment. | Manufacturer |
 | `GET` | `/api/v1/purchase-orders` | List all procurement purchase orders. | Manufacturer |
 | `GET` | `/api/v1/purchase-orders/{id}` | Get purchase order details by ID. | Manufacturer |
+| `POST` | `/api/v1/purchase-orders/{id}/cancel` | Cancel a PO not yet received, with a `reason`. | Manufacturer |
 | `GET` | `/api/v1/purchase-orders/po-number/{poNumber}` | Look up a purchase order by PO number. | Manufacturer |
 
 ### 8.9. Inventory & Chemical Lots (`/api/v1/inventory`)
@@ -329,11 +347,23 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/system/reset` | Cleans factory operational records and resets sequences. | Admin |
 
-### 8.13. User Administration (`/api/v1/admin/users`)
+### 8.13. Supplier Portal (`/api/v1/supplier-portal`)
+| Method | Endpoint | Description | Access |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/supplier-portal/profile` | The signed-in supplier's company profile. | Supplier |
+| `GET` | `/api/v1/supplier-portal/products` | Chemicals the supplier supplies, with price and max supply. | Supplier |
+| `GET` | `/api/v1/supplier-portal/purchase-orders` | Purchase orders placed with the supplier, newest first. | Supplier |
+| `GET` | `/api/v1/supplier-portal/purchase-orders/{id}` | One of the supplier's purchase orders (others return 404). | Supplier |
+
+### 8.14. User Administration (`/api/v1/admin/users`)
 | Method | Endpoint | Description | Access |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/admin/users` | Create an account with an explicit role (e.g. a factory operator). Body: `email`, `password` (min 8), `fullName`, `role`, optional `companyName`. | Admin |
 | `GET` | `/api/v1/admin/users` | List all user accounts (password hashes are never returned). | Admin |
+| `PATCH` | `/api/v1/admin/users/{id}/status` | Activate/deactivate (`{"active": false}` signs the user out everywhere). | Admin |
+| `POST` | `/api/v1/admin/users/{id}/unlock` | Lift a failed-sign-in lockout. | Admin |
+| `POST` | `/api/v1/admin/users/{id}/reset-password` | Set a temporary password (signs the user out everywhere). | Admin |
+| `GET` | `/api/v1/admin/audit-log` | Audit trail, newest first; filters `action`, `entityType`, `actor`; paging `page`, `size`. | Admin |
 
 ---
 
@@ -401,6 +431,13 @@ Health probes for load balancers and orchestrators: `/actuator/health`, `/actuat
 
 ---
 
+### Production checklist
+1. **HTTPS**: run behind a reverse proxy or load balancer that terminates TLS (nginx, Caddy, a cloud load balancer) and set `SERVER_FORWARD_HEADERS_STRATEGY=framework` so client IPs in the audit log are correct.
+2. **Secrets** only from the environment: `JWT_SECRET` (>= 32 random chars), `MAIL_USERNAME` / `MAIL_PASSWORD` (a transactional email service), database credentials.
+3. **No demo accounts**: leave `SEED_DEMO_USERS` unset (default `false`). Create the first administrator with `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` on first start, sign in, and change the password.
+4. **Backups**: schedule `scripts/db-backup.sh` (e.g. nightly via cron; keeps the last 14 by default), copy the files off the server, and test `scripts/db-restore.sh <file> restore_check` regularly.
+5. **Never set** `OTP_LOG_CODES=true` in production.
+
 ## 10. Automated Testing & Code Verification
 
 Tests run against an isolated `chemical_factory_test` database (Spring profile `test`), never the development data. Every test that writes data runs in a transaction that is rolled back.
@@ -409,6 +446,7 @@ Tests run against an isolated `chemical_factory_test` database (Spring profile `
 | :--- | :--- |
 | `ApiEndToEndContractTest` | Real HTTP stack (JWT login, security, controllers, JPA, PostgreSQL). Pins status codes, JSON fields and exact costing numbers for the full lifecycle, the customer portal, error responses and system reset. |
 | `SecurityAccessRulesTest` | The role/endpoint access matrix (anonymous, customer, manufacturer, admin). |
+| `AccountSecurityTest` | Lockout and unlock, logout and password change/reset revoking tokens, deactivation, password policy, audit entries (runs against committed data). |
 | `ArchitectureTest` | Module boundaries: repositories are used only inside their own module; controllers never touch repositories or entities directly. |
 | `ChemicalFactoryFlowIntegrationTest` | The 8-step lifecycle through the service layer. |
 | Unit tests | Every service, controller and the costing engine, with collaborators mocked. |

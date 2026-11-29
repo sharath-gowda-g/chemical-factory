@@ -1,5 +1,6 @@
 package com.zs.procurement.service;
 
+import com.zs.sales.event.SalesOrderCancelledEvent;
 import com.zs.common.enums.RequirementStatus;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -35,6 +36,8 @@ public class MaterialRequirementService {
     private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final MaterialRequirementRepository materialRequirementRepository;
+    private static final int NOTES_MAX_LENGTH = 500;
+
     private final SalesOrderService salesOrderService;
     private final InventoryStockService inventoryStockService;
 
@@ -141,6 +144,41 @@ public class MaterialRequirementService {
     }
 
     /**
+     * Records the automatic sourcing outcome on the order's material requirement (creating or
+     * refreshing the requirement first), so staff can see later what was ordered and what is
+     * still uncovered.
+     *
+     * @param salesOrderId the new sales order
+     * @param outcome      human-readable sourcing summary
+     */
+    @Transactional
+    public void recordSourcingOutcome(Long salesOrderId, String outcome) {
+        calculateAndGetRequirementsBySalesOrder(salesOrderId);
+        SalesOrder order = salesOrderService.getSalesOrderEntity(salesOrderId);
+        materialRequirementRepository.findBySalesOrderIdAndProductId(salesOrderId, order.getProduct().getId())
+                .ifPresent(req -> {
+                    req.setNotes(outcome.length() > NOTES_MAX_LENGTH ? outcome.substring(0, NOTES_MAX_LENGTH - 1) + "…" : outcome);
+                    materialRequirementRepository.save(req);
+                });
+    }
+
+    /**
+     * Releases the material requirements of a cancelled order: there is no longer any demand.
+     * Purchase orders already placed are kept (they may be cancelled separately).
+     */
+    @EventListener
+    @Transactional
+    public void onSalesOrderCancelled(SalesOrderCancelledEvent event) {
+        for (MaterialRequirement req : materialRequirementRepository.findBySalesOrderId(event.salesOrderId())) {
+            req.setShortageQuantity(BigDecimal.ZERO);
+            req.setStatus(RequirementStatus.STOCK_ALLOCATED);
+            String note = "Order cancelled: " + event.reason();
+            req.setNotes(note.length() > NOTES_MAX_LENGTH ? note.substring(0, NOTES_MAX_LENGTH - 1) + "…" : note);
+            materialRequirementRepository.save(req);
+        }
+    }
+
+    /**
      * Closes the material requirements of a delivered order: its demand has been fulfilled from stock.
      * Runs synchronously inside the dispatch transaction, so it commits or rolls back with it.
      *
@@ -174,6 +212,7 @@ public class MaterialRequirementService {
                 .shortageQuantity(r.getShortageQuantity())
                 .unit(r.getUnit())
                 .status(r.getStatus())
+                .notes(r.getNotes())
                 .createdAt(r.getCreatedAt())
                 .build();
     }

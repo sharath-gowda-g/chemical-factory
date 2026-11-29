@@ -1,5 +1,7 @@
 package com.zs.customer.service;
 
+import com.zs.customer.dto.CustomerUpdateRequest;
+import com.zs.audit.Audited;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.customer.dto.CustomerRequest;
@@ -34,6 +36,7 @@ public class CustomerService {
      * @throws DuplicateResourceException If customerCode already exists.
      */
     @Transactional
+    @Audited(action = "CUSTOMER_CREATED", entityType = "Customer", details = "#result.customerCode + ' ' + #result.name")
     public CustomerResponse createCustomer(CustomerRequest request) {
         if (customerRepository.existsByCustomerCode(request.getCustomerCode())) {
             throw new DuplicateResourceException("Customer", "customerCode", request.getCustomerCode());
@@ -91,6 +94,25 @@ public class CustomerService {
         return customerRepository.findAll(OLDEST_FIRST).stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Updates a customer's details and active flag; the customer code never changes.
+     * Inactive customers cannot place new orders.
+     */
+    @Transactional
+    @Audited(action = "CUSTOMER_UPDATED", entityType = "Customer",
+            details = "#result.customerCode + (#request.active ? '' : ' (INACTIVE)')")
+    public CustomerResponse updateCustomer(Long id, CustomerUpdateRequest request) {
+        Customer customer = getCustomerEntity(id);
+        customer.setName(request.getName().trim());
+        customer.setGstNumber(request.getGstNumber() != null && !request.getGstNumber().isBlank()
+                ? request.getGstNumber().trim().toUpperCase() : null);
+        customer.setEmail(request.getEmail());
+        customer.setPhone(request.getPhone());
+        customer.setAddress(request.getAddress());
+        customer.setIsActive(request.getActive());
+        return mapToResponse(customerRepository.save(customer));
     }
 
     // ------------------------------------------------------------------ module API for other modules

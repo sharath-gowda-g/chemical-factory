@@ -8,6 +8,9 @@ spring:
     password: your-gmail-app-password
 
 app:
+  seed:
+    # Demo accounts with well-known passwords; never in production.
+    demo-users: true
   jwt:
     # At least 32 characters. Generate one with: openssl rand -base64 48
     secret: change-me-to-a-random-string-of-at-least-32-characters

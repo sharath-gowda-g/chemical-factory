@@ -1,5 +1,6 @@
 package com.zs.system.service;
 
+import com.zs.audit.Audited;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
@@ -25,9 +26,11 @@ public class SystemResetService {
      * would follow the users &rarr; suppliers foreign key and wipe every user account.
      */
     @Transactional
+    @Audited(action = "SYSTEM_RESET", entityType = "System", entityId = "'all'",
+            details = "'Operational data, suppliers and supplier logins cleared; catalog re-seeded'")
     public void resetAllData() {
         entityManager.createNativeQuery(
-                "TRUNCATE TABLE quality_inspections, material_lots, purchase_orders, material_requirements, sales_orders, products, customers RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE quality_inspections, material_lots, purchase_orders, material_requirements, sales_orders, supplier_products, products, customers RESTART IDENTITY CASCADE"
         ).executeUpdate();
         entityManager.createNativeQuery("DELETE FROM users WHERE supplier_id IS NOT NULL").executeUpdate();
         entityManager.createNativeQuery("DELETE FROM suppliers").executeUpdate();

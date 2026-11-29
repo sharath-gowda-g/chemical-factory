@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Customer Procurement Portal — Chemical-Factory</title>
-    <link rel="stylesheet" href="css/style.css?v=30">
+    <link rel="stylesheet" href="css/style.css?v=41">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -114,6 +114,9 @@
                     <div id="customerNameDisplay" style="font-weight: 600; color: var(--text-primary); font-size: 0.95rem;">Apex Pharma Labs</div>
                     <div id="customerEmailDisplay" style="font-size: 0.8rem; color: var(--text-muted);">customer@apexpharma.com</div>
                 </div>
+                <button id="btnCustomerChangePassword" class="btn btn-outline btn-sm" onclick="Account.openChangePassword()" style="display: none; padding: 6px 12px;">
+                    Change Password
+                </button>
                 <button id="btnCustomerLogout" class="btn btn-outline btn-sm" onclick="portal.logout()" style="display: none; padding: 6px 12px;">
                     Logout
                 </button>
@@ -249,6 +252,7 @@
     </div>
 
     <!-- Portal Logic -->
-    <script src="js/portal.js?v=4"></script>
+    <script src="js/account.js?v=1"></script>
+    <script src="js/portal.js?v=5"></script>
 </body>
 </html>

@@ -10,6 +10,7 @@ import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Getter
 @Setter
@@ -28,8 +29,19 @@ public class SalesOrderResponse {
     private BigDecimal totalAmount;
     private BigDecimal unitCost;
     private BigDecimal totalCost;
+
+    /**
+     * Result of automatic supplier sourcing when the order was placed by factory staff
+     * (purchase orders placed, or the shortage no supplier could cover). Null otherwise; never
+     * shown to customers.
+     */
+    private String procurementMessage;
+
+    /** Purchase orders placed automatically for this order's shortage (staff view only). */
+    private List<String> autoPurchaseOrderNumbers;
     private BigDecimal grossProfit;
     private BigDecimal profitMarginPercentage;
     private SalesOrderStatus status;
     private LocalDateTime createdAt;
+    private String cancellationReason;
 }

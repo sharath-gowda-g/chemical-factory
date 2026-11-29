@@ -824,6 +824,70 @@ body {
     gap: 12px;
 }
 
+.form-group textarea {
+    background: var(--bg-main);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    padding: 10px 12px;
+    font-size: 0.9rem;
+    font-family: inherit;
+    resize: vertical;
+    transition: var(--transition);
+}
+
+.form-group textarea:focus {
+    outline: none;
+    border-color: #94a3b8;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+
+.form-group input[readonly], .form-group select:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
+.form-hint {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.form-error {
+    background: var(--danger-bg);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #f87171;
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    font-size: 0.84rem;
+    margin: 0 0 14px 0;
+}
+
+.checkbox-label {
+    display: inline-flex !important;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.cancel-reason {
+    display: block;
+    max-width: 220px;
+    margin-top: 4px;
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    white-space: normal;
+}
+
+.pager {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 12px;
+}
+
 .order-summary-box {
     background: var(--bg-card);
     padding: 14px 18px;

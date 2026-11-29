@@ -1,5 +1,6 @@
 package com.zs.sales;
 
+import com.zs.fulfillment.service.SalesOrderPlacementService;
 import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.response.ApiResponse;
@@ -28,6 +29,9 @@ class SalesOrderControllerTest {
 
     @Mock
     private SalesOrderService salesOrderService;
+
+    @Mock
+    private SalesOrderPlacementService salesOrderPlacementService;
 
     @InjectMocks
     private SalesOrderController salesOrderController;
@@ -59,7 +63,7 @@ class SalesOrderControllerTest {
     @Test
     @DisplayName("Should return HTTP 201 when creating sales order")
     void createSalesOrder_returns201() {
-        when(salesOrderService.createSalesOrder(salesOrderRequest)).thenReturn(salesOrderResponse);
+        when(salesOrderPlacementService.placeStaffOrder(salesOrderRequest)).thenReturn(salesOrderResponse);
 
         ResponseEntity<ApiResponse<SalesOrderResponse>> response = salesOrderController.createSalesOrder(salesOrderRequest);
 

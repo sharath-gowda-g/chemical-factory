@@ -10,7 +10,7 @@ import com.zs.product.dto.ProductResponse;
 import com.zs.product.service.ProductService;
 import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
-import com.zs.sales.service.SalesOrderService;
+import com.zs.fulfillment.service.SalesOrderPlacementService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -37,7 +37,7 @@ class CustomerPortalServiceTest {
     private ProductService productService;
 
     @Mock
-    private SalesOrderService salesOrderService;
+    private SalesOrderPlacementService salesOrderPlacementService;
 
     @InjectMocks
     private CustomerPortalService customerPortalService;
@@ -101,14 +101,14 @@ class CustomerPortalServiceTest {
         when(productService.getProductEntity(1L)).thenReturn(product);
         when(customerService.resolvePortalCustomer("Apex Pharma Labs Ltd", "29ABCDE1234F1Z5",
                 "procurement@apexpharma.com", "+91-9876543210", "Plot 10, SEZ Bengaluru")).thenReturn(customer);
-        when(salesOrderService.createSalesOrder(any(SalesOrderRequest.class))).thenReturn(salesOrderResponse);
+        when(salesOrderPlacementService.placeCustomerOrder(any(SalesOrderRequest.class))).thenReturn(salesOrderResponse);
 
         SalesOrderResponse response = customerPortalService.placePortalOrder(messyRequest);
 
         assertThat(response).isNotNull();
         assertThat(response.getOrderNumber()).isEqualTo("SO-1001");
         ArgumentCaptor<SalesOrderRequest> captor = ArgumentCaptor.forClass(SalesOrderRequest.class);
-        verify(salesOrderService).createSalesOrder(captor.capture());
+        verify(salesOrderPlacementService).placeCustomerOrder(captor.capture());
         assertThat(captor.getValue().getCustomerId()).isEqualTo(10L);
         assertThat(captor.getValue().getProductId()).isEqualTo(1L);
         assertThat(captor.getValue().getOrderedQuantity()).isEqualByComparingTo("500.00");
@@ -122,13 +122,13 @@ class CustomerPortalServiceTest {
         when(productService.getProductEntity(1L)).thenReturn(product);
         when(customerService.resolvePortalCustomer("Apex Pharma Labs Ltd", "29ABCDE1234F1Z5",
                 "procurement@apexpharma.com", "+91-9876543210", "Plot 10, SEZ Bengaluru")).thenReturn(customer);
-        when(salesOrderService.createSalesOrder(any(SalesOrderRequest.class))).thenReturn(salesOrderResponse);
+        when(salesOrderPlacementService.placeCustomerOrder(any(SalesOrderRequest.class))).thenReturn(salesOrderResponse);
 
         SalesOrderResponse response = customerPortalService.placePortalOrder(request);
 
         assertThat(response).isNotNull();
         assertThat(response.getId()).isEqualTo(100L);
-        verify(salesOrderService).createSalesOrder(any(SalesOrderRequest.class));
+        verify(salesOrderPlacementService).placeCustomerOrder(any(SalesOrderRequest.class));
     }
 
     @Test

@@ -59,4 +59,32 @@ public class AuthController {
         AuthResponse response = authService.getCurrentUser(authentication.getName());
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
+
+    @PostMapping("/forgot-password")
+    @Operation(summary = "Email a password reset code (same response whether or not the account exists)")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(null, authService.requestPasswordReset(request)));
+    }
+
+    @PostMapping("/reset-password")
+    @Operation(summary = "Set a new password with the emailed reset code; signs out all sessions")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        authService.resetPassword(request);
+        return ResponseEntity.ok(ApiResponse.ok(null, "Password has been reset. Please sign in."));
+    }
+
+    @PostMapping("/logout")
+    @Operation(summary = "Sign out everywhere: revokes every token issued to the current user")
+    public ResponseEntity<ApiResponse<Void>> logout(Authentication authentication) {
+        authService.logout(authentication.getName());
+        return ResponseEntity.ok(ApiResponse.ok(null, "Signed out."));
+    }
+
+    @PostMapping("/change-password")
+    @Operation(summary = "Change the current user's password; returns a new token (other sessions are signed out)")
+    public ResponseEntity<ApiResponse<AuthResponse>> changePassword(Authentication authentication,
+                                                                    @Valid @RequestBody ChangePasswordRequest request) {
+        return ResponseEntity.ok(ApiResponse.ok(authService.changePassword(authentication.getName(), request),
+                "Password changed."));
+    }
 }
