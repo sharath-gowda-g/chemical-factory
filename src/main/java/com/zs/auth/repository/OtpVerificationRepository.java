@@ -15,4 +15,6 @@ public interface OtpVerificationRepository extends JpaRepository<OtpVerification
     );
 
     void deleteByExpiresAtBefore(LocalDateTime cutoff);
+
+    long countByEmailIgnoreCaseAndOtpTypeAndCreatedAtAfter(String email, String otpType, LocalDateTime since);
 }

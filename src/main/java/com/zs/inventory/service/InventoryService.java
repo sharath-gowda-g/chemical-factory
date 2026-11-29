@@ -122,6 +122,12 @@ public class InventoryService {
                 .collect(Collectors.toList());
     }
 
+    /** Quarantined or released lots expiring within the given number of days, soonest first. */
+    @Transactional(readOnly = true)
+    public List<MaterialLotResponse> getLotsExpiringWithin(int days) {
+        return inventoryStockService.getLotsExpiringWithin(days).stream().map(this::mapLotToResponse).toList();
+    }
+
     /**
      * Maps MaterialLot entity to response DTO.
      */

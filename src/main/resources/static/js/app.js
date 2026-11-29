@@ -214,6 +214,7 @@ class ChemicalFactoryApp {
         document.getElementById('formCustomer')?.addEventListener('submit', (e) => this.handleCustomerSubmit(e));
         document.getElementById('formSupplier')?.addEventListener('submit', (e) => this.handleSupplierSubmit(e));
         document.getElementById('formSupplierLogin')?.addEventListener('submit', (e) => this.handleSupplierLoginSubmit(e));
+        document.getElementById('formReceiveDetails')?.addEventListener('submit', (e) => this.handleReceiveDetailsSubmit(e));
         document.getElementById('formSupplierCatalog')?.addEventListener('submit', (e) => this.handleSupplierCatalogSubmit(e));
         document.getElementById('formSalesOrder')?.addEventListener('submit', (e) => this.handleSalesOrderSubmit(e));
         document.getElementById('formPurchaseOrder')?.addEventListener('submit', (e) => this.handlePoSubmit(e));
@@ -1051,7 +1052,7 @@ class ChemicalFactoryApp {
                 <td><strong>₹${parseFloat(lot.unitCost || 0).toFixed(2)}</strong></td>
                 <td><span class="mono">${this.esc(lot.location)}</span></td>
                 <td><strong>${this.esc(lot.quantity)} ${this.esc(lot.unit || '')}</strong></td>
-                <td>${this.getStatusBadge(lot.status)}</td>
+                <td>${this.getStatusBadge(lot.status)}${this.expiryCaption(lot)}</td>
                 <td>${this.formatDateTime(lot.createdAt)}</td>
                 <td>
                     <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
@@ -1483,7 +1484,7 @@ class ChemicalFactoryApp {
         if (['QUARANTINE', 'PURCHASE_REQUISITION_RAISED', 'PROCESSING'].includes(str)) {
             return `<span class="badge badge-warning">${str}</span>`;
         }
-        if (['REJECTED', 'FAILED', 'CANCELLED'].includes(str)) {
+        if (['REJECTED', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(str)) {
             return `<span class="badge badge-danger">${str}</span>`;
         }
         if (['CONSUMED'].includes(str)) {
@@ -2666,11 +2667,52 @@ class ChemicalFactoryApp {
     }
 
     /** Receives a PO (or one line of a multi-line PO) into a QUARANTINE lot. */
-    async receiveLot(purchaseOrderId, purchaseOrderLineId = null) {
+    /** Expiry date under a lot's status; highlighted when expired or within 30 days. */
+    expiryCaption(lot) {
+        if (!lot.expiryDate) return '';
+        const days = Math.floor((new Date(lot.expiryDate + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000);
+        const live = ['QUARANTINE', 'RELEASED'].includes(lot.status);
+        const color = lot.status === 'EXPIRED' || (live && days < 0) ? 'var(--danger)'
+            : (live && days <= 30 ? 'var(--warning)' : 'var(--text-muted)');
+        const note = live && days >= 0 && days <= 30 ? ` (${days} day${days === 1 ? '' : 's'} left)` : '';
+        return `<div style="font-size: 0.75rem; color: ${color}; margin-top: 3px;">Expires ${this.esc(lot.expiryDate)}${note}</div>`;
+    }
+
+    /** Asks for the optional manufacturing / expiry dates, then receives the PO (line) into quarantine. */
+    receiveLot(purchaseOrderId, purchaseOrderLineId = null) {
+        this.pendingReceipt = { purchaseOrderId, purchaseOrderLineId };
+        const po = this.purchaseOrders.find(p => p.id === purchaseOrderId);
+        const line = po && purchaseOrderLineId != null ? this.orderLines(po).find(l => l.id === purchaseOrderLineId) : null;
+        const what = line ? `${line.productCode} (${line.orderedQuantity} ${line.unit || ''})` : (po ? this.orderSummaryText(po) : '');
+        document.getElementById('receiveDetailsSummary').innerText =
+            `${po ? po.poNumber : 'Purchase order'}: ${what}. Enter the dates from the supplier's certificate if known.`;
+        document.getElementById('formReceiveDetails').reset();
+        document.getElementById('receiveExpiryDate').min = new Date().toISOString().slice(0, 10);
+        this.openModal('modalReceiveDetails');
+    }
+
+    async handleReceiveDetailsSubmit(e) {
+        e.preventDefault();
+        if (!this.pendingReceipt) return;
+        const manufacturingDate = document.getElementById('receiveManufacturingDate').value || null;
+        const expiryDate = document.getElementById('receiveExpiryDate').value || null;
+        if (manufacturingDate && expiryDate && expiryDate <= manufacturingDate) {
+            this.showToast('Expiry date must be after the manufacturing date.', 'error');
+            return;
+        }
+        const { purchaseOrderId, purchaseOrderLineId } = this.pendingReceipt;
+        this.closeModal('modalReceiveDetails');
+        this.pendingReceipt = null;
+        await this.submitReceipt(purchaseOrderId, purchaseOrderLineId, { manufacturingDate, expiryDate });
+    }
+
+    async submitReceipt(purchaseOrderId, purchaseOrderLineId, dates) {
         if (this.receiveInFlight) return;
         this.receiveInFlight = true;
         const body = { purchaseOrderId };
         if (purchaseOrderLineId != null) body.purchaseOrderLineId = purchaseOrderLineId;
+        if (dates.manufacturingDate) body.manufacturingDate = dates.manufacturingDate;
+        if (dates.expiryDate) body.expiryDate = dates.expiryDate;
         try {
             const res = await this.api('/inventory/receive', {
                 method: 'POST',

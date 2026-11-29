@@ -1,5 +1,10 @@
 package com.zs.inventory;
 
+import static org.mockito.ArgumentMatchers.eq;
+import java.time.ZoneOffset;
+import java.time.LocalDate;
+import java.time.Instant;
+import java.time.Clock;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.ResourceNotFoundException;
@@ -19,7 +24,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -45,13 +49,17 @@ class InventoryStockServiceTest {
     @Mock
     private StockMovementRepository stockMovementRepository;
 
-    @InjectMocks
+    /** Fixed "today" so shelf-life rules are deterministic. */
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-29T06:00:00Z"), ZoneOffset.UTC);
+
     private InventoryStockService inventoryStockService;
 
     private Product product;
 
     @BeforeEach
     void setUp() {
+        inventoryStockService = new InventoryStockService(materialLotRepository, lotAllocationRepository,
+                stockMovementRepository, CLOCK);
         product = Product.builder()
                 .code("CHEM-HCL-37")
                 .name("Hydrochloric Acid 37%")
@@ -93,7 +101,7 @@ class InventoryStockServiceTest {
     @Test
     @DisplayName("getStockLevelsForAllProducts aggregates RELEASED vs QUARANTINE rows per product")
     void getStockLevelsForAllProducts_aggregatesPerProductAndStatus() {
-        when(materialLotRepository.sumQuantityByProductAndStatus(any())).thenReturn(List.of(
+        when(materialLotRepository.sumQuantityByProductAndStatus(any(), eq(LocalDate.of(2026, 11, 29)))).thenReturn(List.of(
                 row(1L, LotStatus.RELEASED, "300.00"),
                 row(1L, LotStatus.QUARANTINE, "120.00"),
                 row(2L, LotStatus.QUARANTINE, "50.00")));
@@ -111,7 +119,7 @@ class InventoryStockServiceTest {
     @Test
     @DisplayName("getStockLevel returns EMPTY for a product without stock")
     void getStockLevel_noRows_returnsEmpty() {
-        when(materialLotRepository.sumQuantityByStatusForProduct(any(), any())).thenReturn(List.of());
+        when(materialLotRepository.sumQuantityByStatusForProduct(any(), any(), eq(LocalDate.of(2026, 11, 29)))).thenReturn(List.of());
 
         assertThat(inventoryStockService.getStockLevel(9L)).isEqualTo(StockLevel.EMPTY);
     }

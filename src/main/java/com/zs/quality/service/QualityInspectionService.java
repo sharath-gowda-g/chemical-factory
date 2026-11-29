@@ -1,5 +1,6 @@
 package com.zs.quality.service;
 
+import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.audit.Audited;
 import com.zs.common.enums.InspectionStatus;
 import com.zs.common.exception.DuplicateResourceException;
@@ -62,6 +63,10 @@ public class QualityInspectionService {
 
         String coaNumber = null;
         if (inspectionStatus == InspectionStatus.PASSED) {
+            if (lot.isExpiredOn(LocalDate.now())) {
+                throw new BusinessRuleViolationException("Lot " + lot.getLotNumber() + " expired on " + lot.getExpiryDate()
+                        + " and cannot be released.");
+            }
             coaNumber = "COA-" + inspectionNumber;
             inventoryStockService.releaseAfterQc(lot, inspectionNumber);
         } else {

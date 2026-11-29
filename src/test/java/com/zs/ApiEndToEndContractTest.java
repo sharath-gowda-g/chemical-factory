@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +46,9 @@ class ApiEndToEndContractTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     private String adminToken;
     private String customerToken;
@@ -633,6 +637,78 @@ class ApiEndToEndContractTest {
         JsonNode refused = error(perform(post(API + "/customer-portal/orders"), customerToken, otherCompany)
                 .andExpect(status().isBadRequest()));
         assertThat(refused.get("message").asText()).contains("does not match your company account");
+    }
+
+    @Test
+    @DisplayName("Shelf life: expired goods refused, expired lots never released or dispatched, FEFO dispatch order")
+    void shelfLifeControl() throws Exception {
+        long productId = id(adminPost("/products", Map.of("code", "E2E-EXP-" + runId, "name", "Perishable Peroxide",
+                "rawMaterialCost", 18, "productionCost", 7), 201));
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-EXC-" + runId, "name", "Expiry Buyer"), 201));
+        long supplierId = supplier("EXP", "10");
+        addToCatalog(supplierId, productId, "18", "10000");
+        LocalDate today = LocalDate.now();
+
+        // Expired goods cannot be received.
+        long po0 = id(adminPost("/purchase-orders", Map.of("supplierId", supplierId, "productId", productId,
+                "orderedQuantity", 10, "unitPrice", 18), 201));
+        error(perform(post(API + "/inventory/receive"), adminToken, Map.of("purchaseOrderId", po0,
+                "expiryDate", today.minusDays(1).toString())).andExpect(status().isBadRequest()));
+
+        // FEFO: an older lot with a LATER expiry, then a newer lot with an EARLIER expiry.
+        long lateLot = receiveAndRelease(supplierId, productId, 100, today.plusDays(200));
+        long soonLot = receiveAndRelease(supplierId, productId, 50, today.plusDays(20));
+
+        JsonNode expiring = data(adminGet("/inventory/lots/expiring?days=30", 200));
+        assertThat(expiring.findValuesAsText("id")).contains(String.valueOf(soonLot)).doesNotContain(String.valueOf(lateLot));
+
+        long so = id(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 50, "unitPrice", 35), 201));
+        adminPost("/sales-orders/" + so + "/deliver", null, 200);
+        JsonNode soonLotNow = data(adminGet("/inventory/lots/" + soonLot, 200));
+        assertThat(soonLotNow.get("status").asText()).as("earliest expiry dispatched first").isEqualTo("CONSUMED");
+        assertMoney(data(adminGet("/inventory/lots/" + lateLot, 200)), "quantity", "100");
+
+        // The remaining released lot passes its expiry date: it disappears from available stock and
+        // dispatch refuses to use it, even before the expiry run marks it.
+        setExpiry(lateLot, today.minusDays(1));
+        assertMoney(data(adminGet("/products/" + productId, 200)), "availableStock", "0");
+        long so2 = id(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", productId,
+                "orderedQuantity", 10, "unitPrice", 35), 201));
+        error(adminPostRaw("/sales-orders/" + so2 + "/deliver", null).andExpect(status().isConflict()));
+
+        // The expiry run marks it EXPIRED and records it in the stock ledger.
+        JsonNode run = data(adminPost("/inventory/lots/expire", null, 200));
+        assertThat(run.get("lotNumbers").toString()).contains("E2E-EXP-" + runId);
+        assertThat(data(adminGet("/inventory/lots/" + lateLot, 200)).get("status").asText()).isEqualTo("EXPIRED");
+        JsonNode movements = data(adminGet("/inventory/lots/" + lateLot + "/movements", 200));
+        assertThat(movements.get(movements.size() - 1).get("movementType").asText()).isEqualTo("EXPIRED");
+
+        // An expired quarantine lot cannot be released by QC.
+        long po3 = id(adminPost("/purchase-orders", Map.of("supplierId", supplierId, "productId", productId,
+                "orderedQuantity", 5, "unitPrice", 18), 201));
+        long quarantined = id(adminPost("/inventory/receive", Map.of("purchaseOrderId", po3,
+                "expiryDate", today.plusDays(5).toString()), 201));
+        setExpiry(quarantined, today.minusDays(1));
+        JsonNode refused = error(perform(post(API + "/qc-inspections"), adminToken, Map.of("materialLotId", quarantined,
+                "status", "PASSED")).andExpect(status().isConflict()));
+        assertThat(refused.get("message").asText()).contains("expired");
+    }
+
+    private long receiveAndRelease(long supplierId, long productId, int quantity, LocalDate expiry) throws Exception {
+        long po = id(adminPost("/purchase-orders", Map.of("supplierId", supplierId, "productId", productId,
+                "orderedQuantity", quantity, "unitPrice", 18), 201));
+        long lot = id(adminPost("/inventory/receive", Map.of("purchaseOrderId", po, "expiryDate", expiry.toString()), 201));
+        adminPost("/qc-inspections", Map.of("materialLotId", lot, "status", "PASSED"), 201);
+        return lot;
+    }
+
+    /** Simulates the passage of time for one lot (the test transaction is rolled back afterwards). */
+    private void setExpiry(long lotId, LocalDate expiry) {
+        entityManager.flush();
+        entityManager.createNativeQuery("update material_lots set expiry_date = :d where id = :id")
+                .setParameter("d", expiry).setParameter("id", lotId).executeUpdate();
+        entityManager.clear();
     }
 
     @Test

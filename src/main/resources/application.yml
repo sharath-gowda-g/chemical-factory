@@ -83,8 +83,23 @@ app:
     admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
     admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
   security:
-    max-failed-logins: ${MAX_FAILED_LOGINS:5}
+    # Account-wide lock after this many wrong passwords from all networks combined.
+    max-failed-logins: ${MAX_FAILED_LOGINS:20}
     lockout-duration: ${LOCKOUT_DURATION:PT15M}
+    # Emailed codes per address per window (sign-up, resend, forgot password).
+    otp-max-per-email: ${OTP_MAX_PER_EMAIL:3}
+    otp-window: PT15M
+    rate-limit:
+      enabled: ${RATE_LIMIT_ENABLED:true}
+      logins-per-minute: 10
+      code-requests-per15-minutes: 5
+      code-checks-per15-minutes: 10
+      # A network is paused for one account after this many wrong passwords (others are unaffected).
+      failed-logins-per-account-and-ip: 5
+      failed-login-window: PT15M
+  inventory:
+    # Daily shelf-life check (cron, server time): lots past expiry become EXPIRED.
+    expiry-check-cron: "0 5 0 * * *"
 
 management:
   health:

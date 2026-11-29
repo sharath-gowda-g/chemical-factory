@@ -19,3 +19,9 @@ app:
   jwt:
     # Test-only signing key (>= 32 bytes). Never used outside tests.
     secret: test-only-jwt-secret-key-at-least-32-bytes-long
+  security:
+    # Tests share one client IP (MockMvc), so IP limits are off here and tested separately
+    # in RateLimitTest; the account lock is kept low so lockout can be tested quickly.
+    max-failed-logins: 5
+    rate-limit:
+      enabled: false

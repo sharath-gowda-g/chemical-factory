@@ -1,5 +1,8 @@
 package com.zs.auth.service;
 
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
+import com.zs.common.exception.TooManyRequestsException;
 import com.zs.common.exception.InvalidRequestException;
 import com.zs.auth.model.OtpVerification;
 import com.zs.auth.repository.OtpVerificationRepository;
@@ -21,6 +24,21 @@ public class OtpService {
     private final EmailNotificationService emailNotificationService;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    @Value("${app.security.otp-max-per-email:3}")
+    private int maxCodesPerEmail = 3;
+
+    @Value("${app.security.otp-window:PT15M}")
+    private Duration codeWindow = Duration.ofMinutes(15);
+
+    /**
+     * True while fewer than the allowed number of codes of this type were sent to this address in the
+     * current window. Check this before starting work that would send a code.
+     */
+    public boolean canSendCode(String email, String otpType) {
+        return otpVerificationRepository.countByEmailIgnoreCaseAndOtpTypeAndCreatedAtAfter(
+                email.trim().toLowerCase(), otpType, LocalDateTime.now().minus(codeWindow)) < maxCodesPerEmail;
+    }
+
     private static final int OTP_EXPIRY_MINUTES = 5;
     private static final int MAX_ATTEMPTS = 3;
 
@@ -28,6 +46,12 @@ public class OtpService {
     public String generateAndSendOtp(String email, String otpType) {
         String normalizedEmail = email.trim().toLowerCase();
         String type = otpType != null ? otpType.trim().toUpperCase() : "REGISTRATION";
+
+        // Cap codes per email address, so nobody can flood someone's inbox (or our email quota).
+        if (!canSendCode(normalizedEmail, type)) {
+            throw new TooManyRequestsException("Too many verification codes requested for this email. Try again in "
+                    + codeWindow.toMinutes() + " minutes.", codeWindow.toSeconds());
+        }
 
         // Generate 6-digit numeric OTP
         int number = secureRandom.nextInt(1_000_000);

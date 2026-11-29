@@ -6,6 +6,8 @@ import com.zs.auth.security.CustomUserDetailsService;
 import com.zs.auth.security.JsonSecurityErrorHandler;
 import com.zs.auth.security.JwtTokenProvider;
 import com.zs.auth.security.SecurityConfig;
+import com.zs.common.config.ClockConfig;
+import com.zs.common.ratelimit.RateLimiter;
 import com.zs.auth.service.AuthService;
 import com.zs.auth.service.UserAdminService;
 import com.zs.portal.controller.CustomerPortalController;
@@ -46,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         SystemResetController.class,
         SupplierPortalController.class
 })
-@Import({SecurityConfig.class, JsonSecurityErrorHandler.class})
+@Import({SecurityConfig.class, JsonSecurityErrorHandler.class, RateLimiter.class, ClockConfig.class})
 class SecurityAccessRulesTest {
 
     private static final String VALID_PORTAL_ORDER = """

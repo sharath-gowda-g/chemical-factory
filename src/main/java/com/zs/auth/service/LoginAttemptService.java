@@ -1,5 +1,9 @@
 package com.zs.auth.service;
 
+import com.zs.common.web.ClientIp;
+import com.zs.common.ratelimit.RateLimiter;
+import com.zs.common.exception.TooManyRequestsException;
+import com.zs.auth.security.RateLimitProperties;
 import com.zs.audit.service.AuditService;
 import com.zs.auth.model.User;
 import com.zs.auth.repository.UserRepository;
@@ -25,16 +29,44 @@ public class LoginAttemptService {
 
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final RateLimiter rateLimiter;
+    private final RateLimitProperties rateLimits;
 
-    @Value("${app.security.max-failed-logins:5}")
+    /** Account-wide lock threshold, counted across all networks (higher than the per-network pause). */
+    @Value("${app.security.max-failed-logins:20}")
     private int maxFailedLogins;
 
     @Value("${app.security.lockout-duration:PT15M}")
     private Duration lockoutDuration;
 
-    /** Counts a failed sign-in and locks the account when the limit is reached. */
+    /**
+     * Throws when this client IP has had too many wrong passwords for this account recently. The pause
+     * applies only to that network, so an attacker cannot lock the real user out from elsewhere.
+     */
+    public void checkNotThrottled(String email) {
+        if (!rateLimits.enabled()) {
+            return;
+        }
+        RateLimiter.Decision decision = rateLimiter.peek(failureKey(email), rateLimits.failedLoginsPerAccountAndIp());
+        if (!decision.allowed()) {
+            throw new TooManyRequestsException("Too many failed sign-in attempts from this network. Try again in "
+                    + Math.max(1, decision.retryAfterSeconds() / 60) + " minute(s).", decision.retryAfterSeconds());
+        }
+    }
+
+    private static String failureKey(String email) {
+        return "login-fail:" + email.toLowerCase() + ":" + ClientIp.current();
+    }
+
+    /**
+     * Counts a failed sign-in: pauses this network for this account after a few failures, and locks the
+     * account everywhere after many more.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailure(String email) {
+        if (rateLimits.enabled()) {
+            rateLimiter.hit(failureKey(email), Integer.MAX_VALUE, rateLimits.failedLoginWindow());
+        }
         userRepository.findByEmailIgnoreCase(email).ifPresentOrElse(user -> {
             int attempts = (user.getFailedLoginAttempts() == null ? 0 : user.getFailedLoginAttempts()) + 1;
             if (attempts >= maxFailedLogins) {
@@ -54,6 +86,7 @@ public class LoginAttemptService {
     /** Clears the failure count after a successful sign-in. */
     @Transactional
     public void recordSuccess(User user) {
+        rateLimiter.reset(failureKey(user.getEmail()));
         if ((user.getFailedLoginAttempts() != null && user.getFailedLoginAttempts() > 0) || user.getLockedUntil() != null) {
             user.setFailedLoginAttempts(0);
             user.setLockedUntil(null);

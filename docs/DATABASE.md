@@ -12,10 +12,16 @@ Chemical-Factory stores its data in **PostgreSQL 16**. The schema is owned by **
 | `V4__supplier_catalog_and_distance.sql` | Supplier catalog (`supplier_products`) and `suppliers.distance_km` |
 | `V5__accounts_audit_and_cancellation.sql` | Lockout and session revocation on `users`, `audit_log`, cancellation reasons |
 | `V6__order_lines_stock_history_and_cleanup.sql` | Order lines, lot allocations, stock ledger, customer accounts, numbering sequences, cleanup |
+| `V7__lot_expiry_control.sql` | `EXPIRED` lot status and movement type, expiry-after-manufacturing check, expiry index |
 
 ---
 
 ## 1. Entity-relationship diagram
+
+![Chemical-Factory ER diagram](er-diagram.svg)
+
+The image is also available as a high-resolution PNG: [`er-diagram.png`](er-diagram.png) (for slides and documents).
+The text version below is the same model in Mermaid, which GitHub renders and which is easy to edit:
 
 ```mermaid
 erDiagram
@@ -301,9 +307,9 @@ has been received.
 | `product_id`, `purchase_order_line_id` | Origin |
 | `quantity` | Current on-hand quantity |
 | `unit_cost` | Landed raw material cost (the PO line price) |
-| `status` | `QUARANTINE` → `RELEASED` / `REJECTED` → `CONSUMED` |
+| `status` | `QUARANTINE` → `RELEASED` / `REJECTED` → `CONSUMED`; `EXPIRED` once past `expiry_date` |
 | `location` | Warehouse zone, or "Dispatched / Consumed for <order>" |
-| `manufacturing_date`, `expiry_date` | Recorded for shelf-life control |
+| `manufacturing_date`, `expiry_date` | Entered at receiving (expiry must be in the future and after manufacturing). Lots past expiry are excluded from stock, release and dispatch |
 
 **`quality_inspections`**: lab results per lot: `inspection_number`, `inspection_date`,
 `inspector`, `purity_percentage`, `ph_value`, `status` (`PASSED` / `FAILED`), `coa_number`
@@ -313,7 +319,7 @@ has been received.
 
 | Column | Notes |
 | :--- | :--- |
-| `movement_type` | `RECEIVED`, `RELEASED`, `REJECTED`, `CONSUMED`, `OPENING_BALANCE` (migration V6) |
+| `movement_type` | `RECEIVED`, `RELEASED`, `REJECTED`, `CONSUMED`, `EXPIRED`, `OPENING_BALANCE` (migration V6) |
 | `quantity` | Signed change of the lot's on-hand quantity (status-only changes record 0) |
 | `balance_after` | The lot's quantity after the movement |
 | `reference_type`, `reference_id` | What caused it (`PURCHASE_ORDER_LINE`, `QUALITY_INSPECTION`, `SALES_ORDER_LINE`) |
@@ -354,13 +360,14 @@ sequenceDiagram
 
 - Sales order: `CONFIRMED` → `DELIVERED` | `CANCELLED`
 - Purchase order: `APPROVED` → `RECEIVED` (all lines) | `CANCELLED` (nothing received)
-- Lot: `QUARANTINE` → `RELEASED` → `CONSUMED`, or `QUARANTINE` → `REJECTED`
+- Lot: `QUARANTINE` → `RELEASED` → `CONSUMED`, or `QUARANTINE` → `REJECTED`; a quarantined or released lot past its expiry date → `EXPIRED`
 
 **Derived values (computed, not stored)**
 
 | Value | Computation |
 | :--- | :--- |
-| Available stock | Σ `quantity` of RELEASED lots of a product |
+| Available stock | Σ `quantity` of RELEASED, unexpired lots of a product |
+| Dispatch order | Earliest `expiry_date` first (FEFO), lots without expiry last, then oldest first (FIFO) |
 | Quarantine stock | Σ `quantity` of QUARANTINE lots |
 | On order | Σ (`ordered_quantity` − `received_quantity`) of lines on APPROVED POs |
 | Open demand | Σ `ordered_quantity` of lines on CONFIRMED sales orders |
@@ -404,7 +411,6 @@ service API. `ArchitectureTest` enforces this at build time.
   time zones, migrate them to `timestamptz`/UTC.
 - One unit of measure per product; no conversions (drums, tonnes).
 - A purchase order line is received in full, in one lot (no partial deliveries yet).
-- Shelf life is recorded (`expiry_date`) but not yet enforced at dispatch.
 - No tax fields yet (HSN code, GST rates) for invoicing.
 - OTP codes are stored in plain text, and expired codes are not purged automatically.
 - Lot allocations for orders delivered before V6 were reconstructed from the old location text;

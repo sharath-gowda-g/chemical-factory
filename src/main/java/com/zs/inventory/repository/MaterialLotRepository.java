@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -28,10 +29,15 @@ public interface MaterialLotRepository extends JpaRepository<MaterialLot, Long> 
     @EntityGraph(attributePaths = {"product", "purchaseOrderLine", "purchaseOrderLine.purchaseOrder"})
     List<MaterialLot> findAll(Sort sort);
 
-    /** Lots of one product in one status, oldest first (FIFO). */
+    /**
+     * Usable (not expired) lots of one product in one status, in dispatch order: earliest expiry first
+     * (FEFO), lots without an expiry date last, then oldest first (FIFO).
+     */
     @Query("select l from MaterialLot l where l.product.id = :productId and l.status = :status "
-            + "order by l.createdAt asc, l.id asc")
-    List<MaterialLot> findFifo(@Param("productId") Long productId, @Param("status") LotStatus status);
+            + "and (l.expiryDate is null or l.expiryDate >= :today) "
+            + "order by l.expiryDate asc nulls last, l.createdAt asc, l.id asc")
+    List<MaterialLot> findFifo(@Param("productId") Long productId, @Param("status") LotStatus status,
+                               @Param("today") LocalDate today);
 
     /**
      * Same as {@link #findFifo} but row-locks the lots until the transaction ends, so two concurrent
@@ -39,15 +45,19 @@ public interface MaterialLotRepository extends JpaRepository<MaterialLot, Long> 
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select l from MaterialLot l where l.product.id = :productId and l.status = :status "
-            + "order by l.createdAt asc, l.id asc")
-    List<MaterialLot> findFifoForUpdate(@Param("productId") Long productId, @Param("status") LotStatus status);
+            + "and (l.expiryDate is null or l.expiryDate >= :today) "
+            + "order by l.expiryDate asc nulls last, l.createdAt asc, l.id asc")
+    List<MaterialLot> findFifoForUpdate(@Param("productId") Long productId, @Param("status") LotStatus status,
+                                        @Param("today") LocalDate today);
 
-    /** Lots of several products in the given statuses, oldest first, with purchase orders fetched. */
+    /** Usable lots of several products in the given statuses, in dispatch order (FEFO, then FIFO). */
     @EntityGraph(attributePaths = {"purchaseOrderLine"})
     @Query("select l from MaterialLot l where l.product.id in :productIds and l.status in :statuses "
-            + "order by l.createdAt asc, l.id asc")
+            + "and (l.expiryDate is null or l.expiryDate >= :today) "
+            + "order by l.expiryDate asc nulls last, l.createdAt asc, l.id asc")
     List<MaterialLot> findFifoByProductsAndStatuses(@Param("productIds") Collection<Long> productIds,
-                                                   @Param("statuses") Collection<LotStatus> statuses);
+                                                   @Param("statuses") Collection<LotStatus> statuses,
+                                                   @Param("today") LocalDate today);
 
     /** All lots of several products, oldest first, with purchase orders fetched. */
     @EntityGraph(attributePaths = {"purchaseOrderLine"})
@@ -60,13 +70,27 @@ public interface MaterialLotRepository extends JpaRepository<MaterialLot, Long> 
 
     /** Stock totals per product and status, computed in the database (one query for any number of products). */
     @Query("select l.product.id as productId, l.status as status, coalesce(sum(l.quantity), 0) as quantity "
-            + "from MaterialLot l where l.status in :statuses group by l.product.id, l.status")
-    List<ProductStockRow> sumQuantityByProductAndStatus(@Param("statuses") Collection<LotStatus> statuses);
+            + "from MaterialLot l where l.status in :statuses and (l.expiryDate is null or l.expiryDate >= :today) group by l.product.id, l.status")
+    List<ProductStockRow> sumQuantityByProductAndStatus(@Param("statuses") Collection<LotStatus> statuses,
+                                                       @Param("today") LocalDate today);
 
     @Query("select l.product.id as productId, l.status as status, coalesce(sum(l.quantity), 0) as quantity "
-            + "from MaterialLot l where l.product.id = :productId and l.status in :statuses group by l.product.id, l.status")
+            + "from MaterialLot l where l.product.id = :productId and l.status in :statuses and (l.expiryDate is null or l.expiryDate >= :today) "
+            + "group by l.product.id, l.status")
     List<ProductStockRow> sumQuantityByStatusForProduct(@Param("productId") Long productId,
-                                                       @Param("statuses") Collection<LotStatus> statuses);
+                                                       @Param("statuses") Collection<LotStatus> statuses,
+                                                       @Param("today") LocalDate today);
+
+    /** Ids of lots in the given statuses whose expiry date is before {@code today}. */
+    @Query("select l.id from MaterialLot l where l.status in :statuses and l.expiryDate < :today order by l.id")
+    List<Long> findExpiredLotIds(@Param("statuses") Collection<LotStatus> statuses, @Param("today") LocalDate today);
+
+    /** Lots in the given statuses expiring between two dates (inclusive), soonest first. */
+    @EntityGraph(attributePaths = {"product", "purchaseOrderLine", "purchaseOrderLine.purchaseOrder"})
+    @Query("select l from MaterialLot l where l.status in :statuses and l.expiryDate between :from and :to "
+            + "order by l.expiryDate asc, l.id asc")
+    List<MaterialLot> findExpiringBetween(@Param("statuses") Collection<LotStatus> statuses,
+                                          @Param("from") LocalDate from, @Param("to") LocalDate to);
 
     /** Projection row for aggregated stock queries. */
     interface ProductStockRow {

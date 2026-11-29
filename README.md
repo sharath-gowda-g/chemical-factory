@@ -258,7 +258,15 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/auth/change-password` | Change own password; returns a new token, other sessions are signed out. | Authenticated |
 | `POST` | `/api/v1/auth/logout` | Sign out everywhere (revokes every token issued to the user). | Authenticated |
 
-Passwords must be at least 8 characters with a letter and a digit. Five consecutive failed sign-ins lock an account for 15 minutes (HTTP 423); configurable with `MAX_FAILED_LOGINS` / `LOCKOUT_DURATION`.
+Passwords must be at least 8 characters with a letter and a digit.
+
+**Abuse protection** (HTTP 429 with `Retry-After`; limits per client IP unless noted):
+* Sign-in: 10 per minute. Wrong passwords: after 5 for one account from one network, that network is paused for that account for 15 minutes (other networks are unaffected, so an attacker cannot lock the real user out). After 20 across all networks the account locks for 15 minutes (HTTP 423).
+* Sign-up / resend code / forgot password: 5 per 15 minutes, and at most 3 codes per email address per 15 minutes (forgot password always gives the same answer).
+* Verify code / reset password: 10 per 15 minutes.
+* Limits are kept in memory per instance; with several instances behind a load balancer, move `RateLimiter` to a shared store (e.g. Redis). Behind a reverse proxy set `SERVER_FORWARD_HEADERS_STRATEGY=framework` so the real client IP is used.
+
+Responses carry security headers: a Content-Security-Policy (scripts, styles, connections and frames from this server only, plus Google Fonts), `X-Frame-Options: DENY`, `Referrer-Policy` and `Permissions-Policy`.
 
 ### 8.2. Customer Self-Service Portal (`/api/v1/customer-portal`)
 | Method | Endpoint | Description | Access |
@@ -328,6 +336,8 @@ Passwords must be at least 8 characters with a letter and a digit. Five consecut
 ### 8.9. Inventory & Chemical Lots (`/api/v1/inventory`)
 | Method | Endpoint | Description | Access |
 | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/inventory/lots/expiring?days=30` | Quarantined/released lots expiring within N days, soonest first. | Manufacturer |
+| `POST` | `/api/v1/inventory/lots/expire` | Run the shelf-life check now (also runs daily at 00:05): lots past expiry become `EXPIRED`. | Manufacturer |
 | `POST` | `/api/v1/inventory/receive` | Receive PO shipment into Quarantine with manufacturer expiry. | Manufacturer |
 | `GET` | `/api/v1/inventory/lots` | List all tracked chemical lots across factory zones. | Manufacturer |
 | `GET` | `/api/v1/inventory/lots/{id}` | Get chemical lot details by ID. | Manufacturer |

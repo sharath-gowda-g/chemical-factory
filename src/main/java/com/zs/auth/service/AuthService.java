@@ -139,6 +139,7 @@ public class AuthService {
         String email = request.getEmail().trim().toLowerCase();
         Optional<User> existing = userRepository.findByEmailIgnoreCase(email);
 
+        loginAttemptService.checkNotThrottled(email);
         if (existing.isPresent() && existing.get().isLockedAt(LocalDateTime.now())) {
             auditService.recordIndependently(email, null, "LOGIN_REFUSED_LOCKED", "User", existing.get().getId(), null);
             throw new AccountLockedException(existing.get().getLockedUntil());
@@ -199,6 +200,8 @@ public class AuthService {
         String email = request.getEmail().trim().toLowerCase();
         userRepository.findByEmailIgnoreCase(email)
                 .filter(u -> Boolean.TRUE.equals(u.getIsActive()) && Boolean.TRUE.equals(u.getIsEmailVerified()))
+                // Over the per-email cap: send nothing, but give the same answer (no account discovery).
+                .filter(u -> otpService.canSendCode(email, OTP_PASSWORD_RESET))
                 .ifPresent(user -> {
                     otpService.generateAndSendOtp(email, OTP_PASSWORD_RESET);
                     auditService.recordIndependently(email, user.getRole().name(), "PASSWORD_RESET_REQUESTED", "User",

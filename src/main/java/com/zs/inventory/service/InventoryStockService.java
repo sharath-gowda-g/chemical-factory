@@ -2,6 +2,7 @@ package com.zs.inventory.service;
 
 import com.zs.common.enums.LotStatus;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.audit.Audited;
 import com.zs.common.security.CurrentUser;
 import com.zs.inventory.dto.StockMovementResponse;
 import com.zs.inventory.model.LotAllocationEntry;
@@ -16,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -45,19 +48,25 @@ public class InventoryStockService {
     private final MaterialLotRepository materialLotRepository;
     private final LotAllocationRepository lotAllocationRepository;
     private final StockMovementRepository stockMovementRepository;
+    private final Clock clock;
+
+    /** Today in the factory's time zone (from the injected clock, so it can be fixed in tests). */
+    LocalDate today() {
+        return LocalDate.now(clock);
+    }
 
     // ------------------------------------------------------------------ stock levels
 
     @Transactional(readOnly = true)
     public StockLevel getStockLevel(Long productId) {
-        return toStockLevels(materialLotRepository.sumQuantityByStatusForProduct(productId, STOCK_STATUSES))
+        return toStockLevels(materialLotRepository.sumQuantityByStatusForProduct(productId, STOCK_STATUSES, today()))
                 .getOrDefault(productId, StockLevel.EMPTY);
     }
 
     /** Stock levels for every product that has stock; products without lots are absent (use {@link StockLevel#EMPTY}). */
     @Transactional(readOnly = true)
     public Map<Long, StockLevel> getStockLevelsForAllProducts() {
-        return toStockLevels(materialLotRepository.sumQuantityByProductAndStatus(STOCK_STATUSES));
+        return toStockLevels(materialLotRepository.sumQuantityByProductAndStatus(STOCK_STATUSES, today()));
     }
 
     private static Map<Long, StockLevel> toStockLevels(List<ProductStockRow> rows) {
@@ -77,8 +86,8 @@ public class InventoryStockService {
     @Transactional(readOnly = true)
     public FifoLots getFifoLots(Long productId) {
         return new FifoLots(
-                materialLotRepository.findFifo(productId, LotStatus.RELEASED),
-                materialLotRepository.findFifo(productId, LotStatus.QUARANTINE));
+                materialLotRepository.findFifo(productId, LotStatus.RELEASED, today()),
+                materialLotRepository.findFifo(productId, LotStatus.QUARANTINE, today()));
     }
 
     /** FIFO snapshots for several products in one query. Products without lots map to {@link FifoLots#EMPTY}. */
@@ -89,7 +98,7 @@ public class InventoryStockService {
         }
         Map<Long, List<MaterialLot>> released = new HashMap<>();
         Map<Long, List<MaterialLot>> quarantine = new HashMap<>();
-        for (MaterialLot lot : materialLotRepository.findFifoByProductsAndStatuses(productIds, STOCK_STATUSES)) {
+        for (MaterialLot lot : materialLotRepository.findFifoByProductsAndStatuses(productIds, STOCK_STATUSES, today())) {
             Map<Long, List<MaterialLot>> target = lot.getStatus() == LotStatus.RELEASED ? released : quarantine;
             target.computeIfAbsent(lot.getProduct().getId(), id -> new ArrayList<>()).add(lot);
         }
@@ -118,7 +127,7 @@ public class InventoryStockService {
      */
     @Transactional
     public List<MaterialLot> lockReleasedLotsFifo(Long productId) {
-        return materialLotRepository.findFifoForUpdate(productId, LotStatus.RELEASED);
+        return materialLotRepository.findFifoForUpdate(productId, LotStatus.RELEASED, today());
     }
 
     /**
@@ -192,6 +201,48 @@ public class InventoryStockService {
         materialLotRepository.save(lot);
         recordMovement(lot, StockMovement.Type.REJECTED, BigDecimal.ZERO, "QUALITY_INSPECTION", null,
                 "QC failed (" + inspectionNumber + "): isolated");
+    }
+
+    // ------------------------------------------------------------------ shelf life
+
+    static final String EXPIRED_LOCATION = "Expired Stock Hold (awaiting disposal)";
+    private static final Set<LotStatus> EXPIRABLE = EnumSet.of(LotStatus.QUARANTINE, LotStatus.RELEASED);
+
+    /**
+     * Marks every quarantined or released lot whose expiry date has passed as EXPIRED and records the
+     * change in the stock ledger. Safe to run repeatedly and on several instances at once: each lot is
+     * row-locked and re-checked before it is changed.
+     */
+    @Transactional
+    @Audited(action = "LOTS_EXPIRED", entityType = "MaterialLot", entityId = "'batch'",
+            details = "#result.expiredCount() + ' lot(s) expired: ' + #result.lotNumbers()")
+    public ExpiryRunResult expireLots() {
+        LocalDate today = today();
+        List<String> expired = new ArrayList<>();
+        for (Long lotId : materialLotRepository.findExpiredLotIds(EXPIRABLE, today)) {
+            MaterialLot lot = materialLotRepository.findByIdForUpdate(lotId).orElse(null);
+            if (lot == null || !EXPIRABLE.contains(lot.getStatus()) || !lot.isExpiredOn(today)) {
+                continue; // already handled by a concurrent run
+            }
+            lot.setStatus(LotStatus.EXPIRED);
+            lot.setLocation(EXPIRED_LOCATION);
+            materialLotRepository.save(lot);
+            recordMovement(lot, StockMovement.Type.EXPIRED, BigDecimal.ZERO, null, null,
+                    "Expired on " + lot.getExpiryDate() + ": blocked from dispatch");
+            expired.add(lot.getLotNumber());
+        }
+        return new ExpiryRunResult(expired.size(), expired);
+    }
+
+    /** Result of an expiry run. */
+    public record ExpiryRunResult(int expiredCount, List<String> lotNumbers) {
+    }
+
+    /** Quarantined or released lots expiring within {@code days} days (including today), soonest first. */
+    @Transactional(readOnly = true)
+    public List<MaterialLot> getLotsExpiringWithin(int days) {
+        LocalDate today = today();
+        return materialLotRepository.findExpiringBetween(EXPIRABLE, today, today.plusDays(Math.max(days, 0)));
     }
 
     // ------------------------------------------------------------------ stock ledger and traceability

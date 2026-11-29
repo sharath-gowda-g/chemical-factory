@@ -4,5 +4,7 @@ public enum LotStatus {
     QUARANTINE,
     RELEASED,
     REJECTED,
-    CONSUMED
+    CONSUMED,
+    /** Past its expiry date: never dispatched; awaiting disposal. */
+    EXPIRED
 }

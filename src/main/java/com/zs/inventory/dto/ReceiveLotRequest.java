@@ -1,5 +1,6 @@
 package com.zs.inventory.dto;
 
+import jakarta.validation.constraints.FutureOrPresent;
 import java.time.LocalDate;
 import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.AssertTrue;
@@ -28,7 +29,8 @@ public class ReceiveLotRequest {
     @PastOrPresent(message = "Manufacturing date cannot be in the future")
     private LocalDate manufacturingDate;
 
-    /** End of shelf life (optional). */
+    /** End of shelf life (optional); expired goods cannot be received. */
+    @FutureOrPresent(message = "Expiry date is in the past; expired goods cannot be received")
     private LocalDate expiryDate;
 
     @JsonIgnore

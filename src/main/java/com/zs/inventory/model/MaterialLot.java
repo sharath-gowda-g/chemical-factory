@@ -69,6 +69,11 @@ public class MaterialLot extends BaseEntity {
     @Column(name = "expiry_date")
     private LocalDate expiryDate;
 
+    /** True when the lot has an expiry date that is before {@code today}. */
+    public boolean isExpiredOn(LocalDate today) {
+        return expiryDate != null && expiryDate.isBefore(today);
+    }
+
     /**
      * Landed raw material cost per unit for this lot: the lot's own cost, else its purchase order
      * line price, else the supplied fallback (normally {@link Product#fallbackRawMaterialCost()}).

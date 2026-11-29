@@ -33,7 +33,7 @@ import java.time.LocalDateTime;
 public class StockMovement {
 
     /** Kinds of stock change. */
-    public enum Type { OPENING_BALANCE, RECEIVED, RELEASED, REJECTED, CONSUMED }
+    public enum Type { OPENING_BALANCE, RECEIVED, RELEASED, REJECTED, CONSUMED, EXPIRED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
