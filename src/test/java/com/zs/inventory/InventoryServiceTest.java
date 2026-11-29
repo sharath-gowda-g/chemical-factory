@@ -1,5 +1,6 @@
 package com.zs.inventory;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
@@ -10,13 +11,14 @@ import com.zs.inventory.model.MaterialLot;
 import com.zs.inventory.repository.MaterialLotRepository;
 import com.zs.inventory.service.InventoryService;
 import com.zs.procurement.model.PurchaseOrder;
-import com.zs.procurement.repository.PurchaseOrderRepository;
+import com.zs.procurement.service.PurchaseOrderService;
 import com.zs.product.model.Product;
 import com.zs.supplier.model.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -28,6 +30,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,7 +40,7 @@ class InventoryServiceTest {
     @Mock
     private MaterialLotRepository materialLotRepository;
     @Mock
-    private PurchaseOrderRepository purchaseOrderRepository;
+    private PurchaseOrderService purchaseOrderService;
 
     @InjectMocks
     private InventoryService inventoryService;
@@ -91,7 +94,7 @@ class InventoryServiceTest {
                 .purchaseOrderId(10L)
                 .build();
 
-        when(purchaseOrderRepository.findById(10L)).thenReturn(Optional.of(purchaseOrder));
+        when(purchaseOrderService.getPurchaseOrderEntity(10L)).thenReturn(purchaseOrder);
         when(materialLotRepository.save(any(MaterialLot.class))).thenReturn(materialLot);
 
         MaterialLotResponse response = inventoryService.receiveLot(request);
@@ -101,20 +104,28 @@ class InventoryServiceTest {
         assertThat(response.getLotNumber()).isEqualTo("LOT-CHEM-HCL-37-PO-2001");
         assertThat(response.getStatus()).isEqualTo(LotStatus.QUARANTINE);
         assertThat(response.getQuantity()).isEqualTo(new BigDecimal("800.00"));
-        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
-        verify(purchaseOrderRepository).save(purchaseOrder);
-        verify(materialLotRepository).save(any(MaterialLot.class));
+        // The PO is marked RECEIVED through the procurement module
+        verify(purchaseOrderService).markReceived(purchaseOrder);
+
+        ArgumentCaptor<MaterialLot> saved = ArgumentCaptor.forClass(MaterialLot.class);
+        verify(materialLotRepository).save(saved.capture());
+        assertThat(saved.getValue().getStatus()).isEqualTo(LotStatus.QUARANTINE);
+        assertThat(saved.getValue().getLotNumber()).isEqualTo("LOT-CHEM-HCL-37-PO-2001");
+        assertThat(saved.getValue().getQuantity()).isEqualByComparingTo("800.00");
+        assertThat(saved.getValue().getPurchaseOrder()).isSameAs(purchaseOrder);
     }
 
     @Test
     @DisplayName("Should throw ResourceNotFoundException when purchase order is invalid")
     void receiveLot_invalidPo_throwsException() {
         ReceiveLotRequest request = ReceiveLotRequest.builder().purchaseOrderId(99L).build();
-        when(purchaseOrderRepository.findById(99L)).thenReturn(Optional.empty());
+        when(purchaseOrderService.getPurchaseOrderEntity(99L))
+                .thenThrow(new ResourceNotFoundException("PurchaseOrder", "id", 99L));
 
         assertThatThrownBy(() -> inventoryService.receiveLot(request))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("PurchaseOrder");
+        verify(materialLotRepository, never()).save(any());
     }
 
     @Test
@@ -132,7 +143,7 @@ class InventoryServiceTest {
     @Test
     @DisplayName("Should list all chemical lots across warehouse")
     void getAllLots_success() {
-        when(materialLotRepository.findAll()).thenReturn(List.of(materialLot));
+        when(materialLotRepository.findAll(any(Sort.class))).thenReturn(List.of(materialLot));
 
         List<MaterialLotResponse> responses = inventoryService.getAllLots();
 

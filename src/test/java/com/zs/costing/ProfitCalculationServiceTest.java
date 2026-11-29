@@ -1,18 +1,16 @@
 package com.zs.costing;
 
 import com.zs.common.enums.LotStatus;
-import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.costing.dto.ProfitCalculationResponse;
 import com.zs.costing.dto.ProfitCalculationResponse.ProfitTier;
 import com.zs.costing.service.ProfitCalculationService;
-import com.zs.customer.model.Customer;
+import com.zs.costing.dto.RealizedProfit;
 import com.zs.inventory.model.MaterialLot;
-import com.zs.inventory.repository.MaterialLotRepository;
+import com.zs.inventory.service.FifoLots;
+import com.zs.inventory.service.InventoryStockService;
+import com.zs.inventory.service.LotAllocation;
 import com.zs.product.model.Product;
-import com.zs.product.repository.ProductRepository;
-import com.zs.sales.model.SalesOrder;
-import com.zs.sales.repository.SalesOrderRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,7 +21,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -32,19 +29,12 @@ import static org.mockito.Mockito.when;
 class ProfitCalculationServiceTest {
 
     @Mock
-    private ProductRepository productRepository;
-
-    @Mock
-    private MaterialLotRepository materialLotRepository;
-
-    @Mock
-    private SalesOrderRepository salesOrderRepository;
+    private InventoryStockService inventoryStockService;
 
     @InjectMocks
     private ProfitCalculationService profitCalculationService;
 
     private Product product;
-    private Customer customer;
 
     @BeforeEach
     void setUp() {
@@ -58,12 +48,6 @@ class ProfitCalculationServiceTest {
                 .benchmarkSellingPrice(new BigDecimal("12.00"))
                 .build();
         product.setId(1L);
-
-        customer = Customer.builder()
-                .customerCode("CUST-01")
-                .name("Apex Pharma")
-                .build();
-        customer.setId(10L);
     }
 
     @Test
@@ -79,8 +63,8 @@ class ProfitCalculationServiceTest {
                 .status(LotStatus.RELEASED)
                 .build();
 
-        when(materialLotRepository.findByProductIdAndStatusOrderByCreatedAtAsc(1L, LotStatus.RELEASED))
-                .thenReturn(List.of(readyLot));
+        when(inventoryStockService.getFifoLots(1L))
+                .thenReturn(new FifoLots(List.of(readyLot), List.of()));
 
         ProfitCalculationResponse response = profitCalculationService.computeProfit(
                 product, new BigDecimal("500.00"), new BigDecimal("10.00")
@@ -145,8 +129,8 @@ class ProfitCalculationServiceTest {
                 .status(LotStatus.RELEASED)
                 .build();
 
-        when(materialLotRepository.findByProductIdAndStatusOrderByCreatedAtAsc(1L, LotStatus.RELEASED))
-                .thenReturn(List.of(readyLot));
+        when(inventoryStockService.getFifoLots(1L))
+                .thenReturn(new FifoLots(List.of(readyLot), List.of()));
 
         ProfitCalculationResponse response = profitCalculationService.computeProfit(
                 product, new BigDecimal("500.00"), new BigDecimal("12.00")
@@ -167,34 +151,45 @@ class ProfitCalculationServiceTest {
     }
 
     @Test
-    @DisplayName("Should analyze profit breakdown for an existing Sales Order")
-    void getProfitAnalysisBySalesOrder_success() {
-        SalesOrder order = SalesOrder.builder()
-                .orderNumber("SO-500")
-                .customer(customer)
-                .product(product)
-                .orderedQuantity(new BigDecimal("500.00"))
-                .unit(UnitOfMeasure.LITER)
-                .unitPrice(new BigDecimal("10.00"))
-                .totalAmount(new BigDecimal("5000.00"))
-                .unitCost(new BigDecimal("8.00"))
-                .totalCost(new BigDecimal("4000.00"))
-                .grossProfit(new BigDecimal("1000.00"))
-                .profitMarginPercentage(new BigDecimal("20.00"))
-                .status(SalesOrderStatus.CONFIRMED)
-                .build();
-        order.setId(55L);
+    @DisplayName("Should consume quarantine lots after released lots before falling back to shortage pricing")
+    void computeProfit_releasedThenQuarantineThenShortage() {
+        MaterialLot released = MaterialLot.builder()
+                .lotNumber("LOT-REL").product(product).quantity(new BigDecimal("50"))
+                .unitCost(new BigDecimal("3.00")).status(LotStatus.RELEASED).build();
+        MaterialLot quarantine = MaterialLot.builder()
+                .lotNumber("LOT-QUA").product(product).quantity(new BigDecimal("30"))
+                .unitCost(new BigDecimal("5.00")).status(LotStatus.QUARANTINE).build();
 
-        when(salesOrderRepository.findById(55L)).thenReturn(Optional.of(order));
-        when(materialLotRepository.findByProductIdAndStatusOrderByCreatedAtAsc(1L, LotStatus.RELEASED))
-                .thenReturn(List.of());
+        ProfitCalculationResponse response = profitCalculationService.computeProfit(
+                product, new BigDecimal("100"), new BigDecimal("10.00"),
+                new FifoLots(List.of(released), List.of(quarantine)));
 
-        ProfitCalculationResponse analysis = profitCalculationService.getProfitAnalysisBySalesOrder(55L);
+        assertThat(response.getTiers()).extracting(ProfitTier::getTierName)
+                .containsExactly("Ready Stock (LOT-REL)", "Quarantine Stock (LOT-QUA)", "Shortage Replenishment");
+        assertThat(response.getAvailableStockQuantity()).isEqualByComparingTo("50");
+        assertThat(response.getShortageQuantity()).isEqualByComparingTo("20");
+        // Raw: 50*3 + 30*5 + 20*4 = 150 + 150 + 80 = 380; production: 100*4 = 400
+        assertThat(response.getTotalRawMaterialCost()).isEqualByComparingTo("380");
+        assertThat(response.getTotalCogs()).isEqualByComparingTo("780");
+        assertThat(response.getTotalGrossProfit()).isEqualByComparingTo("220");
+    }
 
-        assertThat(analysis).isNotNull();
-        assertThat(analysis.getSalesOrderId()).isEqualTo(55L);
-        assertThat(analysis.getOrderNumber()).isEqualTo("SO-500");
-        assertThat(analysis.getCustomerCode()).isEqualTo("CUST-01");
-        assertThat(analysis.getTotalRevenue()).isEqualByComparingTo(new BigDecimal("5000.00"));
+    @Test
+    @DisplayName("Should compute realized profit from consumed lot allocations")
+    void computeRealizedProfit_usesLotCostsAndProductionCost() {
+        MaterialLot cheap = MaterialLot.builder().lotNumber("LOT-A").product(product)
+                .quantity(BigDecimal.ZERO).unitCost(new BigDecimal("3.00")).build();
+        MaterialLot noCost = MaterialLot.builder().lotNumber("LOT-B").product(product)
+                .quantity(new BigDecimal("40")).build();
+
+        RealizedProfit realized = profitCalculationService.computeRealizedProfit(
+                product, new BigDecimal("100"), new BigDecimal("1000.00"),
+                List.of(new LotAllocation(cheap, new BigDecimal("60")), new LotAllocation(noCost, new BigDecimal("40"))));
+
+        // Material: 60*3 + 40*4 (fallback raw cost) = 340; production: 100*4 = 400
+        assertThat(realized.totalCost()).isEqualByComparingTo("740");
+        assertThat(realized.unitCost()).isEqualByComparingTo("7.40");
+        assertThat(realized.grossProfit()).isEqualByComparingTo("260");
+        assertThat(realized.profitMarginPercentage()).isEqualByComparingTo("26.00");
     }
 }

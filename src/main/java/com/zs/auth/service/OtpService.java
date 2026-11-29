@@ -1,5 +1,6 @@
 package com.zs.auth.service;
 
+import com.zs.common.exception.InvalidRequestException;
 import com.zs.auth.model.OtpVerification;
 import com.zs.auth.repository.OtpVerificationRepository;
 import lombok.RequiredArgsConstructor;
@@ -60,7 +61,7 @@ public class OtpService {
                 .findTopByEmailIgnoreCaseAndOtpTypeAndIsUsedFalseOrderByCreatedAtDesc(normalizedEmail, type);
 
         if (optOtp.isEmpty()) {
-            throw new IllegalArgumentException("No active verification code found for " + normalizedEmail + ". Please request a new OTP.");
+            throw new InvalidRequestException("No active verification code found for " + normalizedEmail + ". Please request a new OTP.");
         }
 
         OtpVerification otp = optOtp.get();
@@ -68,20 +69,20 @@ public class OtpService {
         if (otp.getExpiresAt().isBefore(LocalDateTime.now())) {
             otp.setIsUsed(true);
             otpVerificationRepository.save(otp);
-            throw new IllegalArgumentException("Verification code has expired. Please request a fresh OTP.");
+            throw new InvalidRequestException("Verification code has expired. Please request a fresh OTP.");
         }
 
         if (otp.getAttempts() >= MAX_ATTEMPTS) {
             otp.setIsUsed(true);
             otpVerificationRepository.save(otp);
-            throw new IllegalArgumentException("Maximum verification attempts exceeded. Please request a new OTP.");
+            throw new InvalidRequestException("Maximum verification attempts exceeded. Please request a new OTP.");
         }
 
         if (!otp.getOtpCode().equals(normalizedCode)) {
             otp.setAttempts(otp.getAttempts() + 1);
             otpVerificationRepository.save(otp);
             int remaining = MAX_ATTEMPTS - otp.getAttempts();
-            throw new IllegalArgumentException("Invalid verification code. " + remaining + " attempts remaining.");
+            throw new InvalidRequestException("Invalid verification code. " + remaining + " attempts remaining.");
         }
 
         // Mark OTP as used

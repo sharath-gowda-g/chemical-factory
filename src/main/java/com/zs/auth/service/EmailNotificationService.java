@@ -6,10 +6,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 /**
  * Handles transactional email notifications and OTP dispatch via SMTP and console logging.
+ * <p>
+ * Sending is asynchronous so a slow or unavailable SMTP server never blocks the HTTP request
+ * that triggered it. Delivery failures are logged and never propagated to the caller.
  */
 @Service
 @RequiredArgsConstructor
@@ -18,15 +22,23 @@ public class EmailNotificationService {
 
     private final JavaMailSender mailSender;
 
-    @Value("${spring.mail.username:sharathg2272005@gmail.com}")
+    @Value("${spring.mail.username:no-reply@chemicalfactory.local}")
     private String fromAddress;
 
+    /**
+     * When true, OTP codes are also written to the application log so they can be used without
+     * a working SMTP server. Intended for local development only; never enable in production.
+     */
+    @Value("${app.otp.log-codes:false}")
+    private boolean logOtpCodes;
+
+    @Async
     public void sendOtpEmail(String recipientEmail, String otpCode, String otpType) {
-        // 1. High visibility console log
+        // 1. Console log (the code itself only when explicitly enabled for local development)
         log.info("=================================================================");
         log.info("[EMAIL OTP DISPATCH] Recipient: {}", recipientEmail);
         log.info("[EMAIL OTP DISPATCH] Purpose:   {}", otpType);
-        log.info("[EMAIL OTP DISPATCH] Code:      {}", otpCode);
+        log.info("[EMAIL OTP DISPATCH] Code:      {}", logOtpCodes ? otpCode : "****** (set app.otp.log-codes=true to show)");
         log.info("[EMAIL OTP DISPATCH] Validity:  5 Minutes");
         log.info("=================================================================");
 

@@ -61,4 +61,24 @@ public class Product extends BaseEntity {
     @Builder.Default
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
+
+    /** Reactor conversion cost per unit, treating an unset value as zero. */
+    public BigDecimal productionCostOrZero() {
+        return productionCost != null ? productionCost : BigDecimal.ZERO;
+    }
+
+    /**
+     * Raw material cost per unit used when a lot carries no cost of its own, and for shortage
+     * replenishment pricing: the configured raw material cost if positive, otherwise the standard
+     * cost minus the production cost (never negative), otherwise zero.
+     */
+    public BigDecimal fallbackRawMaterialCost() {
+        if (rawMaterialCost != null && rawMaterialCost.compareTo(BigDecimal.ZERO) > 0) {
+            return rawMaterialCost;
+        }
+        if (standardCost != null) {
+            return standardCost.subtract(productionCostOrZero()).max(BigDecimal.ZERO);
+        }
+        return BigDecimal.ZERO;
+    }
 }

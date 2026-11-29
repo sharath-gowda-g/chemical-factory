@@ -1,6 +1,8 @@
 package com.zs.procurement.repository;
 
 import com.zs.procurement.model.MaterialRequirement;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -12,6 +14,11 @@ import java.util.Optional;
  */
 @Repository
 public interface MaterialRequirementRepository extends JpaRepository<MaterialRequirement, Long> {
+
+    /** All material requirements with salesOrder, product fetched in the same query (avoids N+1 on listing), in the given order. */
+    @Override
+    @EntityGraph(attributePaths = {"salesOrder", "product"})
+    List<MaterialRequirement> findAll(Sort sort);
 
     /**
      * Finds all material requirements calculated for a specific sales order.

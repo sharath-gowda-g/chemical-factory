@@ -133,12 +133,10 @@ The Quality Assurance module (`com.zs.quality`) enforces analytical lab verifica
 * **COA Generation**: Upon passing, an official COA document record (`COA-QC-...`) is generated with test metadata, date, and digital signature block.
 * **Inventory Transition**: The lot status transitions from `QUARANTINE` $\rightarrow$ `RELEASED`, and its physical location updates to `Main Chemical Warehouse Bay-1`.
 
-### 5.3. Shelf-Life Tracking & Automatic Expiry Separation
-Chemical lots possess a defined expiration date calculated from the product's shelf-life:
-* **Dynamic Expiry Evaluation**: The system evaluates `LocalDate.now()` against `expiryDate`.
-* **Expired Lot Isolation**: When a lot expires, its status dynamically shifts to `EXPIRED`. It is automatically excluded from available stock counts and moved to the `Expired Lots` ledger.
-* **Safety Lockout**: The dispatch engine explicitly blocks expired chemical lots:
-  > *"Cannot dispatch expired chemical lot LOT-CHEM-HCL-37-PO-1001 (Expired on 2026-08-15). Immediate safety quarantine required."*
+### 5.3. Shelf-Life Tracking & Expiry (not yet implemented)
+> **Status:** planned, not in the current code. Lots carry no expiry date and there is no `EXPIRED` status, so dispatch does not check shelf life. An earlier version had expiry columns; they were removed from the entities (databases created back then may still contain the unused `expiry_date`, `shelf_life_days`, `retest_*` and `storage_condition` columns).
+
+The intended design: a per-product shelf life sets each lot's expiry date at receiving; a daily job marks expired lots `EXPIRED`; expired lots are excluded from available stock and FIFO dispatch.
 
 ---
 
@@ -169,7 +167,7 @@ com.zs
 │   ├── dto                           # ProfitCalculationResponse, ProfitTier
 │   └── service                       # ProfitCalculationService
 ├── customer                          # B2B Customer Account Management
-├── inventory                         # Raw Material Lot Receiving & Expiry Management
+├── inventory                         # Raw Material Lot Receiving, Stock Levels & FIFO Allocation
 ├── portal                            # B2B Self-Service Client Demand Intake (/customer-portal.html)
 ├── procurement                       # MRP Shortage Engine & Supplier Purchase Orders
 ├── product                           # Chemical Master Catalog & Synthesis Economics
@@ -180,8 +178,15 @@ com.zs
 ```
 
 ### Key Technical Patterns
-* **Modular Monolith**: Eliminates premature microservice distributed-transaction complexity while maintaining clean, decoupled domain packages.
-* **Stateless JWT Security**: Stateless authentication using `io.jsonwebtoken` (JJWT 0.12.6) and Spring Security 6.
+* **Modular Monolith with enforced boundaries**: each module's repositories are used only inside that module; other modules call its service API (e.g. `InventoryStockService`, `ProductService.getProductEntity`). `ArchitectureTest` (ArchUnit) fails the build if this is violated.
+* **Acyclic module dependencies**: `product → inventory(stock)`, `procurement → product, supplier`, `inventory(receiving) → procurement`, `sales → customer, product, inventory, costing`, `costing(analysis) → sales`, `quality → inventory, product`, `portal → customer, product, sales`.
+* **Domain events instead of reverse dependencies**: dispatch publishes `SalesOrderDeliveredEvent`; procurement listens and closes the order's material requirements, synchronously and in the same transaction.
+* **Single source of costing truth**: `ProfitCalculationService` computes both the projected (FIFO tiers) and the realized (consumed lots) cost; cost fallbacks live on the entities (`Product.fallbackRawMaterialCost()`, `MaterialLot.resolveRawMaterialUnitCost()`).
+* **Concurrency safety**: dispatch and QC row-lock the lots they change (`SELECT … FOR UPDATE`), so concurrent requests cannot consume the same stock; all entities also carry an optimistic `@Version`.
+* **Query efficiency**: list endpoints fetch their associations in one query (`@EntityGraph`), stock levels are aggregated in the database, and cost projections load stock once per product, not once per order.
+* **Versioned schema**: Flyway migrations in `src/main/resources/db/migration`; Hibernate only validates the schema (`ddl-auto: validate`).
+* **Stateless JWT Security**: Stateless authentication using `io.jsonwebtoken` (JJWT 0.12.6) and Spring Security 6. The signing secret has no default and is validated at startup.
+* **Consistent errors**: business-rule conflicts → 409, invalid input → 400, bad credentials → 401 (one generic message), forbidden → 403; unexpected errors → 500 with a generic message (details only in server logs).
 * **Strict DTO Encapsulation**: JPA entities are strictly internal to service boundaries. REST endpoints communicate via strongly typed, validated DTOs.
 * **Unified API Envelope**: Every response is wrapped in `ApiResponse<T>`:
   ```json
@@ -266,6 +271,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/customers` | Register customer account (Name, GSTIN, Email, Address). | Manufacturer |
 | `GET` | `/api/v1/customers` | List all registered customer accounts. | Manufacturer |
 | `GET` | `/api/v1/customers/{id}` | Get customer account details by ID. | Manufacturer |
+| `GET` | `/api/v1/customers/code/{customerCode}` | Look up a customer by unique code. | Manufacturer |
 
 ### 8.5. Raw Material Suppliers (`/api/v1/suppliers`)
 | Method | Endpoint | Description | Access |
@@ -273,6 +279,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/suppliers` | Register qualified chemical supplier. | Manufacturer |
 | `GET` | `/api/v1/suppliers` | List all registered suppliers. | Manufacturer |
 | `GET` | `/api/v1/suppliers/{id}` | Get supplier details by ID. | Manufacturer |
+| `GET` | `/api/v1/suppliers/code/{supplierCode}` | Look up a supplier by unique code. | Manufacturer |
 
 ### 8.6. Sales & Order Intake (`/api/v1/sales-orders`)
 | Method | Endpoint | Description | Access |
@@ -280,6 +287,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/sales-orders` | Create customer sales order with automatic COGS calculation. | Manufacturer |
 | `GET` | `/api/v1/sales-orders` | List all customer sales orders. | Manufacturer |
 | `GET` | `/api/v1/sales-orders/{id}` | Get sales order details by ID. | Manufacturer |
+| `GET` | `/api/v1/sales-orders/order-number/{orderNumber}` | Look up a sales order by order number. | Manufacturer |
 | `POST` | `/api/v1/sales-orders/{id}/deliver` | Fulfill and dispatch order via FIFO inventory deduction. | Manufacturer |
 
 ### 8.7. Material Requirement Planning (`/api/v1/material-requirements`)
@@ -294,6 +302,7 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/purchase-orders` | Issue purchase order to supplier for shortage replenishment. | Manufacturer |
 | `GET` | `/api/v1/purchase-orders` | List all procurement purchase orders. | Manufacturer |
 | `GET` | `/api/v1/purchase-orders/{id}` | Get purchase order details by ID. | Manufacturer |
+| `GET` | `/api/v1/purchase-orders/po-number/{poNumber}` | Look up a purchase order by PO number. | Manufacturer |
 
 ### 8.9. Inventory & Chemical Lots (`/api/v1/inventory`)
 | Method | Endpoint | Description | Access |
@@ -301,15 +310,13 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 | `POST` | `/api/v1/inventory/receive` | Receive PO shipment into Quarantine with manufacturer expiry. | Manufacturer |
 | `GET` | `/api/v1/inventory/lots` | List all tracked chemical lots across factory zones. | Manufacturer |
 | `GET` | `/api/v1/inventory/lots/{id}` | Get chemical lot details by ID. | Manufacturer |
-| `GET` | `/api/v1/inventory/lots/expiring-soon`| List lots expiring within 30 days. | Manufacturer |
 
 ### 8.10. Quality Control & COA (`/api/v1/qc-inspections`)
 | Method | Endpoint | Description | Access |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/qc-inspections` | Record lab assay (purity %, pH), release lot, issue COA. | Manufacturer |
 | `GET` | `/api/v1/qc-inspections` | List all quality inspections performed. | Manufacturer |
-| `GET` | `/api/v1/qc-inspections/pending` | List quarantined lots awaiting lab testing. | Manufacturer |
-| `GET` | `/api/v1/qc-inspections/lot/{lotNumber}` | Retrieve QC inspection and COA by lot number. | Manufacturer |
+| `GET` | `/api/v1/qc-inspections/{id}` | Get a quality inspection (with COA number) by ID. | Manufacturer |
 
 ### 8.11. Costing & Profit Ledger (`/api/v1/costing`)
 | Method | Endpoint | Description | Access |
@@ -337,31 +344,52 @@ All protected endpoints require an `Authorization: Bearer <JWT_TOKEN>` header.
 * **Docker**: Docker & Docker Compose (`docker compose version`)
 * **Gradle**: Handled via included Gradle Wrapper (`./gradlew`)
 
-### Step 1: Clone & Configure
+### Step 1: Clone
 ```bash
-git clone https://github.com/sharathgowda-zs/chemical-factory.git
-cd Chemical-Manufacturing
+git clone git@github.com:sharath-gowda-g/chemical-factory.git
+cd chemical-factory
 ```
 
-### Step 2: Start PostgreSQL Database Container
+### Step 2: Configure local secrets
+Secrets are never committed. Copy the template and fill it in (the copy is git-ignored):
+```bash
+cp config/application-local.example.yml config/application-local.yml
+# set app.jwt.secret (>= 32 chars, e.g. `openssl rand -base64 48`) and, optionally, Gmail SMTP credentials
+```
+The application **refuses to start without a JWT secret**. In deployed environments use environment variables instead:
+
+| Variable | Purpose | Default |
+| :--- | :--- | :--- |
+| `JWT_SECRET` | JWT signing key (>= 32 chars) | none (required) |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | SMTP credentials for OTP email | empty (email fails gracefully) |
+| `OTP_LOG_CODES` | Print OTP codes to the log (local dev only) | `false` |
+| `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | Database connection | local Docker Postgres |
+| `SERVER_PORT` | HTTP port | `8080` |
+| `DB_POOL_MAX_SIZE` / `DB_POOL_MIN_IDLE` | Connection pool sizing | `10` / `2` |
+
+### Step 3: Start PostgreSQL
 The application utilizes PostgreSQL 16 running on host port `5434`:
 ```bash
 docker compose up -d
 ```
-Verify the container is healthy:
+A fresh volume also gets a separate `chemical_factory_test` database for the automated tests. For a volume created before that was added, create it once:
 ```bash
-docker ps
-# CONTAINER ID   IMAGE                STATUS                   PORTS
-# ...            postgres:16-alpine   Up 5s (healthy)          0.0.0.0:5434->5432/tcp   chemical-factory-db
+docker exec chemical-factory-db psql -U postgres -c "CREATE DATABASE chemical_factory_test;"
 ```
 
-### Step 3: Run the Spring Boot Application
+### Step 4: Run the application
 ```bash
 ./gradlew bootRun
 ```
-The application starts at `http://localhost:8080`.
+The application starts at `http://localhost:8080`. On startup Flyway applies any pending migrations from `src/main/resources/db/migration`; an existing pre-Flyway database is baselined at version 1 automatically.
 
-### Step 4: Access System Interfaces & Default Credentials
+To run the application itself in a container as well:
+```bash
+JWT_SECRET=$(openssl rand -base64 48) docker compose --profile app up -d --build
+```
+Health probes for load balancers and orchestrators: `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness`.
+
+### Step 5: Access System Interfaces & Default Credentials
 
 | Portal | URL | Default Credentials | Role |
 | :--- | :--- | :--- | :--- |
@@ -375,10 +403,17 @@ The application starts at `http://localhost:8080`.
 
 ## 10. Automated Testing & Code Verification
 
-The repository is covered by an extensive suite of 26 test classes and **97 automated tests**:
-* **Unit Tests**: Full test fixtures across all controllers, services, repositories, and calculation engines without external mock dependencies.
-* **Integration Tests**: Complete end-to-end integration test (`ChemicalFactoryFlowIntegrationTest`) validating the complete 8-step lifecycle.
-* **Coverage**: JaCoCo code coverage plugin configured in `build.gradle` achieving **>93% Line Coverage** and **100% Class Coverage**.
+Tests run against an isolated `chemical_factory_test` database (Spring profile `test`), never the development data. Every test that writes data runs in a transaction that is rolled back.
+
+| Suite | What it guarantees |
+| :--- | :--- |
+| `ApiEndToEndContractTest` | Real HTTP stack (JWT login, security, controllers, JPA, PostgreSQL). Pins status codes, JSON fields and exact costing numbers for the full lifecycle, the customer portal, error responses and system reset. |
+| `SecurityAccessRulesTest` | The role/endpoint access matrix (anonymous, customer, manufacturer, admin). |
+| `ArchitectureTest` | Module boundaries: repositories are used only inside their own module; controllers never touch repositories or entities directly. |
+| `ChemicalFactoryFlowIntegrationTest` | The 8-step lifecycle through the service layer. |
+| Unit tests | Every service, controller and the costing engine, with collaborators mocked. |
+
+CI (`.github/workflows/ci.yml`) runs the whole build against a fresh PostgreSQL on every push and pull request, which also verifies the Flyway migrations from scratch.
 
 ### Run Test Suite
 ```bash

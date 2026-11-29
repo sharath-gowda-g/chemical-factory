@@ -1,17 +1,19 @@
 package com.zs.procurement.service;
 
-import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.RequirementStatus;
+import com.zs.common.enums.SalesOrderStatus;
 import com.zs.common.exception.ResourceNotFoundException;
-import com.zs.inventory.model.MaterialLot;
-import com.zs.inventory.repository.MaterialLotRepository;
+import com.zs.inventory.service.InventoryStockService;
 import com.zs.procurement.dto.MaterialRequirementResponse;
 import com.zs.procurement.model.MaterialRequirement;
 import com.zs.procurement.repository.MaterialRequirementRepository;
 import com.zs.product.model.Product;
+import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
-import com.zs.sales.repository.SalesOrderRepository;
+import com.zs.sales.service.SalesOrderService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,9 +31,12 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MaterialRequirementService {
 
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
+
     private final MaterialRequirementRepository materialRequirementRepository;
-    private final SalesOrderRepository salesOrderRepository;
-    private final MaterialLotRepository materialLotRepository;
+    private final SalesOrderService salesOrderService;
+    private final InventoryStockService inventoryStockService;
 
     /**
      * Calculates shortages for all line items in a Sales Order:
@@ -44,11 +49,10 @@ public class MaterialRequirementService {
      */
     @Transactional
     public List<MaterialRequirementResponse> calculateAndGetRequirementsBySalesOrder(Long salesOrderId) {
-        SalesOrder salesOrder = salesOrderRepository.findById(salesOrderId)
-                .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", salesOrderId));
+        SalesOrder salesOrder = salesOrderService.getSalesOrderEntity(salesOrderId);
 
-        if (salesOrder.getStatus() == com.zs.common.enums.SalesOrderStatus.DELIVERED
-                || salesOrder.getStatus() == com.zs.common.enums.SalesOrderStatus.CANCELLED) {
+        if (salesOrder.getStatus() == SalesOrderStatus.DELIVERED
+                || salesOrder.getStatus() == SalesOrderStatus.CANCELLED) {
             Optional<MaterialRequirement> existingReq = materialRequirementRepository
                     .findBySalesOrderIdAndProductId(salesOrderId, salesOrder.getProduct().getId());
             if (existingReq.isPresent()) {
@@ -65,11 +69,7 @@ public class MaterialRequirementService {
         Product product = salesOrder.getProduct();
         BigDecimal requiredQty = salesOrder.getOrderedQuantity();
 
-        List<MaterialLot> releasedLots = materialLotRepository.findByProductIdAndStatus(product.getId(), LotStatus.RELEASED);
-        BigDecimal currentStock = releasedLots.stream()
-                .map(MaterialLot::getQuantity)
-                .filter(q -> q != null)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal currentStock = inventoryStockService.getStockLevel(product.getId()).released();
 
         BigDecimal shortageQty = requiredQty.subtract(currentStock).max(BigDecimal.ZERO);
 
@@ -120,8 +120,8 @@ public class MaterialRequirementService {
      */
     @Transactional(readOnly = true)
     public List<MaterialRequirementResponse> getAllRequirements() {
-        return materialRequirementRepository.findAll().stream()
-                .filter(r -> r.getSalesOrder() == null || r.getSalesOrder().getStatus() == com.zs.common.enums.SalesOrderStatus.CONFIRMED)
+        return materialRequirementRepository.findAll(OLDEST_FIRST).stream()
+                .filter(r -> r.getSalesOrder() == null || r.getSalesOrder().getStatus() == SalesOrderStatus.CONFIRMED)
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
@@ -138,6 +138,22 @@ public class MaterialRequirementService {
         MaterialRequirement req = materialRequirementRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("MaterialRequirement", "id", id));
         return mapToResponse(req);
+    }
+
+    /**
+     * Closes the material requirements of a delivered order: its demand has been fulfilled from stock.
+     * Runs synchronously inside the dispatch transaction, so it commits or rolls back with it.
+     *
+     * @param event the delivered sales order
+     */
+    @EventListener
+    @Transactional
+    public void onSalesOrderDelivered(SalesOrderDeliveredEvent event) {
+        for (MaterialRequirement req : materialRequirementRepository.findBySalesOrderId(event.salesOrderId())) {
+            req.setShortageQuantity(BigDecimal.ZERO);
+            req.setStatus(RequirementStatus.STOCK_ALLOCATED);
+            materialRequirementRepository.save(req);
+        }
     }
 
     /**

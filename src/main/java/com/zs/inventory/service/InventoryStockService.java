@@ -1,0 +1,168 @@
+package com.zs.inventory.service;
+
+import com.zs.common.enums.LotStatus;
+import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.inventory.model.MaterialLot;
+import com.zs.inventory.repository.MaterialLotRepository;
+import com.zs.inventory.repository.MaterialLotRepository.ProductStockRow;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * Inventory module API for stock levels, FIFO lot access and lot state transitions.
+ * <p>
+ * This is the only way other modules read or change lots. It depends on nothing outside the
+ * inventory module, so any module can use it without creating dependency cycles.
+ */
+@Service
+@RequiredArgsConstructor
+public class InventoryStockService {
+
+    static final String QC_RELEASED_LOCATION = "Main Chemical Warehouse Bay-1";
+    static final String QC_REJECTED_LOCATION = "Hazmat Quarantine Rejection Vault";
+    static final String DISPATCHED_LOCATION_PREFIX = "Dispatched / Consumed for ";
+
+    private static final Set<LotStatus> STOCK_STATUSES = EnumSet.of(LotStatus.RELEASED, LotStatus.QUARANTINE);
+
+    private final MaterialLotRepository materialLotRepository;
+
+    // ------------------------------------------------------------------ stock levels
+
+    @Transactional(readOnly = true)
+    public StockLevel getStockLevel(Long productId) {
+        return toStockLevels(materialLotRepository.sumQuantityByStatusForProduct(productId, STOCK_STATUSES))
+                .getOrDefault(productId, StockLevel.EMPTY);
+    }
+
+    /** Stock levels for every product that has stock; products without lots are absent (use {@link StockLevel#EMPTY}). */
+    @Transactional(readOnly = true)
+    public Map<Long, StockLevel> getStockLevelsForAllProducts() {
+        return toStockLevels(materialLotRepository.sumQuantityByProductAndStatus(STOCK_STATUSES));
+    }
+
+    private static Map<Long, StockLevel> toStockLevels(List<ProductStockRow> rows) {
+        Map<Long, BigDecimal[]> totals = new HashMap<>();
+        for (ProductStockRow row : rows) {
+            BigDecimal[] t = totals.computeIfAbsent(row.getProductId(), id -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            int idx = row.getStatus() == LotStatus.RELEASED ? 0 : 1;
+            t[idx] = t[idx].add(row.getQuantity());
+        }
+        Map<Long, StockLevel> result = new HashMap<>();
+        totals.forEach((id, t) -> result.put(id, new StockLevel(t[0], t[1])));
+        return result;
+    }
+
+    // ------------------------------------------------------------------ FIFO lot snapshots (read-only)
+
+    @Transactional(readOnly = true)
+    public FifoLots getFifoLots(Long productId) {
+        return new FifoLots(
+                materialLotRepository.findFifo(productId, LotStatus.RELEASED),
+                materialLotRepository.findFifo(productId, LotStatus.QUARANTINE));
+    }
+
+    /** FIFO snapshots for several products in one query. Products without lots map to {@link FifoLots#EMPTY}. */
+    @Transactional(readOnly = true)
+    public Map<Long, FifoLots> getFifoLots(Collection<Long> productIds) {
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<MaterialLot>> released = new HashMap<>();
+        Map<Long, List<MaterialLot>> quarantine = new HashMap<>();
+        for (MaterialLot lot : materialLotRepository.findFifoByProductsAndStatuses(productIds, STOCK_STATUSES)) {
+            Map<Long, List<MaterialLot>> target = lot.getStatus() == LotStatus.RELEASED ? released : quarantine;
+            target.computeIfAbsent(lot.getProduct().getId(), id -> new ArrayList<>()).add(lot);
+        }
+        Map<Long, FifoLots> result = new HashMap<>();
+        for (Long id : productIds) {
+            result.put(id, new FifoLots(released.getOrDefault(id, List.of()), quarantine.getOrDefault(id, List.of())));
+        }
+        return result;
+    }
+
+    /** All lots (any status) of the given products, grouped by product id, oldest first. */
+    @Transactional(readOnly = true)
+    public Map<Long, List<MaterialLot>> getAllLotsByProduct(Collection<Long> productIds) {
+        if (productIds.isEmpty()) {
+            return Map.of();
+        }
+        return materialLotRepository.findAllByProducts(productIds).stream()
+                .collect(Collectors.groupingBy(l -> l.getProduct().getId()));
+    }
+
+    // ------------------------------------------------------------------ dispatch
+
+    /**
+     * Locks the product's released lots (oldest first) for the rest of the current transaction.
+     * Must be called inside a read-write transaction.
+     */
+    @Transactional
+    public List<MaterialLot> lockReleasedLotsFifo(Long productId) {
+        return materialLotRepository.findFifoForUpdate(productId, LotStatus.RELEASED);
+    }
+
+    /**
+     * Consumes {@code quantity} from the given lots in order. Fully used lots become CONSUMED and are
+     * tagged with the consumer reference; a partially used lot keeps its status with reduced quantity.
+     * The caller must have verified that the lots hold enough stock.
+     */
+    @Transactional
+    public List<LotAllocation> consumeFifo(List<MaterialLot> lots, BigDecimal quantity, String consumerReference) {
+        List<LotAllocation> allocations = new ArrayList<>();
+        BigDecimal remaining = quantity;
+        for (MaterialLot lot : lots) {
+            if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
+                break;
+            }
+            BigDecimal lotQty = lot.getQuantity();
+            BigDecimal taken = lotQty.min(remaining);
+            allocations.add(new LotAllocation(lot, taken));
+
+            if (lotQty.compareTo(remaining) <= 0) {
+                remaining = remaining.subtract(lotQty);
+                lot.setQuantity(BigDecimal.ZERO);
+                lot.setStatus(LotStatus.CONSUMED);
+                lot.setLocation(DISPATCHED_LOCATION_PREFIX + consumerReference);
+            } else {
+                lot.setQuantity(lotQty.subtract(remaining));
+                remaining = BigDecimal.ZERO;
+            }
+            materialLotRepository.save(lot);
+        }
+        return allocations;
+    }
+
+    // ------------------------------------------------------------------ quality control
+
+    /** Loads a lot and row-locks it so two inspections of the same lot cannot interleave. */
+    @Transactional
+    public MaterialLot getLotForUpdate(Long lotId) {
+        return materialLotRepository.findByIdForUpdate(lotId)
+                .orElseThrow(() -> new ResourceNotFoundException("MaterialLot", "id", lotId));
+    }
+
+    @Transactional
+    public void releaseAfterQc(MaterialLot lot) {
+        lot.setStatus(LotStatus.RELEASED);
+        lot.setLocation(QC_RELEASED_LOCATION);
+        materialLotRepository.save(lot);
+    }
+
+    @Transactional
+    public void rejectAfterQc(MaterialLot lot) {
+        lot.setStatus(LotStatus.REJECTED);
+        lot.setLocation(QC_REJECTED_LOCATION);
+        materialLotRepository.save(lot);
+    }
+}

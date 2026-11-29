@@ -31,4 +31,6 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
     Optional<Customer> findByGstNumber(String gstNumber);
 
     boolean existsByGstNumber(String gstNumber);
+
+    Optional<Customer> findFirstByEmailIgnoreCaseOrderByIdAsc(String email);
 }

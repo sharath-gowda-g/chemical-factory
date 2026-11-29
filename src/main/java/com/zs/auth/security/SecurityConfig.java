@@ -24,7 +24,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  * All authorization rules live in {@link #filterChain} so the whole policy can be reviewed in one place.
  * <table>
  *   <tr><th>Area</th><th>Who</th></tr>
- *   <tr><td>Static UI, Swagger, auth endpoints, product catalog</td><td>Public</td></tr>
+ *   <tr><td>Static UI, Swagger, auth endpoints, product catalog, health probes</td><td>Public</td></tr>
  *   <tr><td>{@code POST /api/v1/customer-portal/orders}</td><td>CUSTOMER</td></tr>
  *   <tr><td>{@code /api/v1/admin/**}, {@code /api/v1/system/**}</td><td>ADMIN</td></tr>
  *   <tr><td>Every other {@code /api/**} endpoint (factory operations)</td><td>MANUFACTURER</td></tr>
@@ -81,6 +81,9 @@ public class SecurityConfig {
                                 "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**",
                                 "/error"
                         ).permitAll()
+
+                        // --- Public: health probes for load balancers / orchestrators (no details exposed) ---
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 
                         // --- Public: authentication flow (register / OTP / login / me) ---
                         .requestMatchers("/api/v1/auth/**").permitAll()

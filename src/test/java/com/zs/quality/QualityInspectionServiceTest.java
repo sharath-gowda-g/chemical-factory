@@ -1,14 +1,15 @@
 package com.zs.quality;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.InspectionStatus;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.inventory.model.MaterialLot;
-import com.zs.inventory.repository.MaterialLotRepository;
+import com.zs.inventory.service.InventoryStockService;
 import com.zs.product.model.Product;
-import com.zs.product.repository.ProductRepository;
+import com.zs.product.service.ProductService;
 import com.zs.quality.dto.QualityInspectionRequest;
 import com.zs.quality.dto.QualityInspectionResponse;
 import com.zs.quality.model.QualityInspection;
@@ -30,7 +31,9 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -39,9 +42,9 @@ class QualityInspectionServiceTest {
     @Mock
     private QualityInspectionRepository qualityInspectionRepository;
     @Mock
-    private MaterialLotRepository materialLotRepository;
+    private InventoryStockService inventoryStockService;
     @Mock
-    private ProductRepository productRepository;
+    private ProductService productService;
 
     @InjectMocks
     private QualityInspectionService qualityInspectionService;
@@ -97,7 +100,7 @@ class QualityInspectionServiceTest {
     @Test
     @DisplayName("Should pass inspection, release lot, generate COA, and update available product stock")
     void createInspection_passed_releasesLotAndGeneratesCoa() {
-        when(materialLotRepository.findById(10L)).thenReturn(Optional.of(materialLot));
+        when(inventoryStockService.getLotForUpdate(10L)).thenReturn(materialLot);
         when(qualityInspectionRepository.existsByInspectionNumber("QC-1001")).thenReturn(false);
         when(qualityInspectionRepository.save(any(QualityInspection.class))).thenReturn(qualityInspection);
 
@@ -109,11 +112,10 @@ class QualityInspectionServiceTest {
         assertThat(response.getCertificateOfAnalysisNumber()).isEqualTo("COA-QC-1001");
         assertThat(response.getPhValue()).isEqualTo(new BigDecimal("0.35"));
         assertThat(response.getInspector()).isEqualTo("Dr. E. Vance");
-        assertThat(materialLot.getStatus()).isEqualTo(LotStatus.RELEASED);
-        assertThat(materialLot.getLocation()).isEqualTo("Main Chemical Warehouse Bay-1");
-        assertThat(product.getSafetyStockQuantity()).isEqualTo(new BigDecimal("900.00")); // 100 + 800
-        verify(productRepository).save(product);
-        verify(materialLotRepository).save(materialLot);
+        // Lot is released by the inventory module and its full quantity credited to the product
+        verify(inventoryStockService).releaseAfterQc(materialLot);
+        verify(productService).recordQcReleasedQuantity(product, new BigDecimal("800.00"));
+        verify(inventoryStockService, never()).rejectAfterQc(any());
         verify(qualityInspectionRepository).save(any(QualityInspection.class));
     }
 
@@ -132,7 +134,7 @@ class QualityInspectionServiceTest {
                 .build();
         failedInspection.setId(100L);
 
-        when(materialLotRepository.findById(10L)).thenReturn(Optional.of(materialLot));
+        when(inventoryStockService.getLotForUpdate(10L)).thenReturn(materialLot);
         when(qualityInspectionRepository.existsByInspectionNumber("QC-1001")).thenReturn(false);
         when(qualityInspectionRepository.save(any(QualityInspection.class))).thenReturn(failedInspection);
 
@@ -141,26 +143,29 @@ class QualityInspectionServiceTest {
         assertThat(response).isNotNull();
         assertThat(response.getStatus()).isEqualTo(InspectionStatus.FAILED);
         assertThat(response.getCertificateOfAnalysisNumber()).isNull();
-        assertThat(materialLot.getStatus()).isEqualTo(LotStatus.REJECTED);
-        assertThat(materialLot.getLocation()).isEqualTo("Hazmat Quarantine Rejection Vault");
-        verify(materialLotRepository).save(materialLot);
+        verify(inventoryStockService).rejectAfterQc(materialLot);
+        verify(inventoryStockService, never()).releaseAfterQc(any());
+        verifyNoInteractions(productService);
     }
 
     @Test
     @DisplayName("Should throw DuplicateResourceException when inspection number already exists")
     void createInspection_duplicateNumber_throwsException() {
-        when(materialLotRepository.findById(10L)).thenReturn(Optional.of(materialLot));
+        when(inventoryStockService.getLotForUpdate(10L)).thenReturn(materialLot);
         when(qualityInspectionRepository.existsByInspectionNumber("QC-1001")).thenReturn(true);
 
         assertThatThrownBy(() -> qualityInspectionService.createInspection(qcRequest))
                 .isInstanceOf(DuplicateResourceException.class)
                 .hasMessageContaining("QC-1001");
+        verify(inventoryStockService, never()).releaseAfterQc(any());
+        verifyNoInteractions(productService);
     }
 
     @Test
     @DisplayName("Should throw ResourceNotFoundException when material lot does not exist")
     void createInspection_lotNotFound_throwsException() {
-        when(materialLotRepository.findById(10L)).thenReturn(Optional.empty());
+        when(inventoryStockService.getLotForUpdate(10L))
+                .thenThrow(new ResourceNotFoundException("MaterialLot", "id", 10L));
 
         assertThatThrownBy(() -> qualityInspectionService.createInspection(qcRequest))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -181,7 +186,7 @@ class QualityInspectionServiceTest {
     @Test
     @DisplayName("Should list all quality inspections")
     void getAllInspections_success() {
-        when(qualityInspectionRepository.findAll()).thenReturn(List.of(qualityInspection));
+        when(qualityInspectionRepository.findAll(any(Sort.class))).thenReturn(List.of(qualityInspection));
 
         List<QualityInspectionResponse> responses = qualityInspectionService.getAllInspections();
 

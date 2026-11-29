@@ -3,7 +3,7 @@ package com.zs.costing;
 import com.zs.common.response.ApiResponse;
 import com.zs.costing.controller.ProfitCalculationController;
 import com.zs.costing.dto.ProfitCalculationResponse;
-import com.zs.costing.service.ProfitCalculationService;
+import com.zs.costing.service.OrderProfitAnalysisService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
 class ProfitCalculationControllerTest {
 
     @Mock
-    private ProfitCalculationService profitCalculationService;
+    private OrderProfitAnalysisService orderProfitAnalysisService;
 
     @InjectMocks
     private ProfitCalculationController profitCalculationController;
@@ -49,7 +49,7 @@ class ProfitCalculationControllerTest {
     @Test
     @DisplayName("Should retrieve sales order profit analysis by ID")
     void getSalesOrderProfitAnalysis_success() {
-        when(profitCalculationService.getProfitAnalysisBySalesOrder(10L)).thenReturn(orderAnalysisResponse);
+        when(orderProfitAnalysisService.getProfitAnalysisBySalesOrder(10L)).thenReturn(orderAnalysisResponse);
 
         ResponseEntity<ApiResponse<ProfitCalculationResponse>> result =
                 profitCalculationController.getSalesOrderProfitAnalysis(10L);
@@ -63,7 +63,7 @@ class ProfitCalculationControllerTest {
     @Test
     @DisplayName("Should list all sales order profit analyses")
     void getAllSalesOrderProfitAnalyses_success() {
-        when(profitCalculationService.getAllOrderProfitAnalyses()).thenReturn(List.of(orderAnalysisResponse));
+        when(orderProfitAnalysisService.getAllOrderProfitAnalyses()).thenReturn(List.of(orderAnalysisResponse));
 
         ResponseEntity<ApiResponse<List<ProfitCalculationResponse>>> result =
                 profitCalculationController.getAllSalesOrderProfitAnalyses();

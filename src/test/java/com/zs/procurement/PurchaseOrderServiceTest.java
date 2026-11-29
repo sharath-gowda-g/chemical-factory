@@ -1,5 +1,6 @@
 package com.zs.procurement;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.PurchaseOrderStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.DuplicateResourceException;
@@ -9,9 +10,9 @@ import com.zs.procurement.dto.PurchaseOrderResponse;
 import com.zs.procurement.model.PurchaseOrder;
 import com.zs.procurement.repository.PurchaseOrderRepository;
 import com.zs.product.model.Product;
-import com.zs.product.repository.ProductRepository;
+import com.zs.product.service.ProductService;
 import com.zs.supplier.model.Supplier;
-import com.zs.supplier.repository.SupplierRepository;
+import com.zs.supplier.service.SupplierService;
 import com.zs.procurement.service.PurchaseOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -38,9 +39,9 @@ class PurchaseOrderServiceTest {
     @Mock
     private PurchaseOrderRepository purchaseOrderRepository;
     @Mock
-    private SupplierRepository supplierRepository;
+    private SupplierService supplierService;
     @Mock
-    private ProductRepository productRepository;
+    private ProductService productService;
 
     @InjectMocks
     private PurchaseOrderService purchaseOrderService;
@@ -92,8 +93,8 @@ class PurchaseOrderServiceTest {
     @DisplayName("Should create approved purchase order with calculated totals")
     void createPurchaseOrder_success() {
         when(purchaseOrderRepository.existsByPoNumber("PO-2001")).thenReturn(false);
-        when(supplierRepository.findById(1L)).thenReturn(Optional.of(supplier));
-        when(productRepository.findById(2L)).thenReturn(Optional.of(product));
+        when(supplierService.getSupplierEntity(1L)).thenReturn(supplier);
+        when(productService.getProductEntity(2L)).thenReturn(product);
         when(purchaseOrderRepository.save(any(PurchaseOrder.class))).thenReturn(purchaseOrder);
 
         PurchaseOrderResponse response = purchaseOrderService.createPurchaseOrder(poRequest);
@@ -122,7 +123,8 @@ class PurchaseOrderServiceTest {
     @DisplayName("Should throw ResourceNotFoundException when supplier does not exist")
     void createPurchaseOrder_supplierNotFound_throwsException() {
         when(purchaseOrderRepository.existsByPoNumber("PO-2001")).thenReturn(false);
-        when(supplierRepository.findById(1L)).thenReturn(Optional.empty());
+        when(supplierService.getSupplierEntity(1L))
+                .thenThrow(new ResourceNotFoundException("Supplier", "id", 1L));
 
         assertThatThrownBy(() -> purchaseOrderService.createPurchaseOrder(poRequest))
                 .isInstanceOf(ResourceNotFoundException.class)
@@ -154,11 +156,20 @@ class PurchaseOrderServiceTest {
     @Test
     @DisplayName("Should list all purchase orders")
     void getAllPurchaseOrders_success() {
-        when(purchaseOrderRepository.findAll()).thenReturn(List.of(purchaseOrder));
+        when(purchaseOrderRepository.findAll(any(Sort.class))).thenReturn(List.of(purchaseOrder));
 
         List<PurchaseOrderResponse> responses = purchaseOrderService.getAllPurchaseOrders();
 
         assertThat(responses).hasSize(1);
         assertThat(responses.get(0).getPoNumber()).isEqualTo("PO-2001");
+    }
+
+    @Test
+    @DisplayName("Should mark purchase order RECEIVED and persist it")
+    void markReceived_setsStatusAndSaves() {
+        purchaseOrderService.markReceived(purchaseOrder);
+
+        assertThat(purchaseOrder.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
+        verify(purchaseOrderRepository).save(purchaseOrder);
     }
 }

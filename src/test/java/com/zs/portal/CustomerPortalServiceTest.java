@@ -2,11 +2,12 @@ package com.zs.portal;
 
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.customer.model.Customer;
-import com.zs.customer.repository.CustomerRepository;
+import com.zs.customer.service.CustomerService;
 import com.zs.portal.dto.CustomerOrderPortalRequest;
 import com.zs.portal.service.CustomerPortalService;
 import com.zs.product.model.Product;
-import com.zs.product.repository.ProductRepository;
+import com.zs.product.dto.ProductResponse;
+import com.zs.product.service.ProductService;
 import com.zs.sales.dto.SalesOrderRequest;
 import com.zs.sales.dto.SalesOrderResponse;
 import com.zs.sales.service.SalesOrderService;
@@ -14,13 +15,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,10 +31,10 @@ import static org.mockito.Mockito.*;
 class CustomerPortalServiceTest {
 
     @Mock
-    private CustomerRepository customerRepository;
+    private CustomerService customerService;
 
     @Mock
-    private ProductRepository productRepository;
+    private ProductService productService;
 
     @Mock
     private SalesOrderService salesOrderService;
@@ -86,28 +87,41 @@ class CustomerPortalServiceTest {
     }
 
     @Test
-    @DisplayName("Should place order for new customer and auto-register account with GSTIN")
+    @DisplayName("Should place order for new customer, delegating auto-registration by GSTIN to the customer module")
     void placePortalOrder_newCustomer_success() {
-        when(productRepository.findById(1L)).thenReturn(Optional.of(product));
-        when(customerRepository.findByGstNumber("29ABCDE1234F1Z5")).thenReturn(Optional.empty());
-        when(customerRepository.findAll()).thenReturn(List.of());
-        when(customerRepository.save(any(Customer.class))).thenReturn(customer);
+        CustomerOrderPortalRequest messyRequest = CustomerOrderPortalRequest.builder()
+                .companyName("  Apex Pharma Labs Ltd ")
+                .gstNumber(" 29abcde1234f1z5 ")
+                .email(" Procurement@ApexPharma.com ")
+                .phone("+91-9876543210")
+                .deliveryAddress("Plot 10, SEZ Bengaluru")
+                .productId(1L)
+                .quantity(new BigDecimal("500.00"))
+                .build();
+        when(productService.getProductEntity(1L)).thenReturn(product);
+        when(customerService.resolvePortalCustomer("Apex Pharma Labs Ltd", "29ABCDE1234F1Z5",
+                "procurement@apexpharma.com", "+91-9876543210", "Plot 10, SEZ Bengaluru")).thenReturn(customer);
         when(salesOrderService.createSalesOrder(any(SalesOrderRequest.class))).thenReturn(salesOrderResponse);
 
-        SalesOrderResponse response = customerPortalService.placePortalOrder(request);
+        SalesOrderResponse response = customerPortalService.placePortalOrder(messyRequest);
 
         assertThat(response).isNotNull();
         assertThat(response.getOrderNumber()).isEqualTo("SO-1001");
-        verify(customerRepository, atLeastOnce()).save(any(Customer.class));
-        verify(salesOrderService).createSalesOrder(any(SalesOrderRequest.class));
+        ArgumentCaptor<SalesOrderRequest> captor = ArgumentCaptor.forClass(SalesOrderRequest.class);
+        verify(salesOrderService).createSalesOrder(captor.capture());
+        assertThat(captor.getValue().getCustomerId()).isEqualTo(10L);
+        assertThat(captor.getValue().getProductId()).isEqualTo(1L);
+        assertThat(captor.getValue().getOrderedQuantity()).isEqualByComparingTo("500.00");
+        assertThat(captor.getValue().getUnitPrice()).isEqualByComparingTo("35.00");
+        assertThat(captor.getValue().getNotes()).contains("29ABCDE1234F1Z5");
     }
 
     @Test
     @DisplayName("Should place order for existing customer identified by GSTIN")
     void placePortalOrder_existingCustomer_success() {
-        when(productRepository.findById(1L)).thenReturn(Optional.of(product));
-        when(customerRepository.findByGstNumber("29ABCDE1234F1Z5")).thenReturn(Optional.of(customer));
-        when(customerRepository.save(any(Customer.class))).thenReturn(customer);
+        when(productService.getProductEntity(1L)).thenReturn(product);
+        when(customerService.resolvePortalCustomer("Apex Pharma Labs Ltd", "29ABCDE1234F1Z5",
+                "procurement@apexpharma.com", "+91-9876543210", "Plot 10, SEZ Bengaluru")).thenReturn(customer);
         when(salesOrderService.createSalesOrder(any(SalesOrderRequest.class))).thenReturn(salesOrderResponse);
 
         SalesOrderResponse response = customerPortalService.placePortalOrder(request);
@@ -120,9 +134,14 @@ class CustomerPortalServiceTest {
     @Test
     @DisplayName("Should get active chemical products catalog")
     void getAvailableCatalog_success() {
-        when(productRepository.findByIsActiveTrue()).thenReturn(List.of(product));
+        ProductResponse catalogItem = ProductResponse.builder()
+                .id(1L)
+                .code("CHEM-HCL-37")
+                .isActive(true)
+                .build();
+        when(productService.getActiveCatalog()).thenReturn(List.of(catalogItem));
 
-        List<Product> catalog = customerPortalService.getAvailableCatalog();
+        List<ProductResponse> catalog = customerPortalService.getAvailableCatalog();
 
         assertThat(catalog).hasSize(1);
         assertThat(catalog.get(0).getCode()).isEqualTo("CHEM-HCL-37");

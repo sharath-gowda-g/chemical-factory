@@ -2,7 +2,7 @@ package com.zs.costing.controller;
 
 import com.zs.common.response.ApiResponse;
 import com.zs.costing.dto.ProfitCalculationResponse;
-import com.zs.costing.service.ProfitCalculationService;
+import com.zs.costing.service.OrderProfitAnalysisService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +23,7 @@ import java.util.List;
 @Tag(name = "Profit & Loss Calculations", description = "Operations for sales order profit & loss analysis, multi-lot FIFO cost audit, and margin tracking")
 public class ProfitCalculationController {
 
-    private final ProfitCalculationService profitCalculationService;
+    private final OrderProfitAnalysisService orderProfitAnalysisService;
 
     /**
      * Retrieves the exact profit & loss analysis and tier breakdown for an existing sales order.
@@ -35,7 +35,7 @@ public class ProfitCalculationController {
     @Operation(summary = "Get detailed profit analysis for a sales order")
     public ResponseEntity<ApiResponse<ProfitCalculationResponse>> getSalesOrderProfitAnalysis(
             @PathVariable Long salesOrderId) {
-        ProfitCalculationResponse response = profitCalculationService.getProfitAnalysisBySalesOrder(salesOrderId);
+        ProfitCalculationResponse response = orderProfitAnalysisService.getProfitAnalysisBySalesOrder(salesOrderId);
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 
@@ -47,7 +47,7 @@ public class ProfitCalculationController {
     @GetMapping("/sales-orders")
     @Operation(summary = "List profit & loss analyses for all sales orders")
     public ResponseEntity<ApiResponse<List<ProfitCalculationResponse>>> getAllSalesOrderProfitAnalyses() {
-        List<ProfitCalculationResponse> response = profitCalculationService.getAllOrderProfitAnalyses();
+        List<ProfitCalculationResponse> response = orderProfitAnalysisService.getAllOrderProfitAnalyses();
         return ResponseEntity.ok(ApiResponse.ok(response));
     }
 }

@@ -7,6 +7,7 @@ import com.zs.supplier.dto.SupplierResponse;
 import com.zs.supplier.model.Supplier;
 import com.zs.supplier.repository.SupplierRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +20,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class SupplierService {
+
+    /** Stable, deterministic list order (oldest first) so clients see consistent ordering. */
+    private static final Sort OLDEST_FIRST = Sort.by("id");
 
     private final SupplierRepository supplierRepository;
 
@@ -83,9 +87,20 @@ public class SupplierService {
      */
     @Transactional(readOnly = true)
     public List<SupplierResponse> getAllSuppliers() {
-        return supplierRepository.findAll().stream()
+        return supplierRepository.findAll(OLDEST_FIRST).stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Loads a supplier entity for use by other modules (e.g. to reference it from a purchase order).
+     *
+     * @throws ResourceNotFoundException If supplier is not found.
+     */
+    @Transactional(readOnly = true)
+    public Supplier getSupplierEntity(Long id) {
+        return supplierRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Supplier", "id", id));
     }
 
     /**

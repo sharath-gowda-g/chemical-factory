@@ -1,15 +1,19 @@
 package com.zs.procurement;
 
+import org.springframework.data.domain.Sort;
 import com.zs.common.enums.RequirementStatus;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.inventory.service.InventoryStockService;
+import com.zs.inventory.service.StockLevel;
 import com.zs.procurement.dto.MaterialRequirementResponse;
 import com.zs.procurement.model.MaterialRequirement;
 import com.zs.procurement.repository.MaterialRequirementRepository;
 import com.zs.procurement.service.MaterialRequirementService;
 import com.zs.product.model.Product;
+import com.zs.sales.event.SalesOrderDeliveredEvent;
 import com.zs.sales.model.SalesOrder;
-import com.zs.sales.repository.SalesOrderRepository;
+import com.zs.sales.service.SalesOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,9 +38,9 @@ class MaterialRequirementServiceTest {
     @Mock
     private MaterialRequirementRepository materialRequirementRepository;
     @Mock
-    private SalesOrderRepository salesOrderRepository;
+    private SalesOrderService salesOrderService;
     @Mock
-    private com.zs.inventory.repository.MaterialLotRepository materialLotRepository;
+    private InventoryStockService inventoryStockService;
 
     @InjectMocks
     private MaterialRequirementService materialRequirementService;
@@ -79,14 +83,9 @@ class MaterialRequirementServiceTest {
     @Test
     @DisplayName("Should detect shortage and auto-raise purchase requisition when stock is insufficient")
     void calculateAndGetRequirements_withShortage() {
-        com.zs.inventory.model.MaterialLot lot = com.zs.inventory.model.MaterialLot.builder()
-                .quantity(new BigDecimal("200.00"))
-                .status(com.zs.common.enums.LotStatus.RELEASED)
-                .build();
-
-        when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
-        when(materialLotRepository.findByProductIdAndStatus(1L, com.zs.common.enums.LotStatus.RELEASED))
-                .thenReturn(List.of(lot));
+        when(salesOrderService.getSalesOrderEntity(10L)).thenReturn(salesOrder);
+        when(inventoryStockService.getStockLevel(1L))
+                .thenReturn(new StockLevel(new BigDecimal("200.00"), BigDecimal.ZERO));
         when(materialRequirementRepository.findBySalesOrderIdAndProductId(10L, 1L)).thenReturn(Optional.empty());
         when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenReturn(requirement);
 
@@ -106,11 +105,6 @@ class MaterialRequirementServiceTest {
     @Test
     @DisplayName("Should allocate stock when available stock is sufficient (zero shortage)")
     void calculateAndGetRequirements_sufficientStock_noShortage() {
-        com.zs.inventory.model.MaterialLot lot = com.zs.inventory.model.MaterialLot.builder()
-                .quantity(new BigDecimal("1500.00"))
-                .status(com.zs.common.enums.LotStatus.RELEASED)
-                .build();
-
         MaterialRequirement noShortageReq = MaterialRequirement.builder()
                 .requirementNumber("MR-SO-1001")
                 .product(product)
@@ -122,9 +116,9 @@ class MaterialRequirementServiceTest {
                 .status(RequirementStatus.STOCK_ALLOCATED)
                 .build();
 
-        when(salesOrderRepository.findById(10L)).thenReturn(Optional.of(salesOrder));
-        when(materialLotRepository.findByProductIdAndStatus(1L, com.zs.common.enums.LotStatus.RELEASED))
-                .thenReturn(List.of(lot));
+        when(salesOrderService.getSalesOrderEntity(10L)).thenReturn(salesOrder);
+        when(inventoryStockService.getStockLevel(1L))
+                .thenReturn(new StockLevel(new BigDecimal("1500.00"), BigDecimal.ZERO));
         when(materialRequirementRepository.findBySalesOrderIdAndProductId(10L, 1L)).thenReturn(Optional.empty());
         when(materialRequirementRepository.save(any(MaterialRequirement.class))).thenReturn(noShortageReq);
 
@@ -138,7 +132,8 @@ class MaterialRequirementServiceTest {
     @Test
     @DisplayName("Should throw ResourceNotFoundException when sales order is invalid")
     void calculateAndGetRequirements_invalidSalesOrderId_throwsException() {
-        when(salesOrderRepository.findById(99L)).thenReturn(Optional.empty());
+        when(salesOrderService.getSalesOrderEntity(99L))
+                .thenThrow(new ResourceNotFoundException("SalesOrder", "id", 99L));
 
         assertThatThrownBy(() -> materialRequirementService.calculateAndGetRequirementsBySalesOrder(99L))
                 .isInstanceOf(ResourceNotFoundException.class);
@@ -147,11 +142,23 @@ class MaterialRequirementServiceTest {
     @Test
     @DisplayName("Should list all material requirements")
     void getAllRequirements_success() {
-        when(materialRequirementRepository.findAll()).thenReturn(List.of(requirement));
+        when(materialRequirementRepository.findAll(any(Sort.class))).thenReturn(List.of(requirement));
 
         List<MaterialRequirementResponse> responses = materialRequirementService.getAllRequirements();
 
         assertThat(responses).hasSize(1);
         assertThat(responses.get(0).getRequirementNumber()).isEqualTo("MR-SO-1001");
+    }
+
+    @Test
+    @DisplayName("Should close the order's requirements (zero shortage, STOCK_ALLOCATED) when the order is delivered")
+    void onSalesOrderDelivered_closesRequirements() {
+        when(materialRequirementRepository.findBySalesOrderId(10L)).thenReturn(List.of(requirement));
+
+        materialRequirementService.onSalesOrderDelivered(new SalesOrderDeliveredEvent(10L, "SO-1001"));
+
+        assertThat(requirement.getShortageQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(requirement.getStatus()).isEqualTo(RequirementStatus.STOCK_ALLOCATED);
+        verify(materialRequirementRepository).save(requirement);
     }
 }

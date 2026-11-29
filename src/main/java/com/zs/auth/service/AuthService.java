@@ -6,12 +6,13 @@ import com.zs.auth.model.User;
 import com.zs.auth.repository.UserRepository;
 import com.zs.auth.security.JwtTokenProvider;
 import com.zs.common.exception.DuplicateResourceException;
+import com.zs.common.exception.InvalidRequestException;
 import com.zs.common.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -101,7 +102,7 @@ public class AuthService {
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
 
         if (Boolean.TRUE.equals(user.getIsEmailVerified())) {
-            throw new IllegalArgumentException("Account is already verified. Please sign in.");
+            throw new InvalidRequestException("Account is already verified. Please sign in.");
         }
 
         otpService.generateAndSendOtp(email, "REGISTRATION");
@@ -118,16 +119,16 @@ public class AuthService {
     public AuthResponse login(LoginRequest request) {
         String email = request.getEmail().trim().toLowerCase();
 
+        // Verify credentials first. Unknown email and wrong password both surface as the same
+        // BadCredentialsException (HTTP 401) so the endpoint cannot be used to discover accounts.
+        authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(email, request.getPassword()));
+
         User user = userRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
+                .orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
 
         if (!Boolean.TRUE.equals(user.getIsEmailVerified())) {
-            throw new IllegalArgumentException("Email address is not verified. Please verify your OTP to activate account.");
+            throw new InvalidRequestException("Email address is not verified. Please verify your OTP to activate account.");
         }
-
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(email, request.getPassword())
-        );
 
         String token = jwtTokenProvider.generateToken(user.getEmail(), user.getRole().name(), user.getFullName());
         return mapToAuthResponse(user, token);
