@@ -1,5 +1,6 @@
 package com.zs.product.dto;
 
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -39,6 +40,13 @@ public class ProductUpdateRequest {
     private BigDecimal safetyStockQuantity;
 
     private String rawMaterialsDescription;
+
+    /** HSN code for GST invoices (4 to 8 digits); unchanged when omitted. */
+    @Pattern(regexp = "^([0-9]{4,8})?$", message = "HSN code must be 4 to 8 digits")
+    private String hsnCode;
+
+    /** GST rate in percent (0, 0.25, 3, 5, 12, 18, 28); unchanged when omitted. */
+    private BigDecimal gstRate;
 
     /** Inactive products cannot be ordered and are hidden from the customer catalog. */
     @NotNull(message = "active is required")

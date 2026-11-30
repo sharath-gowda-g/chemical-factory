@@ -1351,3 +1351,252 @@ body {
         grid-column: 1 / -1;
     }
 }
+
+/* ---- GST tax invoice (admin console and customer portal) ---- */
+.modal-invoice {
+    max-width: 1040px;
+}
+
+.tax-invoice {
+    background: #fff;
+    color: #111827;
+    border: 1px solid #d1d5db;
+    border-radius: var(--radius-sm);
+    padding: 22px 24px;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    position: relative;
+}
+
+.tax-invoice strong { color: #111827; }
+
+.ti-heading {
+    text-align: center;
+    margin-bottom: 14px;
+}
+
+.ti-title {
+    font-size: 1.2rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+}
+
+.ti-subtitle,
+.ti-muted {
+    font-size: 0.7rem;
+    color: #6b7280;
+}
+
+.ti-stamp {
+    position: absolute;
+    top: 18px;
+    right: 22px;
+    padding: 4px 12px;
+    border: 2px solid currentColor;
+    border-radius: 4px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    font-size: 0.78rem;
+    transform: rotate(-6deg);
+}
+.ti-stamp-paid { color: #047857; }
+.ti-stamp-cancelled { color: #b91c1c; }
+
+.ti-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: 1px solid #9ca3af;
+}
+
+.ti-cell {
+    padding: 10px 12px;
+    border-right: 1px solid #9ca3af;
+    border-bottom: 1px solid #9ca3af;
+}
+.ti-cell:nth-child(2n) { border-right: none; }
+.ti-cell:nth-last-child(-n+2) { border-bottom: none; }
+
+.ti-label {
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #6b7280;
+    margin-bottom: 4px;
+}
+
+.ti-party {
+    font-size: 0.92rem;
+    font-weight: 700;
+}
+
+.ti-address {
+    white-space: pre-line;
+    margin-bottom: 4px;
+}
+
+.ti-key {
+    color: #4b5563;
+    font-weight: 600;
+}
+
+.ti-mono {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.76rem;
+}
+
+.ti-meta {
+    width: 100%;
+    border-collapse: collapse;
+}
+.ti-meta td {
+    padding: 2px 0;
+    vertical-align: top;
+}
+.ti-meta td:first-child {
+    color: #4b5563;
+    font-weight: 600;
+    width: 42%;
+}
+
+.ti-table-wrap {
+    overflow-x: auto;
+    margin-top: 12px;
+}
+
+.ti-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.ti-table th,
+.ti-table td {
+    border: 1px solid #9ca3af;
+    padding: 5px 6px;
+    vertical-align: top;
+    color: #111827;
+}
+.ti-table th {
+    background: #f3f4f6;
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    text-align: left;
+}
+.ti-table tfoot td {
+    background: #f9fafb;
+    font-weight: 700;
+}
+.ti-num {
+    text-align: right !important;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.ti-center { text-align: center !important; }
+
+.ti-bottom {
+    display: grid;
+    grid-template-columns: 1fr 300px;
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.ti-words {
+    font-weight: 600;
+    font-style: italic;
+}
+
+.ti-totals {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid #9ca3af;
+}
+.ti-totals td {
+    padding: 4px 8px;
+    border-bottom: 1px solid #e5e7eb;
+}
+.ti-totals tr.ti-grand td {
+    border-top: 2px solid #111827;
+    border-bottom: none;
+    font-size: 0.95rem;
+    font-weight: 700;
+    background: #f3f4f6;
+}
+
+.ti-section {
+    margin-top: 14px;
+}
+
+.ti-note {
+    margin-top: 12px;
+    padding: 8px 10px;
+    border: 1px solid #fca5a5;
+    background: #fef2f2;
+    color: #991b1b;
+    border-radius: 4px;
+}
+
+.ti-overdue { color: #b91c1c; font-weight: 600; }
+
+.ti-sign {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    margin-top: 22px;
+}
+.ti-signatory {
+    text-align: center;
+    min-width: 200px;
+    font-weight: 600;
+}
+.ti-sig-line {
+    border-top: 1px solid #111827;
+    margin: 34px 0 4px 0;
+}
+
+@media (max-width: 700px) {
+    .ti-grid,
+    .ti-bottom {
+        grid-template-columns: 1fr;
+    }
+    .ti-cell { border-right: none !important; border-bottom: 1px solid #9ca3af !important; }
+}
+
+/* Print only the open invoice (body gets .print-invoice while printing) */
+@media print {
+    @page { size: A4; margin: 12mm; }
+    body.print-invoice { background: #fff !important; }
+    body.print-invoice > *:not(.invoice-modal) { display: none !important; }
+    body.print-invoice .invoice-modal,
+    body.print-invoice .invoice-modal * { visibility: visible; }
+    body.print-invoice .invoice-modal.active {
+        position: static;
+        display: block;
+        padding: 0;
+        background: #fff;
+        backdrop-filter: none;
+        overflow: visible;
+        animation: none;
+    }
+    body.print-invoice .invoice-modal .modal-box {
+        display: block;
+        max-width: none;
+        max-height: none;
+        overflow: visible;
+        border: none;
+        box-shadow: none;
+        background: #fff;
+    }
+    body.print-invoice .invoice-modal .modal-body {
+        max-height: none;
+        overflow: visible;
+        padding: 0;
+    }
+    body.print-invoice .invoice-modal .modal-header,
+    body.print-invoice .invoice-modal .modal-footer { display: none !important; }
+    .tax-invoice { border: none; border-radius: 0; padding: 0; font-size: 9.5pt; }
+    .tax-invoice, .tax-invoice * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .ti-table-wrap { overflow: visible; }
+    .ti-table tr { page-break-inside: avoid; }
+}

@@ -14,6 +14,7 @@ Chemical-Factory stores its data in **PostgreSQL 16**. The schema is owned by **
 | `V6__order_lines_stock_history_and_cleanup.sql` | Order lines, lot allocations, stock ledger, customer accounts, numbering sequences, cleanup |
 | `V7__lot_expiry_control.sql` | `EXPIRED` lot status and movement type, expiry-after-manufacturing check, expiry index |
 | `V8__supplier_po_responses_and_partial_receipts.sql` | Supplier answers on POs (statuses `SENT`/`ACCEPTED`/`REJECTED`/`SHIPPED`/`PARTIALLY_RECEIVED`, answer and shipment columns), link from automatic POs to their sales order, several lots per PO line |
+| `V9__gst_invoices_and_payments.sql` | HSN code and GST rate on products, GST state on customers, `invoices`, `invoice_lines`, `payments`, invoice number sequence |
 
 ---
 
@@ -254,8 +255,11 @@ Common columns: all tables except the append-only ledgers (`audit_log`, `stock_m
 | `benchmark_selling_price` | Default price for customer-portal orders |
 | `safety_stock_quantity` | **Reorder level**: the minimum released stock to keep |
 | `is_active` | Inactive products cannot be ordered and are hidden from customers |
+| `hsn_code` | HSN code printed on GST invoices (4–8 digits) |
+| `gst_rate` | GST % (0, 0.25, 3, 5, 12, 18 or 28; default 18) |
 
 **`customers`**: `customer_code` (unique), `name`, `gst_number` (unique, case-insensitive),
+`state_code` (GST state, e.g. `29` Karnataka; when empty, the GSTIN's first two digits are used),
 `email`, `phone`, `address`, `is_active`.
 
 **`suppliers`**: `supplier_code` (unique), `name`, `email`, `phone`, `address`, `distance_km`
@@ -341,6 +345,42 @@ before it ships (`SENT` or `ACCEPTED`).
 **`lot_allocations`**: exact fulfilment trace: `material_lot_id`, `sales_order_line_id`,
 `quantity`, `unit_cost` (the lot's cost at dispatch), `allocated_at`.
 
+### 3.6 Billing
+
+```mermaid
+erDiagram
+    SALES_ORDERS ||--o| INVOICES : "invoiced once, on delivery"
+    CUSTOMERS ||--o{ INVOICES : billed
+    INVOICES ||--|{ INVOICE_LINES : contains
+    PRODUCTS ||--o{ INVOICE_LINES : "sold as"
+    INVOICES ||--o{ PAYMENTS : "paid by"
+```
+
+**`invoices`**: one GST tax invoice per delivered sales order (`sales_order_id` unique), issued
+automatically in the dispatch transaction.
+
+| Column | Notes |
+| :--- | :--- |
+| `invoice_number` (unique) | `INV/<financial year>/<6 digits>`, e.g. `INV/2026-27/000001` (year starts 1 April) |
+| `invoice_date`, `due_date` | Due date = invoice date + payment terms (`app.billing.payment-terms-days`, 30) |
+| `seller_*` | Snapshot of the factory's name, GSTIN, state code, address (`app.billing.*`; dummy Karnataka defaults) |
+| `buyer_*` | Snapshot of the customer's name, GSTIN, address at issue time |
+| `place_of_supply`, `supply_type` | Buyer's state code. Same state as the seller → `INTRA_STATE` (CGST + SGST); otherwise `INTER_STATE` (IGST). Enforced by a check constraint. |
+| `taxable_amount`, `cgst_amount`, `sgst_amount`, `igst_amount` | Sums of the lines |
+| `round_off`, `grand_total` | Total rounded to the rupee; the difference is shown as round-off |
+| `amount_paid`, `status` | `ISSUED` → `PARTIALLY_PAID` → `PAID`; `CANCELLED` only before any payment (`cancellation_reason`) |
+
+Snapshots mean an invoice never changes when the customer, product or factory settings change later.
+
+**`invoice_lines`**: `product_id`, `description`, `hsn_code`, `quantity`, `unit`, `unit_price`,
+`taxable_value`, `gst_rate`, and the CGST/SGST (each half the rate) or IGST amount, `line_total`.
+Each tax amount is rounded to the paisa per line.
+
+**`payments`**: `invoice_id`, `payment_date` (not before the invoice), `amount` (> 0, never more
+than outstanding: the invoice row is locked while a payment is recorded), `method`
+(`BANK_TRANSFER`, `UPI`, `CHEQUE`, `CASH`, `CARD`), `reference` (UTR / cheque no.), `notes`,
+`recorded_by`.
+
 ---
 
 ## 4. How data flows
@@ -402,6 +442,7 @@ sequenceDiagram
 | `procurement` | `purchase_orders`, `purchase_order_lines`, `material_requirements` |
 | `inventory` | `material_lots`, `stock_movements`, `lot_allocations` |
 | `quality` | `quality_inspections` |
+| `billing` | `invoices`, `invoice_lines`, `payments` |
 
 Only the owning module's repositories read or write its tables; other modules go through its
 service API. `ArchitectureTest` enforces this at build time.
@@ -426,7 +467,11 @@ service API. `ArchitectureTest` enforces this at build time.
 - One unit of measure per product; no conversions (drums, tonnes).
 - A supplier cannot short-close a line (deliver less and close it); the factory would cancel and
   re-order instead, which is only possible before shipping.
-- No tax fields yet (HSN code, GST rates) for invoicing.
+- No credit notes yet: a paid invoice cannot be reversed, and a cancelled invoice's order cannot be
+  invoiced again. No e-invoice (IRN/QR) or e-way bill integration; the seller GSTIN is a dummy.
+- Invoice numbers come from one sequence, so they never repeat but may have gaps after a rolled-back
+  delivery, and they do not restart each financial year.
+- A customer with neither a state code nor a valid GSTIN is invoiced as intra-state (a warning is logged).
 - OTP codes are stored in plain text, and expired codes are not purged automatically.
 - Lot allocations for orders delivered before V6 were reconstructed from the old location text;
   stock-movement history starts at V6 (`OPENING_BALANCE`).

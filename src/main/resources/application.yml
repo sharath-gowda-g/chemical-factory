@@ -99,6 +99,14 @@ app:
       failed-login-window: PT15M
   # Public address of this application, used in links inside emails.
   base-url: ${APP_BASE_URL:http://localhost:8080}
+  billing:
+    # The factory as seller on GST invoices. DEFAULTS ARE A DUMMY KARNATAKA REGISTRATION (state code 29):
+    # set your real legal name, GSTIN and address before issuing real invoices.
+    seller-name: ${BILLING_SELLER_NAME:Chemical Factory Pvt. Ltd. (DEMO)}
+    seller-gstin: ${BILLING_SELLER_GSTIN:29AAACC1234F1Z5}
+    seller-state-code: ${BILLING_SELLER_STATE_CODE:29}
+    seller-address: ${BILLING_SELLER_ADDRESS:Plot 12, KIADB Industrial Area, Peenya, Bengaluru, Karnataka 560058}
+    payment-terms-days: ${BILLING_PAYMENT_TERMS_DAYS:30}
   procurement:
     # Purchasing team mailbox: told when suppliers accept, ship or reject orders. Blank = log only.
     notify-email: ${PROCUREMENT_NOTIFY_EMAIL:}

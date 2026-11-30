@@ -1,5 +1,6 @@
 package com.zs.customer.service;
 
+import com.zs.common.tax.GstStates;
 import com.zs.customer.dto.CustomerUpdateRequest;
 import com.zs.audit.Audited;
 import com.zs.common.exception.DuplicateResourceException;
@@ -46,6 +47,7 @@ public class CustomerService {
                 .customerCode(request.getCustomerCode().trim().toUpperCase())
                 .name(request.getName().trim())
                 .gstNumber(request.getGstNumber() != null ? request.getGstNumber().trim().toUpperCase() : null)
+                .stateCode(GstStates.require(request.getStateCode()))
                 .email(request.getEmail())
                 .phone(request.getPhone())
                 .address(request.getAddress())
@@ -108,6 +110,7 @@ public class CustomerService {
         customer.setName(request.getName().trim());
         customer.setGstNumber(request.getGstNumber() != null && !request.getGstNumber().isBlank()
                 ? request.getGstNumber().trim().toUpperCase() : null);
+        customer.setStateCode(GstStates.require(request.getStateCode()));
         customer.setEmail(request.getEmail());
         customer.setPhone(request.getPhone());
         customer.setAddress(request.getAddress());
@@ -188,6 +191,8 @@ public class CustomerService {
                 .customerCode(c.getCustomerCode())
                 .name(c.getName())
                 .gstNumber(c.getGstNumber())
+                .stateCode(c.gstStateCode())
+                .stateName(GstStates.nameOf(c.gstStateCode()))
                 .email(c.getEmail())
                 .phone(c.getPhone())
                 .address(c.getAddress())

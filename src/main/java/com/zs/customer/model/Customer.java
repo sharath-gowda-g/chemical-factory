@@ -1,5 +1,6 @@
 package com.zs.customer.model;
 
+import com.zs.common.tax.GstStates;
 import com.zs.common.model.BaseEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -29,6 +30,10 @@ public class Customer extends BaseEntity {
     @Column(name = "gst_number", length = 50)
     private String gstNumber;
 
+    /** GST state code (2 digits, e.g. 29 = Karnataka). Set explicitly or taken from the GSTIN. */
+    @Column(name = "state_code", length = 2)
+    private String stateCode;
+
     @Column(name = "email", length = 100)
     private String email;
 
@@ -40,4 +45,15 @@ public class Customer extends BaseEntity {
     @Builder.Default
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
+
+    /**
+     * The state the customer is registered in for GST (decides CGST+SGST versus IGST): the explicit
+     * state code if set, otherwise the first two digits of a valid GSTIN; null if unknown.
+     */
+    public String gstStateCode() {
+        if (stateCode != null && !stateCode.isBlank()) {
+            return stateCode;
+        }
+        return GstStates.stateCodeOfGstin(gstNumber);
+    }
 }

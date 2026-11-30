@@ -812,6 +812,107 @@ class ApiEndToEndContractTest {
         assertThat(audit.get("content").findValuesAsText("entityId")).contains(String.valueOf(first.get("id").asLong()));
     }
 
+    @Test
+    @DisplayName("GST invoices: issued on delivery, CGST+SGST in Karnataka vs IGST elsewhere, payments, outstanding, customer portal")
+    void gstInvoicesAndPayments() throws Exception {
+        // Product with HSN code at 18%; bad HSN codes and non-GST rates are refused.
+        perform(post(API + "/products"), adminToken, Map.of("code", "E2E-GSTX-" + runId, "name", "X", "hsnCode", "12ab"))
+                .andExpect(status().isBadRequest());
+        perform(post(API + "/products"), adminToken, Map.of("code", "E2E-GSTY-" + runId, "name", "Y", "gstRate", 17))
+                .andExpect(status().isBadRequest());
+        long productId = id(adminPost("/products", Map.of("code", "E2E-GST-" + runId, "name", "Sulphuric Acid E2E",
+                "rawMaterialCost", 20, "productionCost", 5, "hsnCode", "28070010", "gstRate", 18), 201));
+        long supplierId = supplier("GST", "5");
+        addToCatalog(supplierId, productId, "20", "100000");
+
+        // Karnataka customer (state from GSTIN) and a Maharashtra customer (explicit state code).
+        long local = id(adminPost("/customers", Map.of("customerCode", "E2E-KA-" + runId, "name", "Bengaluru Pharma",
+                "gstNumber", "29AABCB1234C1Z5", "address", "Whitefield, Bengaluru"), 201));
+        long remote = id(adminPost("/customers", Map.of("customerCode", "E2E-MH-" + runId, "name", "Pune Paints",
+                "stateCode", "27"), 201));
+        perform(post(API + "/customers"), adminToken, Map.of("customerCode", "E2E-XX-" + runId, "name", "Bad",
+                "stateCode", "99")).andExpect(status().isBadRequest());
+        JsonNode localCustomer = data(adminGet("/customers/" + local, 200));
+        assertThat(localCustomer.get("stateCode").asText()).isEqualTo("29");
+        assertThat(localCustomer.get("stateName").asText()).isEqualTo("Karnataka");
+
+        receiveAndRelease(supplierId, productId, 300, LocalDate.now().plusYears(1));
+        long soLocal = id(adminPost("/sales-orders", Map.of("customerId", local, "productId", productId,
+                "orderedQuantity", 100, "unitPrice", 33.33), 201));
+        long soRemote = id(adminPost("/sales-orders", Map.of("customerId", remote, "productId", productId,
+                "orderedQuantity", 100, "unitPrice", 50), 201));
+        // Not delivered yet: no invoice, and none can be issued.
+        perform(get(API + "/invoices/sales-order/" + soLocal), adminToken, null).andExpect(status().isNotFound());
+        error(adminPostRaw("/invoices/sales-order/" + soLocal, null).andExpect(status().isConflict()));
+
+        adminPost("/sales-orders/" + soLocal + "/deliver", null, 200);
+        adminPost("/sales-orders/" + soRemote + "/deliver", null, 200);
+
+        // Intra-state: 100 x 33.33 = 3333.00 taxable; CGST 9% = 299.97, SGST 299.97; 3932.94 -> 3933 (+0.06).
+        JsonNode inv = data(adminGet("/invoices/sales-order/" + soLocal, 200));
+        assertThat(inv.get("invoiceNumber").asText()).matches("INV/\\d{4}-\\d{2}/\\d{6}");
+        assertThat(inv.get("supplyType").asText()).isEqualTo("INTRA_STATE");
+        assertThat(inv.get("sellerGstin").asText()).isEqualTo("29AAACC1234F1Z5");
+        assertThat(inv.get("placeOfSupplyName").asText()).isEqualTo("Karnataka");
+        assertThat(inv.get("buyerGstin").asText()).isEqualTo("29AABCB1234C1Z5");
+        assertMoney(inv, "taxableAmount", "3333.00");
+        assertMoney(inv, "cgstAmount", "299.97");
+        assertMoney(inv, "sgstAmount", "299.97");
+        assertMoney(inv, "igstAmount", "0");
+        assertMoney(inv, "roundOff", "0.06");
+        assertMoney(inv, "grandTotal", "3933");
+        assertThat(inv.get("amountInWords").asText()).isEqualTo("Rupees Three Thousand Nine Hundred Thirty Three Only");
+        assertThat(inv.get("lines").get(0).get("hsnCode").asText()).isEqualTo("28070010");
+        assertThat(inv.get("status").asText()).isEqualTo("ISSUED");
+        assertThat(LocalDate.parse(inv.get("dueDate").asText())).isEqualTo(LocalDate.parse(inv.get("invoiceDate").asText()).plusDays(30));
+        error(adminPostRaw("/invoices/sales-order/" + soLocal, null).andExpect(status().isConflict()));
+
+        // Inter-state: IGST 18% of 5000 = 900.
+        JsonNode inter = data(adminGet("/invoices/sales-order/" + soRemote, 200));
+        assertThat(inter.get("supplyType").asText()).isEqualTo("INTER_STATE");
+        assertMoney(inter, "igstAmount", "900.00");
+        assertMoney(inter, "cgstAmount", "0");
+        assertMoney(inter, "grandTotal", "5900");
+
+        // Payments: part, too much, rest.
+        long invId = inv.get("id").asLong();
+        JsonNode part = data(adminPost("/invoices/" + invId + "/payments", Map.of("amount", 1000, "method", "UPI",
+                "reference", "UPI-123"), 201));
+        assertThat(part.get("status").asText()).isEqualTo("PARTIALLY_PAID");
+        assertMoney(part, "outstandingAmount", "2933");
+        error(adminPostRaw("/invoices/" + invId + "/payments", Map.of("amount", 3000, "method", "UPI"))
+                .andExpect(status().isConflict()));
+        perform(post(API + "/invoices/" + invId + "/payments"), adminToken, Map.of("amount", 10, "method", "BITCOIN"))
+                .andExpect(status().isBadRequest());
+
+        // Outstanding report includes both customers before the rest is paid.
+        JsonNode report = data(adminGet("/invoices/outstanding", 200));
+        assertThat(report.get("customers").findValuesAsText("customerCode")).contains("E2E-KA-" + runId, "E2E-MH-" + runId);
+
+        JsonNode paid = data(adminPost("/invoices/" + invId + "/payments", Map.of("amount", 2933, "method", "BANK_TRANSFER"), 201));
+        assertThat(paid.get("status").asText()).isEqualTo("PAID");
+        assertThat(paid.get("payments")).hasSize(2);
+        assertThat(paid.get("payments").get(0).get("recordedBy").asText()).isEqualTo("admin@chemicalfactory.com");
+        error(perform(post(API + "/invoices/" + invId + "/cancel"), adminToken, Map.of("reason", "x")).andExpect(status().isConflict()));
+        assertThat(data(adminGet("/invoices/outstanding", 200)).get("customers").findValuesAsText("customerCode"))
+                .doesNotContain("E2E-KA-" + runId);
+
+        // The unpaid inter-state invoice can be cancelled.
+        JsonNode cancelled = data(perform(post(API + "/invoices/" + inter.get("id").asLong() + "/cancel"), adminToken,
+                Map.of("reason", "Wrong price")).andExpect(status().isOk()));
+        assertThat(cancelled.get("status").asText()).isEqualTo("CANCELLED");
+        assertMoney(cancelled, "outstandingAmount", "0");
+
+        // Customer portal: a customer sees only its own invoices.
+        String email = "gst-" + runId + "@customer.test";
+        adminPost("/admin/users", Map.of("email", email, "password", "Customer@1234", "fullName", "Buyer",
+                "role", "ROLE_CUSTOMER"), 201);
+        String customerToken = loginAs(email, "Customer@1234");
+        assertThat(data(perform(get(API + "/customer-portal/invoices"), customerToken, null).andExpect(status().isOk()))).isEmpty();
+        perform(get(API + "/customer-portal/invoices/" + invId), customerToken, null).andExpect(status().isNotFound());
+        perform(get(API + "/invoices"), customerToken, null).andExpect(status().isForbidden());
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** Records the supplier's acceptance (as staff would after a phone call) so goods can be received. */
