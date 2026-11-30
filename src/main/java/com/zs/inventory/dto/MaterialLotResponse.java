@@ -30,6 +30,8 @@ public class MaterialLotResponse {
     private LocalDateTime createdAt;
     private Long purchaseOrderLineId;
     private String poNumber;
+    /** Set for lots made in the factory. */
+    private Long productionBatchId;
     private LocalDate manufacturingDate;
     private LocalDate expiryDate;
 }

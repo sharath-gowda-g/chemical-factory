@@ -1,5 +1,6 @@
 package com.zs.product.dto;
 
+import com.zs.common.enums.ProductType;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -40,6 +41,9 @@ public class ProductUpdateRequest {
     private BigDecimal safetyStockQuantity;
 
     private String rawMaterialsDescription;
+
+    /** RAW_MATERIAL, FINISHED or BOTH; unchanged when omitted. */
+    private ProductType productType;
 
     /** HSN code for GST invoices (4 to 8 digits); unchanged when omitted. */
     @Pattern(regexp = "^([0-9]{4,8})?$", message = "HSN code must be 4 to 8 digits")

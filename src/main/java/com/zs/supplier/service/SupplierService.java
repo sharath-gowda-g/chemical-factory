@@ -167,6 +167,9 @@ public class SupplierService {
     public SupplierProductResponse saveCatalogEntry(Long supplierId, Long productId, SupplierProductRequest request) {
         Supplier supplier = getSupplierEntity(supplierId);
         Product product = productService.getProductEntity(productId);
+        if (!product.getProductType().canBePurchased()) {
+            throw new InvalidRequestException("Product " + product.getCode() + " is made in the factory (FINISHED) and cannot be bought from suppliers.");
+        }
         SupplierProduct entry = supplierProductRepository.findBySupplierIdAndProductId(supplierId, productId)
                 .orElseGet(() -> SupplierProduct.builder().supplier(supplier).product(product).build());
         entry.setUnitPrice(request.getUnitPrice());
@@ -199,6 +202,7 @@ public class SupplierService {
     public List<SupplierProduct> getOfferEntitiesForProduct(Long productId) {
         return supplierProductRepository.findByProductId(productId).stream()
                 .filter(sp -> Boolean.TRUE.equals(sp.getSupplier().getIsActive()))
+                .filter(sp -> sp.getProduct().getProductType().canBePurchased())
                 .sorted(SOURCING_PREFERENCE)
                 .collect(Collectors.toList());
     }
@@ -224,6 +228,9 @@ public class SupplierService {
         }
         if (!Boolean.TRUE.equals(offer.getProduct().getIsActive())) {
             throw new InvalidRequestException("Product " + offer.getProduct().getCode() + " is inactive.");
+        }
+        if (!offer.getProduct().getProductType().canBePurchased()) {
+            throw new InvalidRequestException("Product " + offer.getProduct().getCode() + " is made in the factory and is not bought.");
         }
         if (quantity.compareTo(offer.getMaxSupplyQuantity()) > 0) {
             throw new InvalidRequestException(String.format(

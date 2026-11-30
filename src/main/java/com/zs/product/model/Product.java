@@ -1,5 +1,6 @@
 package com.zs.product.model;
 
+import com.zs.common.enums.ProductType;
 import com.zs.common.enums.UnitOfMeasure;
 import com.zs.common.model.BaseEntity;
 import jakarta.persistence.Column;
@@ -61,6 +62,12 @@ public class Product extends BaseEntity {
     @Builder.Default
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
+
+    /** Bought (RAW_MATERIAL), made and sold (FINISHED), or both. */
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    @Column(name = "product_type", nullable = false, length = 20)
+    private ProductType productType = ProductType.BOTH;
 
     /** HSN code printed on GST invoices (4 to 8 digits). */
     @Column(name = "hsn_code", length = 8)

@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Chemical Factory — Operations & Manufacturing Console</title>
-    <link rel="stylesheet" href="css/style.css?v=43">
+    <link rel="stylesheet" href="css/style.css?v=44">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -34,6 +34,9 @@
                 </button>
                 <button class="nav-item" data-tab="products">
                     <span>Production & Costing</span>
+                </button>
+                <button class="nav-item" data-tab="production">
+                    <span>Production & Recipes</span>
                 </button>
                 <button class="nav-item" data-tab="partners">
                     <span>Customers & Suppliers</span>
@@ -309,6 +312,109 @@
                             </thead>
                             <tbody>
                                 <tr><td colspan="11" class="text-center text-muted">No chemical products registered.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 2b: PRODUCTION BATCHES & RECIPES -->
+            <section id="tab-production" class="tab-pane">
+                <div class="kpi-grid">
+                    <div class="kpi-card" style="cursor: default;">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Batches Planned</span>
+                            <span class="kpi-value" id="kpiPbPlanned">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" style="cursor: default;">
+                        <div class="kpi-data">
+                            <span class="kpi-label">In Progress</span>
+                            <span class="kpi-value" id="kpiPbInProgress">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" style="cursor: default;">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Completed This Month</span>
+                            <span class="kpi-value" id="kpiPbCompletedMonth">0</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" style="cursor: default;">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Average Yield</span>
+                            <span class="kpi-value" id="kpiPbAvgYield">—</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card mb-20">
+                    <div class="card-header">
+                        <div>
+                            <h3>Production Batches</h3>
+                            <p class="section-subtitle">Plan a batch from a recipe, start it to issue raw materials from released stock, then record the actual output (the output lot goes to QC quarantine)</p>
+                        </div>
+                        <div class="header-actions">
+                            <div class="search-box">
+                                <input type="text" id="searchBatches" placeholder="Search batch, product or lot...">
+                            </div>
+                            <div class="btn-group">
+                                <button class="btn btn-outline btn-sm active batch-filter" data-filter="ALL">All</button>
+                                <button class="btn btn-outline btn-sm batch-filter" data-filter="PLANNED">Planned</button>
+                                <button class="btn btn-outline btn-sm batch-filter" data-filter="IN_PROGRESS">In Progress</button>
+                                <button class="btn btn-outline btn-sm batch-filter" data-filter="COMPLETED">Completed</button>
+                                <button class="btn btn-outline btn-sm batch-filter" data-filter="FAILED">Failed</button>
+                                <button class="btn btn-outline btn-sm batch-filter" data-filter="CANCELLED">Cancelled</button>
+                            </div>
+                            <button class="btn btn-primary" id="btnOpenPlanBatch">+ Plan Batch</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="productionBatchesTable">
+                            <thead>
+                                <tr>
+                                    <th>Batch #</th>
+                                    <th>Product</th>
+                                    <th>Planned Qty</th>
+                                    <th>Actual Qty</th>
+                                    <th>Status</th>
+                                    <th>Yield</th>
+                                    <th>Unit Cost (₹)</th>
+                                    <th>Planned Date</th>
+                                    <th>Source</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="10" class="text-center text-muted">No production batches yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Recipes (Bill of Materials)</h3>
+                            <p class="section-subtitle">Raw materials needed per run of each finished product; saving a recipe updates the product's raw material cost</p>
+                        </div>
+                        <div class="header-actions">
+                            <button class="btn btn-primary" id="btnOpenRecipeModal">+ New Recipe</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="recipesTable">
+                            <thead>
+                                <tr>
+                                    <th>Product</th>
+                                    <th>Output per Run</th>
+                                    <th>Ingredients</th>
+                                    <th>Material Cost / Unit (₹)</th>
+                                    <th>Updated</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="6" class="text-center text-muted">No recipes defined yet.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -804,6 +910,14 @@
                     <div class="form-group">
                         <label>Chemical Product Name <span class="required">*</span></label>
                         <input type="text" id="prodName" placeholder="e.g. Hydrochloric Acid 37% (Industrial Grade)" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="prodType">Type</label>
+                        <select id="prodType">
+                            <option value="BOTH" selected>Both (bought and sold; can be made or used in recipes)</option>
+                            <option value="RAW_MATERIAL">Raw material (bought, used in recipes, not sold)</option>
+                            <option value="FINISHED">Finished (made from a recipe and sold, not bought)</option>
+                        </select>
                     </div>
                     <div class="form-row">
                         <div class="form-group flex-1">
@@ -1572,6 +1686,165 @@
         </div>
     </div>
 
+    <!-- MODAL: PLAN PRODUCTION BATCH -->
+    <div id="modalPlanBatch" class="modal-overlay">
+        <div class="modal-box modal-lg">
+            <div class="modal-header">
+                <h3>Plan Production Batch</h3>
+                <button class="btn-close" onclick="app.closeModal('modalPlanBatch')">&times;</button>
+            </div>
+            <form id="formPlanBatch">
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label for="pbProductId">Product (with a recipe) <span class="required">*</span></label>
+                        <select id="pbProductId" required></select>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label for="pbQuantity">Quantity to Produce <span class="required">*</span> <span class="text-muted" id="pbQuantityUnit"></span></label>
+                            <input type="number" id="pbQuantity" min="0.0001" step="any" required>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label for="pbPlannedDate">Planned Date <span class="text-muted">(default today)</span></label>
+                            <input type="date" id="pbPlannedDate">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="pbNotes">Notes (optional)</label>
+                        <textarea id="pbNotes" rows="2" maxlength="500"></textarea>
+                    </div>
+                    <h4 class="modal-section-title">Raw Materials Required</h4>
+                    <div class="table-responsive">
+                        <table class="data-table" id="pbRequirementTable">
+                            <thead>
+                                <tr>
+                                    <th>Ingredient</th>
+                                    <th>Per Recipe Run</th>
+                                    <th>Required</th>
+                                    <th>Released Stock</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <small class="form-hint" id="pbRequirementHint"></small>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalPlanBatch')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="btnPlanBatchSubmit">Plan Batch</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: COMPLETE PRODUCTION BATCH (record actual output) -->
+    <div id="modalCompleteBatch" class="modal-overlay" style="z-index: 1100;">
+        <div class="modal-box" style="max-width: 520px;">
+            <div class="modal-header">
+                <h3 id="completeBatchTitle">Complete Batch</h3>
+                <button class="btn-close" onclick="app.closeModal('modalCompleteBatch')">&times;</button>
+            </div>
+            <form id="formCompleteBatch">
+                <div class="modal-body">
+                    <p id="completeBatchSummary" style="margin: 0 0 14px 0; font-size: 0.9rem; line-height: 1.5; color: var(--text-primary);"></p>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label for="cbActualQty">Actual Good Output <span class="required">*</span> <span class="text-muted" id="cbActualUnit"></span></label>
+                            <input type="number" id="cbActualQty" min="0" step="any" required>
+                            <small class="form-hint">Enter 0 if the batch failed (no output lot is made).</small>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label for="cbExpiryDate">Output Lot Expiry (optional)</label>
+                            <input type="date" id="cbExpiryDate">
+                        </div>
+                    </div>
+                    <div class="order-summary-box" id="completeBatchPreview">
+                        <div class="summary-line"><span>Yield:</span><strong id="cbYield">—</strong></div>
+                        <div class="summary-line text-muted"><span>Waste / Loss:</span><span id="cbWaste">—</span></div>
+                        <div class="summary-line summary-profit"><span>Result:</span><strong id="cbOutcome">—</strong></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalCompleteBatch')">Back</button>
+                    <button type="submit" class="btn btn-primary" id="btnCompleteBatchSubmit">Complete Batch</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: PRODUCTION BATCH DETAIL (components, lots issued, costs) -->
+    <div id="modalBatchDetail" class="modal-overlay">
+        <div class="modal-box modal-xl">
+            <div class="modal-header">
+                <h3 id="batchDetailTitle">Production Batch</h3>
+                <button class="btn-close" onclick="app.closeModal('modalBatchDetail')">&times;</button>
+            </div>
+            <div class="modal-body" id="batchDetailBody"></div>
+            <div class="modal-footer" id="batchDetailFooter">
+                <button type="button" class="btn btn-primary" onclick="app.closeModal('modalBatchDetail')">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: CREATE / EDIT RECIPE -->
+    <div id="modalRecipe" class="modal-overlay">
+        <div class="modal-box modal-xl">
+            <div class="modal-header">
+                <h3 id="recipeModalTitle">New Recipe</h3>
+                <button class="btn-close" onclick="app.closeModal('modalRecipe')">&times;</button>
+            </div>
+            <form id="formRecipe">
+                <div class="modal-body">
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label for="recipeProductId">Finished Product <span class="required">*</span></label>
+                            <select id="recipeProductId" required></select>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label for="recipeOutputQty">Output per Run <span class="required">*</span> <span class="text-muted" id="recipeOutputUnit"></span></label>
+                            <input type="number" id="recipeOutputQty" min="0.0001" step="any" value="100" required>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Ingredients <span class="required">*</span> <span class="text-muted">(raw materials, each at most once)</span></label>
+                        <div class="recipe-lines-head">
+                            <span>Raw Material</span><span>Quantity per Run</span><span>Unit</span><span></span>
+                        </div>
+                        <div id="recipeLinesContainer" class="order-lines"></div>
+                        <div class="order-lines-footer">
+                            <button type="button" class="btn btn-outline btn-sm" id="btnRecipeAddLine">+ Add ingredient</button>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="recipeNotes">Notes (optional)</label>
+                        <textarea id="recipeNotes" rows="2" maxlength="500" placeholder="e.g. Charge water first, add acid slowly under cooling"></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalRecipe')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="btnRecipeSubmit">Save Recipe</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: CONFIRM RECIPE DELETION -->
+    <div id="modalDeleteRecipe" class="modal-overlay">
+        <div class="modal-box" style="max-width: 460px;">
+            <div class="modal-header">
+                <h3>Delete Recipe</h3>
+                <button class="btn-close" onclick="app.closeModal('modalDeleteRecipe')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="deleteRecipeText" style="margin: 0; font-size: 0.9rem; line-height: 1.5; color: var(--text-primary);"></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalDeleteRecipe')">Keep Recipe</button>
+                <button type="button" class="btn btn-danger" id="btnDeleteRecipeConfirm" onclick="app.confirmDeleteRecipe()">Delete Recipe</button>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: CANCEL SALES ORDER / PURCHASE ORDER / INVOICE (shared) -->
     <div id="modalCancelOrder" class="modal-overlay">
         <div class="modal-box" style="max-width: 500px;">
@@ -1652,6 +1925,6 @@
     </div>
 
     <script src="js/account.js?v=1"></script>
-    <script src="js/app.js?v=30"></script>
+    <script src="js/app.js?v=31"></script>
 </body>
 </html>

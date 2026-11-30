@@ -48,6 +48,10 @@ public class MaterialLot extends BaseEntity {
     @JoinColumn(name = "purchase_order_line_id")
     private PurchaseOrderLine purchaseOrderLine;
 
+    /** The production batch that made this lot (null for purchased lots). */
+    @Column(name = "production_batch_id")
+    private Long productionBatchId;
+
     @Column(name = "quantity", nullable = false, precision = 15, scale = 4)
     private BigDecimal quantity;
 
@@ -96,6 +100,26 @@ public class MaterialLot extends BaseEntity {
     // ------------------------------------------------------------------ lifecycle
     // A lot changes state only through these actions, each of which checks its own rule:
     // QUARANTINE -> RELEASED | REJECTED | EXPIRED,  RELEASED -> CONSUMED | EXPIRED.
+
+    /** A new lot made by a production batch: starts in quarantine, awaiting QC like any received lot. */
+    public static MaterialLot produce(String lotNumber, Product product, Long productionBatchId, BigDecimal quantity,
+                                      BigDecimal unitCost, LocalDate manufacturingDate, LocalDate expiryDate) {
+        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessRuleViolationException("A produced lot must have a positive quantity.");
+        }
+        return MaterialLot.builder()
+                .lotNumber(lotNumber)
+                .product(product)
+                .productionBatchId(productionBatchId)
+                .quantity(quantity)
+                .unitCost(unitCost)
+                .unit(product.getUnitOfMeasure())
+                .status(LotStatus.QUARANTINE)
+                .location(QUARANTINE_LOCATION)
+                .manufacturingDate(manufacturingDate)
+                .expiryDate(expiryDate)
+                .build();
+    }
 
     /** A new lot received from a purchase order line: starts in quarantine, awaiting QC. */
     public static MaterialLot receive(String lotNumber, Product product, PurchaseOrderLine line, BigDecimal quantity,

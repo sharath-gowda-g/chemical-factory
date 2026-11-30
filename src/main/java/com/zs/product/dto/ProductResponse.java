@@ -1,5 +1,6 @@
 package com.zs.product.dto;
 
+import com.zs.common.enums.ProductType;
 import com.zs.common.enums.UnitOfMeasure;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -27,6 +28,7 @@ public class ProductResponse {
     private BigDecimal standardCost;
     private BigDecimal benchmarkSellingPrice;
     private String rawMaterialsDescription;
+    private ProductType productType;
     private String hsnCode;
     private BigDecimal gstRate;
     private BigDecimal availableStock;

@@ -150,6 +150,7 @@ public class InventoryService {
                 .createdAt(lot.getCreatedAt())
                 .purchaseOrderLineId(lot.getPurchaseOrderLine() != null ? lot.getPurchaseOrderLine().getId() : null)
                 .poNumber(lot.getPurchaseOrderLine() != null ? lot.getPurchaseOrderLine().getPurchaseOrder().getPoNumber() : null)
+                .productionBatchId(lot.getProductionBatchId())
                 .manufacturingDate(lot.getManufacturingDate())
                 .expiryDate(lot.getExpiryDate())
                 .build();

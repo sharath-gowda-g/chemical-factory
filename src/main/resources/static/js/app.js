@@ -21,6 +21,7 @@ const ENTITY_FORMS = {
             prodRawMatCost: p.rawMaterialCost, prodProdCost: p.productionCost,
             prodBenchmarkPrice: p.benchmarkSellingPrice, prodRawMaterialsDesc: p.rawMaterialsDescription,
             prodHsnCode: p.hsnCode,
+            prodType: p.productType || 'BOTH',
             prodGstRate: p.gstRate != null ? String(Number(p.gstRate)) : '18'
         })
     },
@@ -65,6 +66,16 @@ class ChemicalFactoryApp {
         this.costingAnalyses = [];
         this.invoices = [];
         this.outstandingReport = null;
+        this.recipes = [];
+        this.productionBatches = [];
+        this.currentBatchFilter = 'ALL';
+        // Recipe editor: product id of the recipe being edited (null = new recipe)
+        this.editingRecipeProductId = null;
+        // Batch targeted by the "Complete batch" modal, recipe targeted by the delete confirmation
+        this.completeBatchId = null;
+        this.deleteRecipeProductId = null;
+        // Batch shown in the detail modal (refreshed after actions taken from it)
+        this.batchDetailId = null;
         this.currentLotFilter = 'ALL';
         this.currentInvoiceFilter = 'ALL';
         // Invoice shown in the tax-invoice modal ({ invoice } or { salesOrderId } when none is issued yet)
@@ -101,7 +112,8 @@ class ChemicalFactoryApp {
             po: '',
             lots: '',
             qc: '',
-            invoices: ''
+            invoices: '',
+            batches: ''
         };
 
         // Auto Refresh
@@ -203,7 +215,44 @@ class ChemicalFactoryApp {
             });
         });
 
+        // Production batch status filter buttons
+        document.querySelectorAll('.batch-filter').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.batch-filter').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                this.currentBatchFilter = btn.dataset.filter;
+                this.renderProductionBatches();
+            });
+        });
+
+        // Production: plan / complete batches, recipe editor
+        document.getElementById('btnOpenPlanBatch')?.addEventListener('click', () => this.openPlanBatchModal());
+        document.getElementById('btnOpenRecipeModal')?.addEventListener('click', () => this.openRecipeModal());
+        document.getElementById('formPlanBatch')?.addEventListener('submit', (e) => this.handlePlanBatchSubmit(e));
+        document.getElementById('pbProductId')?.addEventListener('change', () => this.onPlanBatchProductChange());
+        document.getElementById('pbQuantity')?.addEventListener('input', () => this.updatePlanBatchPreview());
+        document.getElementById('formCompleteBatch')?.addEventListener('submit', (e) => this.handleCompleteBatchSubmit(e));
+        document.getElementById('cbActualQty')?.addEventListener('input', () => this.updateCompleteBatchPreview());
+        document.getElementById('formRecipe')?.addEventListener('submit', (e) => this.handleRecipeSubmit(e));
+        document.getElementById('recipeProductId')?.addEventListener('change', () => {
+            this.updateRecipeOutputUnit();
+            this.refreshRecipeLineOptions();
+        });
+        document.getElementById('btnRecipeAddLine')?.addEventListener('click', () => this.addRecipeLine());
+        const recipeLines = document.getElementById('recipeLinesContainer');
+        recipeLines?.addEventListener('change', (e) => {
+            if (e.target.classList.contains('recipe-line-product')) this.refreshRecipeLineOptions();
+        });
+        recipeLines?.addEventListener('click', (e) => {
+            const btn = e.target.closest('.btn-line-remove');
+            if (btn) this.removeRecipeLine(btn.closest('.recipe-line-row'));
+        });
+
         // Search Inputs
+        document.getElementById('searchBatches')?.addEventListener('input', (e) => {
+            this.searchTerm.batches = e.target.value.toLowerCase().trim();
+            this.renderProductionBatches();
+        });
         document.getElementById('searchProducts')?.addEventListener('input', (e) => {
             this.searchTerm.products = e.target.value.toLowerCase().trim();
             this.renderProducts();
@@ -371,6 +420,7 @@ class ChemicalFactoryApp {
         const titles = {
             dashboard: ['Operations Dashboard', 'Monitor chemical manufacturing flow, shortage alerts, and quality compliance'],
             products: ['Chemical Products & Raw Materials', 'Manage chemical SKU catalog, safety thresholds, and active formulas'],
+            production: ['Production Batches & Recipes', 'Plan and run production batches from recipes, trace raw material lots and track yield and unit cost'],
             partners: ['Customer & Supplier Registry', 'Accounts placing chemical demand and certified raw material vendors'],
             sales: ['Customer Sales Orders (Demand Intake)', 'Track sales contracts triggering MRP calculations and production'],
             invoices: ['GST Invoices & Payments', 'Tax invoices for delivered orders, customer payments and receivables ageing'],
@@ -494,7 +544,7 @@ class ChemicalFactoryApp {
     // --- Load All Data ---
     async loadAllData(silent = false) {
         try {
-            const [products, customers, suppliers, salesOrders, purchaseOrders, lots, qc, mrp, costing, invoices, outstanding] = await Promise.allSettled([
+            const [products, customers, suppliers, salesOrders, purchaseOrders, lots, qc, mrp, costing, invoices, outstanding, recipes, batches] = await Promise.allSettled([
                 this.api('/products'),
                 this.api('/customers'),
                 this.api('/suppliers'),
@@ -505,7 +555,9 @@ class ChemicalFactoryApp {
                 this.api('/material-requirements'),
                 this.api('/costing/sales-orders'),
                 this.api('/invoices'),
-                this.api('/invoices/outstanding')
+                this.api('/invoices/outstanding'),
+                this.api('/recipes'),
+                this.api('/production-batches')
             ]);
 
             if (products.status === 'fulfilled') this.products = products.value || [];
@@ -519,6 +571,8 @@ class ChemicalFactoryApp {
             if (costing.status === 'fulfilled') this.costingAnalyses = costing.value || [];
             if (invoices.status === 'fulfilled') this.invoices = invoices.value || [];
             if (outstanding.status === 'fulfilled') this.outstandingReport = outstanding.value || null;
+            if (recipes.status === 'fulfilled') this.recipes = recipes.value || [];
+            if (batches.status === 'fulfilled') this.productionBatches = batches.value || [];
 
             this.renderAll();
             this.updateConnectionStatus(true);
@@ -540,6 +594,7 @@ class ChemicalFactoryApp {
         this.renderQuality();
         this.renderCostingOrders();
         this.renderInvoices();
+        this.renderProduction();
     }
 
     renderKPIs() {
@@ -634,17 +689,17 @@ class ChemicalFactoryApp {
 
             return `
                 <tr>
-                    <td class="mono"><strong>${p.code}</strong></td>
-                    <td><strong>${p.name}</strong></td>
-                    <td><strong class="text-success" style="font-size: 0.95rem;">${avail.toLocaleString('en-IN')} ${p.unitOfMeasure}</strong></td>
+                    <td class="mono"><strong>${this.esc(p.code)}</strong></td>
+                    <td><strong>${this.esc(p.name)}</strong></td>
+                    <td><strong class="text-success" style="font-size: 0.95rem;">${avail.toLocaleString('en-IN')} ${this.esc(p.unitOfMeasure)}</strong></td>
                     <td>₹${stdCost.toFixed(2)}</td>
                     <td>₹${benchmarkPrice.toFixed(2)}</td>
                     <td><strong class="text-warning">₹${inventoryValue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
                     <td><span class="badge badge-success">RELEASED / READY</span></td>
                     <td>
-                        ${this.isActiveRecord(p) ? `<button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${Number(p.id)})">
+                        ${!this.isActiveRecord(p) ? this.inactiveBadge(p) : this.isSellable(p) ? `<button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${Number(p.id)})">
                             Create Deal
-                        </button>` : this.inactiveBadge(p)}
+                        </button>` : this.productTypeBadge(p)}
                     </td>
                 </tr>
             `;
@@ -683,7 +738,7 @@ class ChemicalFactoryApp {
             return `
                 <tr>
                     <td class="mono"><strong>${this.esc(p.code)}</strong></td>
-                    <td><strong>${this.esc(p.name)}</strong> ${this.inactiveBadge(p)}<small class="line-codes">HSN ${this.esc(p.hsnCode || '—')} · GST ${this.esc(p.gstRate != null ? this.fmtRate(p.gstRate) : '—')}</small></td>
+                    <td><strong>${this.esc(p.name)}</strong> ${this.productTypeBadge(p)} ${this.inactiveBadge(p)}<small class="line-codes">HSN ${this.esc(p.hsnCode || '—')} · GST ${this.esc(p.gstRate != null ? this.fmtRate(p.gstRate) : '—')}</small></td>
                     <td><span class="badge badge-info">${uom}</span></td>
                     <td>₹${rawMat.toFixed(2)}</td>
                     <td>₹${prodCost.toFixed(2)}</td>
@@ -700,7 +755,7 @@ class ChemicalFactoryApp {
                         ${quar > 0 ? `<br><small style="color: #fbbf24;">(${quar.toLocaleString('en-IN')} in QC)</small>` : ''}
                     </td>
                     <td style="white-space: nowrap;">
-                        ${active ? `<button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${Number(p.id)})">
+                        ${active && this.isSellable(p) ? `<button class="btn btn-primary btn-sm" onclick="app.openSalesModalWithProduct(${Number(p.id)})">
                             Create Deal
                         </button>` : ''}
                         <button class="btn btn-outline btn-sm" onclick="app.openEntityModal('product', ${Number(p.id)})">Edit</button>
@@ -1288,7 +1343,7 @@ class ChemicalFactoryApp {
 
             return `
             <tr>
-                <td class="mono"><strong>${this.esc(lot.lotNumber)}</strong>${lot.poNumber ? `<small class="line-codes">${this.esc(lot.poNumber)}</small>` : ''}</td>
+                <td class="mono"><strong>${this.esc(lot.lotNumber)}</strong>${lot.poNumber ? `<small class="line-codes">${this.esc(lot.poNumber)}</small>` : ''}${lot.productionBatchId != null ? `<small class="line-codes">${this.esc(this.madeByBatchText(lot.productionBatchId))}</small>` : ''}</td>
                 <td><span class="badge badge-info">${this.esc(lot.productCode)}</span></td>
                 <td><strong>₹${parseFloat(lot.unitCost || 0).toFixed(2)}</strong></td>
                 <td><span class="mono">${this.esc(lot.location)}</span></td>
@@ -1325,6 +1380,7 @@ class ChemicalFactoryApp {
                 `${lot.quantity} ${unit} on hand`.trim(),
                 lot.location,
                 lot.poNumber ? `received on ${lot.poNumber}` : null,
+                lot.productionBatchId != null ? this.madeByBatchText(lot.productionBatchId) : null,
                 lot.manufacturingDate ? `manufactured ${lot.manufacturingDate}` : null,
                 lot.expiryDate ? `expires ${lot.expiryDate}` : null
             ].filter(Boolean).join(' · ')
@@ -1390,7 +1446,7 @@ class ChemicalFactoryApp {
     }
 
     movementBadge(type) {
-        const cls = { OPENING_BALANCE: 'badge-info', RECEIVED: 'badge-info', RELEASED: 'badge-success', REJECTED: 'badge-danger', CONSUMED: 'badge-warning' }[type] || 'badge-info';
+        const cls = { OPENING_BALANCE: 'badge-info', RECEIVED: 'badge-info', PRODUCED: 'badge-produced', RELEASED: 'badge-success', REJECTED: 'badge-danger', CONSUMED: 'badge-warning' }[type] || 'badge-info';
         return `<span class="badge ${cls}">${this.esc(String(type || '—').replace(/_/g, ' '))}</span>`;
     }
 
@@ -1406,6 +1462,8 @@ class ChemicalFactoryApp {
             label = this.salesOrders.find(s => s.id === numId)?.orderNumber;
         } else if (t.includes('QC') || t.includes('INSPECTION')) {
             label = this.qcInspections.find(q => q.id === numId)?.inspectionNumber;
+        } else if (t.includes('PRODUCTION')) {
+            label = this.productionBatches.find(b => b.id === numId)?.batchNumber;
         }
         const main = label || (id != null ? `#${id}` : '—');
         return `<span class="mono">${this.esc(main)}</span>${type ? `<small class="line-codes">${this.esc(String(type).replace(/_/g, ' '))}</small>` : ''}`;
@@ -1968,7 +2026,8 @@ class ChemicalFactoryApp {
 
         // Inactive customers and products cannot be used for new orders (the server rejects them).
         const customers = this.customers.filter(c => this.isActiveRecord(c));
-        const products = this.products.filter(p => this.isActiveRecord(p));
+        // Raw materials are bought and used in recipes, never sold.
+        const products = this.products.filter(p => this.isActiveRecord(p) && this.isSellable(p));
         if (custSelect) {
             custSelect.innerHTML = customers.length > 0 
                 ? customers.map(c => `<option value="${Number(c.id)}">${this.esc(c.customerCode)} — ${this.esc(c.name)}</option>`).join('')
@@ -2313,7 +2372,8 @@ class ChemicalFactoryApp {
             standardCost: rawMat + prodCost,
             benchmarkSellingPrice: benchmark,
             rawMaterialsDescription: document.getElementById('prodRawMaterialsDesc')?.value?.trim() || '',
-            gstRate: parseFloat(document.getElementById('prodGstRate').value)
+            gstRate: parseFloat(document.getElementById('prodGstRate').value),
+            productType: document.getElementById('prodType').value || 'BOTH'
         };
         const hsnCode = document.getElementById('prodHsnCode').value.trim();
         if (hsnCode && !/^[0-9]{4,8}$/.test(hsnCode)) {
@@ -2376,6 +2436,10 @@ class ChemicalFactoryApp {
             this.openCancelInvoiceModal(id);
             return;
         }
+        if (kind === 'batch') {
+            this.openCancelBatchModal(id);
+            return;
+        }
         this.setCancelModalLabels('Keep Order', 'Cancel Order', 'e.g. Customer withdrew the order');
         const isSales = kind === 'sales';
         const order = (isSales ? this.salesOrders : this.purchaseOrders).find(o => o.id === id);
@@ -2411,6 +2475,21 @@ class ChemicalFactoryApp {
 
         const { kind, id } = this.cancelTarget;
         const btn = document.getElementById('btnCancelOrderSubmit');
+        if (kind === 'batch') {
+            if (btn) btn.disabled = true;
+            try {
+                const res = await this.api(`/production-batches/${Number(id)}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) });
+                this.showToast(`Production batch ${res.batchNumber} cancelled.`, 'success');
+                this.logActivity(`Cancelled production batch ${res.batchNumber}: ${res.cancellationReason || reason}`, 'warning');
+                this.closeModal('modalCancelOrder');
+                this.cancelTarget = null;
+                await this.afterBatchAction(res);
+            } catch (err) {
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+            return;
+        }
         if (kind === 'invoice') {
             if (btn) btn.disabled = true;
             try {
@@ -2644,8 +2723,10 @@ class ChemicalFactoryApp {
         document.getElementById('formSupplierCatalog').reset();
         document.getElementById('catalogSupplierId').value = supplier.id;
         document.getElementById('supplierCatalogTitle').innerText = `Catalog — ${supplier.name} (${supplier.supplierCode})`;
+        // Finished products are made in the factory, never bought from a supplier.
         document.getElementById('catalogProductId').innerHTML = this.products
-            .map(p => `<option value="${p.id}">${p.code} — ${p.name} (${p.unitOfMeasure})</option>`).join('');
+            .filter(p => p.productType !== 'FINISHED')
+            .map(p => `<option value="${Number(p.id)}">${this.esc(p.code)} — ${this.esc(p.name)} (${this.esc(p.unitOfMeasure)})</option>`).join('');
         this.openModal('modalSupplierCatalog');
         await this.renderSupplierCatalog(supplier.id);
     }
@@ -2761,6 +2842,11 @@ class ChemicalFactoryApp {
             }
             if (Array.isArray(res.autoPurchaseOrderNumbers) && res.autoPurchaseOrderNumbers.length > 0) {
                 this.logActivity(`Automatic purchase orders for ${res.orderNumber}: ${res.autoPurchaseOrderNumbers.join(', ')}`, 'info');
+            }
+            if (Array.isArray(res.productionBatchNumbers) && res.productionBatchNumbers.length > 0) {
+                const batches = res.productionBatchNumbers.join(', ');
+                this.showToast(`Production planned for ${res.orderNumber}: ${batches}`, 'info');
+                this.logActivity(`Production batches planned for ${res.orderNumber}: ${batches}`, 'info');
             }
             this.logActivity(`Sales order created: ${res.orderNumber} for ${this.orderSummaryText(res)} (Revenue: ${this.fmtMoney(res.totalAmount)})`, 'success');
             this.closeModal('modalSalesOrder');
@@ -3094,6 +3180,773 @@ class ChemicalFactoryApp {
 
     async resetSystemData() {
         this.openResetModal();
+    }
+
+    // --- Production: product types, recipes and production batches ---
+    /** RAW_MATERIAL (bought, used in recipes, not sold), FINISHED (made and sold, not bought) or BOTH (the default). */
+    productTypeOf(product) {
+        return (product && product.productType) || 'BOTH';
+    }
+
+    isSellable(product) {
+        return this.productTypeOf(product) !== 'RAW_MATERIAL';
+    }
+
+    canHaveRecipe(product) {
+        return this.productTypeOf(product) !== 'RAW_MATERIAL';
+    }
+
+    canBeIngredient(product) {
+        return this.productTypeOf(product) !== 'FINISHED';
+    }
+
+    productTypeBadge(product) {
+        const type = this.productTypeOf(product);
+        if (type === 'RAW_MATERIAL') {
+            return '<span class="badge badge-warning badge-type" title="Bought and used in recipes; not sold">Raw material</span>';
+        }
+        if (type === 'FINISHED') {
+            return '<span class="badge badge-success badge-type" title="Made from a recipe and sold; not bought">Finished</span>';
+        }
+        return '<span class="badge badge-muted badge-type" title="Can be bought, sold, made and used in recipes">Both</span>';
+    }
+
+    /** Plain text (escape before inserting as HTML): "Made by batch #12 (PB-2026-000012)". */
+    madeByBatchText(batchId) {
+        const batch = this.productionBatches.find(b => b.id === Number(batchId));
+        return `Made by batch #${batchId}${batch ? ` (${batch.batchNumber})` : ''}`;
+    }
+
+    batchStatusBadge(status) {
+        const cls = {
+            PLANNED: 'badge-info', IN_PROGRESS: 'badge-warning', COMPLETED: 'badge-success',
+            FAILED: 'badge-danger', CANCELLED: 'badge-muted'
+        }[status] || 'badge-info';
+        return `<span class="badge ${cls}">${this.esc(String(status || '—').replace(/_/g, ' '))}</span>`;
+    }
+
+    fmtYield(value) {
+        return value == null ? '—' : `${Number(value).toFixed(1)}%`;
+    }
+
+    /** Per-unit costs can be fractions of a rupee: 2 to 4 decimals. */
+    fmtUnitCost(value) {
+        if (value == null) return '—';
+        return `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+    }
+
+    tomorrowIso() {
+        const d = new Date();
+        d.setDate(d.getDate() + 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    recipeFor(productId) {
+        return this.recipes.find(r => r.productId === Number(productId)) || null;
+    }
+
+    /** The batch shown in the detail modal (freshest copy) or the one in the loaded list. */
+    findBatch(batchId) {
+        const id = Number(batchId);
+        if (this.batchDetail && this.batchDetail.id === id) return this.batchDetail;
+        return this.productionBatches.find(b => b.id === id) || null;
+    }
+
+    salesOrderNumberFor(salesOrderId) {
+        return this.salesOrders.find(so => so.id === Number(salesOrderId))?.orderNumber || null;
+    }
+
+    renderProduction() {
+        this.renderProductionKpis();
+        this.renderProductionBatches();
+        this.renderRecipes();
+    }
+
+    renderProductionKpis() {
+        const batches = this.productionBatches;
+        const now = new Date();
+        const completedThisMonth = batches.filter(b => {
+            if (b.status !== 'COMPLETED' || !b.completedAt) return false;
+            const d = new Date(b.completedAt);
+            return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+        }).length;
+        const yields = batches
+            .filter(b => b.status === 'COMPLETED' && b.yieldPercent != null)
+            .map(b => Number(b.yieldPercent));
+        const avgYield = yields.length > 0 ? yields.reduce((s, y) => s + y, 0) / yields.length : null;
+
+        const set = (id, text) => { const el = document.getElementById(id); if (el) el.innerText = text; };
+        set('kpiPbPlanned', batches.filter(b => b.status === 'PLANNED').length);
+        set('kpiPbInProgress', batches.filter(b => b.status === 'IN_PROGRESS').length);
+        set('kpiPbCompletedMonth', completedThisMonth);
+        set('kpiPbAvgYield', this.fmtYield(avgYield));
+    }
+
+    /** Action buttons for a batch's status; `inDetail` leaves out "View". */
+    batchActionButtons(b, inDetail = false) {
+        const id = Number(b.id);
+        const buttons = [];
+        if (b.status === 'PLANNED') {
+            if (b.materialsAvailable === false) {
+                buttons.push(`<span title="Raw materials are short in released stock. Receive and QC-release them first (see the batch details).">
+                    <button class="btn btn-primary btn-sm" disabled>Start</button></span>`);
+            } else {
+                buttons.push(`<button class="btn btn-primary btn-sm" onclick="app.startBatch(${id})" title="Issue raw materials from released stock (earliest expiry first) and start production">Start</button>`);
+            }
+            buttons.push(`<button class="btn btn-outline btn-sm" onclick="app.openCancelOrderModal('batch', ${id})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">Cancel</button>`);
+        } else if (b.status === 'IN_PROGRESS') {
+            buttons.push(`<button class="btn btn-primary btn-sm" onclick="app.openCompleteBatchModal(${id})" title="Record the actual output of this batch">Complete</button>`);
+        }
+        if (!inDetail) {
+            buttons.push(`<button class="btn btn-outline btn-sm" onclick="app.openBatchDetail(${id})">View</button>`);
+        }
+        return buttons.join('');
+    }
+
+    renderProductionBatches() {
+        const tbody = document.querySelector('#productionBatchesTable tbody');
+        if (!tbody) return;
+
+        let filtered = this.productionBatches;
+        if (this.currentBatchFilter !== 'ALL') {
+            filtered = filtered.filter(b => b.status === this.currentBatchFilter);
+        }
+        if (this.searchTerm.batches) {
+            const term = this.searchTerm.batches;
+            filtered = filtered.filter(b =>
+                (b.batchNumber || '').toLowerCase().includes(term) ||
+                (b.productCode || '').toLowerCase().includes(term) ||
+                (b.productName || '').toLowerCase().includes(term) ||
+                (b.outputLotNumber || '').toLowerCase().includes(term)
+            );
+        }
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="10" class="text-center text-muted">${this.productionBatches.length === 0
+                ? 'No production batches yet. Plan one from a recipe, or place a sales order for a product with a recipe.'
+                : 'No batches match your filter.'}</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(b => {
+            const unit = this.esc(b.unit || '');
+            let statusExtra = '';
+            if (b.status === 'CANCELLED' && b.cancellationReason) {
+                statusExtra = `<small class="cancel-reason">Reason: ${this.esc(b.cancellationReason)}</small>`;
+            } else if (b.status === 'PLANNED' && b.materialsAvailable === false) {
+                statusExtra = '<small class="cancel-reason text-short">Raw materials short</small>';
+            } else if (b.outputLotNumber) {
+                statusExtra = `<small class="line-codes">Lot ${this.esc(b.outputLotNumber)}</small>`;
+            }
+            const soNumber = b.sourceSalesOrderId != null ? this.salesOrderNumberFor(b.sourceSalesOrderId) : null;
+            const source = b.sourceSalesOrderId != null
+                ? `for sales order #${Number(b.sourceSalesOrderId)}${soNumber ? `<small class="line-codes">${this.esc(soNumber)}</small>` : ''}`
+                : '<span class="text-muted">Manual</span>';
+            return `
+                <tr>
+                    <td class="mono"><strong>${this.esc(b.batchNumber)}</strong></td>
+                    <td><span class="badge badge-info">${this.esc(b.productCode)}</span><small class="line-codes">${this.esc(b.productName || '')}</small></td>
+                    <td><strong>${this.fmtQty(b.plannedQuantity)} ${unit}</strong></td>
+                    <td>${b.actualQuantity != null ? `<strong>${this.fmtQty(b.actualQuantity)} ${unit}</strong>` : '<span class="text-muted">—</span>'}</td>
+                    <td>${this.batchStatusBadge(b.status)}${statusExtra}</td>
+                    <td>${this.fmtYield(b.yieldPercent)}</td>
+                    <td>${b.unitCost != null ? this.fmtUnitCost(b.unitCost) : '<span class="text-muted">—</span>'}</td>
+                    <td>${this.esc(this.fmtDate(b.plannedDate))}</td>
+                    <td>${source}</td>
+                    <td><div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">${this.batchActionButtons(b)}</div></td>
+                </tr>`;
+        }).join('');
+    }
+
+    renderRecipes() {
+        const tbody = document.querySelector('#recipesTable tbody');
+        if (!tbody) return;
+        if (this.recipes.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No recipes defined yet. <button class="btn btn-outline btn-sm ml-2" onclick="app.openRecipeModal()">+ New Recipe</button></td></tr>';
+            return;
+        }
+        tbody.innerHTML = this.recipes.map(r => {
+            const productId = Number(r.productId);
+            const product = this.products.find(p => p.id === productId);
+            const ingredients = r.ingredients || [];
+            const codes = ingredients.map(i => `${i.productCode} ${this.fmtQty(i.quantity)} ${i.unit || ''}`.trim()).join(', ');
+            const canPlan = !product || this.isActiveRecord(product);
+            return `
+                <tr>
+                    <td><span class="badge badge-info">${this.esc(r.productCode)}</span> ${product ? this.inactiveBadge(product) : ''}<small class="line-codes">${this.esc(r.productName || '')}</small></td>
+                    <td><strong>${this.fmtQty(r.outputQuantity)} ${this.esc(r.unit || '')}</strong></td>
+                    <td><strong>${ingredients.length}</strong> raw material${ingredients.length === 1 ? '' : 's'}<small class="line-codes">${this.esc(codes)}</small></td>
+                    <td><strong class="text-warning">${this.fmtUnitCost(r.materialCostPerUnit)}</strong> / ${this.esc(r.unit || '')}<small class="line-codes">${this.fmtMoney(r.materialCostPerRun)} per run</small></td>
+                    <td>${this.formatDateTime(r.updatedAt)}</td>
+                    <td style="white-space: nowrap;">
+                        ${canPlan ? `<button class="btn btn-primary btn-sm" onclick="app.openPlanBatchModal(${productId})">Plan Batch</button>` : ''}
+                        <button class="btn btn-outline btn-sm" onclick="app.openRecipeModal(${productId})">Edit</button>
+                        <button class="btn btn-outline btn-sm" onclick="app.openDeleteRecipeModal(${productId})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">Delete</button>
+                    </td>
+                </tr>`;
+        }).join('');
+    }
+
+    // --- Plan a production batch ---
+    plannableRecipes() {
+        return this.recipes.filter(r => {
+            const product = this.products.find(p => p.id === r.productId);
+            return !product || this.isActiveRecord(product);
+        });
+    }
+
+    openPlanBatchModal(productId = null) {
+        const recipes = this.plannableRecipes();
+        const select = document.getElementById('pbProductId');
+        document.getElementById('formPlanBatch').reset();
+        select.innerHTML = recipes.length > 0
+            ? recipes.map(r => `<option value="${Number(r.productId)}">${this.esc(r.productCode)} — ${this.esc(r.productName)} (${this.esc(r.unit || '')})</option>`).join('')
+            : '<option value="" disabled selected>No products with a recipe. Create a recipe first.</option>';
+        if (productId != null && recipes.some(r => r.productId === Number(productId))) {
+            select.value = String(Number(productId));
+        }
+        document.getElementById('pbPlannedDate').value = this.todayIso();
+        document.getElementById('btnPlanBatchSubmit').disabled = recipes.length === 0;
+        this.onPlanBatchProductChange();
+        this.openModal('modalPlanBatch');
+    }
+
+    /** A new product choice starts from one recipe run. */
+    onPlanBatchProductChange() {
+        const recipe = this.recipeFor(parseInt(document.getElementById('pbProductId').value));
+        document.getElementById('pbQuantity').value = recipe ? Number(recipe.outputQuantity) : '';
+        this.updatePlanBatchPreview();
+    }
+
+    /** Scaled ingredient requirement: ingredient qty x quantity / recipe output, against released stock. */
+    updatePlanBatchPreview() {
+        const recipe = this.recipeFor(parseInt(document.getElementById('pbProductId').value));
+        const tbody = document.querySelector('#pbRequirementTable tbody');
+        const hint = document.getElementById('pbRequirementHint');
+        const unitLabel = document.getElementById('pbQuantityUnit');
+        if (unitLabel) unitLabel.innerText = recipe?.unit ? `(${recipe.unit})` : '';
+        if (!tbody) return;
+        if (!recipe) {
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">Choose a product with a recipe.</td></tr>';
+            if (hint) hint.innerText = '';
+            return;
+        }
+        const qty = parseFloat(document.getElementById('pbQuantity').value);
+        const output = Number(recipe.outputQuantity || 0);
+        const factor = !isNaN(qty) && qty > 0 && output > 0 ? qty / output : 0;
+        let anyShort = false;
+        const ingredients = recipe.ingredients || [];
+        tbody.innerHTML = ingredients.length === 0
+            ? '<tr><td colspan="4" class="text-center text-muted">This recipe has no ingredients.</td></tr>'
+            : ingredients.map(i => {
+                const unit = this.esc(i.unit || '');
+                const required = Number(i.quantity || 0) * factor;
+                const product = this.products.find(p => p.id === i.productId);
+                const available = product ? Number(product.availableStock || 0) : null;
+                const short = available != null && required > available;
+                if (short) anyShort = true;
+                return `
+                    <tr${short ? ' class="row-short"' : ''}>
+                        <td><span class="badge badge-info">${this.esc(i.productCode)}</span><small class="line-codes">${this.esc(i.productName || '')}</small></td>
+                        <td>${this.fmtQty(i.quantity)} ${unit}</td>
+                        <td><strong>${this.fmtQty(required)} ${unit}</strong></td>
+                        <td>${available == null ? '<span class="text-muted">—</span>' : `${this.fmtQty(available)} ${unit}${short ? `<small class="cancel-reason text-short">Short ${this.fmtQty(required - available)} ${unit}</small>` : ''}`}</td>
+                    </tr>`;
+            }).join('');
+        if (hint) {
+            const estCost = factor > 0 ? Number(recipe.materialCostPerRun || 0) * factor : 0;
+            hint.style.color = anyShort ? '#f87171' : '';
+            hint.innerText = (factor > 0 ? `Estimated material cost ${this.fmtMoney(estCost)} at current costs. ` : '')
+                + (anyShort ? 'Some raw materials are short in released stock: the batch can be planned, but cannot start until they are received and pass QC.' : '');
+        }
+    }
+
+    async handlePlanBatchSubmit(e) {
+        e.preventDefault();
+        const productId = parseInt(document.getElementById('pbProductId').value);
+        const quantity = parseFloat(document.getElementById('pbQuantity').value);
+        if (isNaN(productId)) {
+            this.showToast('Please choose a product with a recipe.', 'error');
+            return;
+        }
+        if (isNaN(quantity) || quantity <= 0) {
+            this.showToast('Enter a quantity greater than zero.', 'error');
+            return;
+        }
+        const payload = {
+            productId,
+            quantity,
+            plannedDate: document.getElementById('pbPlannedDate').value || null,
+            notes: document.getElementById('pbNotes').value.trim() || null
+        };
+        const btn = document.getElementById('btnPlanBatchSubmit');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await this.api('/production-batches', { method: 'POST', body: JSON.stringify(payload) });
+            this.showToast(`Batch ${res.batchNumber} planned: ${this.fmtQty(res.plannedQuantity)} ${res.unit || ''} of ${res.productCode}.`, 'success');
+            if (res.materialsAvailable === false) {
+                this.showToast(`Raw materials for ${res.batchNumber} are short in released stock. It can start once they are received and pass QC.`, 'warning');
+            }
+            this.logActivity(`Planned production batch ${res.batchNumber}: ${this.fmtQty(res.plannedQuantity)} ${res.unit || ''} of ${res.productCode}`, 'success');
+            this.closeModal('modalPlanBatch');
+            await this.loadAllData();
+        } catch (err) {
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    // --- Run a batch: start, complete, cancel ---
+    async startBatch(batchId) {
+        if (this.batchActionInFlight) return;
+        this.batchActionInFlight = true;
+        try {
+            const res = await this.api(`/production-batches/${Number(batchId)}/start`, { method: 'POST' });
+            this.showToast(`Batch ${res.batchNumber} started: raw materials issued (${this.fmtMoney(res.materialCost)}).`, 'success');
+            this.logActivity(`Started production batch ${res.batchNumber}: issued ${(res.issues || []).length} raw material lot(s), material cost ${this.fmtMoney(res.materialCost)}`, 'info');
+            await this.afterBatchAction(res);
+        } catch (err) {
+            // "raw material short" (409) was shown by api(); refresh so the availability shown is current.
+            if (err.status === 409) await this.afterBatchAction(null, batchId);
+        } finally {
+            this.batchActionInFlight = false;
+        }
+    }
+
+    /** Reloads everything (stock and lots change with batches) and refreshes the open detail modal. */
+    async afterBatchAction(batch, batchId = null) {
+        const id = batch ? batch.id : Number(batchId);
+        const detailOpen = document.getElementById('modalBatchDetail')?.classList.contains('active') && this.batchDetailId === id;
+        if (detailOpen && batch) this.renderBatchDetail(batch);
+        await this.loadAllData();
+        if (detailOpen && !batch) {
+            try {
+                const fresh = await this.api(`/production-batches/${id}`);
+                if (this.batchDetailId === fresh.id) this.renderBatchDetail(fresh);
+            } catch (err) {}
+        }
+    }
+
+    openCompleteBatchModal(batchId) {
+        const b = this.findBatch(batchId);
+        if (!b || b.status !== 'IN_PROGRESS') return;
+        this.completeBatchId = b.id;
+        document.getElementById('formCompleteBatch').reset();
+        document.getElementById('completeBatchTitle').innerText = `Complete Batch ${b.batchNumber}`;
+        document.getElementById('completeBatchSummary').innerText =
+            `${b.productCode} — ${b.productName}: planned ${this.fmtQty(b.plannedQuantity)} ${b.unit || ''}, raw materials issued ${this.fmtMoney(b.materialCost)}. ` +
+            'A positive output becomes a QUARANTINE lot that must pass QC before it can be dispatched.';
+        document.getElementById('cbActualUnit').innerText = b.unit ? `(${b.unit})` : '';
+        document.getElementById('cbActualQty').value = Number(b.plannedQuantity || 0);
+        document.getElementById('cbExpiryDate').min = this.tomorrowIso();
+        this.updateCompleteBatchPreview();
+        this.openModal('modalCompleteBatch');
+        document.getElementById('cbActualQty').focus();
+    }
+
+    /** Live yield (actual / planned x 100) and waste while the actual output is typed. */
+    updateCompleteBatchPreview() {
+        const b = this.findBatch(this.completeBatchId);
+        if (!b) return;
+        const yieldEl = document.getElementById('cbYield');
+        const wasteEl = document.getElementById('cbWaste');
+        const outcomeEl = document.getElementById('cbOutcome');
+        const btn = document.getElementById('btnCompleteBatchSubmit');
+        const raw = document.getElementById('cbActualQty').value;
+        const actual = parseFloat(raw);
+        const planned = Number(b.plannedQuantity || 0);
+        const unit = b.unit || '';
+        if (raw === '' || isNaN(actual) || actual < 0) {
+            yieldEl.innerText = '—';
+            yieldEl.style.color = '';
+            wasteEl.innerText = '—';
+            outcomeEl.innerText = 'Enter the actual output (0 or more).';
+            outcomeEl.style.color = '';
+            return;
+        }
+        const yieldPct = planned > 0 ? (actual / planned) * 100 : 0;
+        yieldEl.innerText = `${yieldPct.toFixed(1)}%`;
+        yieldEl.style.color = yieldPct >= 95 ? '#34d399' : yieldPct >= 80 ? '#fbbf24' : '#f87171';
+        wasteEl.innerText = `${this.fmtQty(Math.max(0, planned - actual))} ${unit}`.trim();
+        if (actual > 0) {
+            outcomeEl.innerText = `COMPLETED: output lot of ${this.fmtQty(actual)} ${unit} to QC quarantine`.trim();
+            outcomeEl.style.color = '#34d399';
+            if (btn) btn.innerText = 'Complete Batch';
+        } else {
+            outcomeEl.innerText = 'FAILED: no output lot is made';
+            outcomeEl.style.color = '#f87171';
+            if (btn) btn.innerText = 'Mark Batch Failed';
+        }
+    }
+
+    async handleCompleteBatchSubmit(e) {
+        e.preventDefault();
+        const b = this.findBatch(this.completeBatchId);
+        if (!b) return;
+        const actual = parseFloat(document.getElementById('cbActualQty').value);
+        if (isNaN(actual) || actual < 0) {
+            this.showToast('Enter the actual output: 0 or more.', 'error');
+            return;
+        }
+        const expiryDate = document.getElementById('cbExpiryDate').value || null;
+        if (expiryDate && expiryDate <= this.todayIso()) {
+            this.showToast('The expiry date must be in the future.', 'error');
+            return;
+        }
+        const btn = document.getElementById('btnCompleteBatchSubmit');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await this.api(`/production-batches/${Number(b.id)}/complete`, {
+                method: 'POST',
+                body: JSON.stringify({ actualQuantity: actual, expiryDate })
+            });
+            if (res.status === 'FAILED') {
+                this.showToast(`Batch ${res.batchNumber} marked FAILED: no output.`, 'warning');
+                this.logActivity(`Production batch ${res.batchNumber} failed (no output)`, 'warning');
+            } else {
+                this.showToast(`Batch ${res.batchNumber} completed: ${this.fmtQty(res.actualQuantity)} ${res.unit || ''} (yield ${this.fmtYield(res.yieldPercent)}), unit cost ${this.fmtUnitCost(res.unitCost)}. Lot ${res.outputLotNumber || ''} is in QC quarantine.`, 'success');
+                this.logActivity(`Completed production batch ${res.batchNumber}: ${this.fmtQty(res.actualQuantity)} ${res.unit || ''}, yield ${this.fmtYield(res.yieldPercent)}, output lot ${res.outputLotNumber || '—'}`, 'success');
+            }
+            this.closeModal('modalCompleteBatch');
+            this.completeBatchId = null;
+            await this.afterBatchAction(res);
+        } catch (err) {
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    openCancelBatchModal(batchId) {
+        const b = this.findBatch(batchId);
+        if (!b || b.status !== 'PLANNED') return;
+        this.cancelTarget = { kind: 'batch', id: b.id };
+        document.getElementById('cancelOrderTitle').innerText = `Cancel Production Batch ${b.batchNumber}`;
+        document.getElementById('cancelOrderDescription').innerText =
+            `The planned batch of ${this.fmtQty(b.plannedQuantity)} ${b.unit || ''} ${b.productCode} will be cancelled and cannot be started. This cannot be undone.`;
+        document.getElementById('formCancelOrder').reset();
+        document.getElementById('cancelReasonCount').innerText = '0';
+        this.setCancelModalLabels('Keep Batch', 'Cancel Batch', 'e.g. Order withdrawn, batch no longer needed');
+        this.openModal('modalCancelOrder');
+        document.getElementById('cancelReason').focus();
+    }
+
+    // --- Batch detail: components, lots issued (traceability), costs ---
+    async openBatchDetail(batchId) {
+        const id = Number(batchId);
+        this.batchDetailId = id;
+        const cached = this.productionBatches.find(b => b.id === id);
+        if (cached) {
+            this.renderBatchDetail(cached);
+        } else {
+            this.batchDetail = null;
+            document.getElementById('batchDetailTitle').innerText = `Production Batch #${id}`;
+            document.getElementById('batchDetailBody').innerHTML = '<p class="text-muted">Loading batch...</p>';
+        }
+        this.openModal('modalBatchDetail');
+        try {
+            const fresh = await this.api(`/production-batches/${id}`);
+            if (this.batchDetailId === fresh.id) this.renderBatchDetail(fresh);
+        } catch (err) {
+            if (!cached) document.getElementById('batchDetailBody').innerHTML = `<p class="text-muted">${this.esc(err.message || 'Could not load the batch.')}</p>`;
+        }
+    }
+
+    renderBatchDetail(b) {
+        this.batchDetail = b;
+        this.batchDetailId = b.id;
+        const unit = this.esc(b.unit || '');
+        const isPlanned = b.status === 'PLANNED';
+        document.getElementById('batchDetailTitle').innerText = `Production Batch ${b.batchNumber}`;
+
+        const outputLot = b.outputLotId != null ? this.materialLots.find(l => l.id === b.outputLotId) : null;
+        const soNumber = b.sourceSalesOrderId != null ? this.salesOrderNumberFor(b.sourceSalesOrderId) : null;
+        const fact = (label, value) => `<div class="batch-fact"><span>${label}</span><span>${value}</span></div>`;
+        const facts = [
+            fact('Product', `<strong>${this.esc(b.productCode)}</strong> — ${this.esc(b.productName || '')}`),
+            fact('Status', this.batchStatusBadge(b.status)),
+            fact('Planned', `<strong>${this.fmtQty(b.plannedQuantity)} ${unit}</strong>`),
+            fact('Actual', b.actualQuantity != null ? `<strong>${this.fmtQty(b.actualQuantity)} ${unit}</strong>` : '—'),
+            fact('Yield', this.fmtYield(b.yieldPercent)),
+            fact('Waste / Loss', b.wasteQuantity != null ? `${this.fmtQty(b.wasteQuantity)} ${unit}` : '—'),
+            fact('Planned Date', this.esc(this.fmtDate(b.plannedDate))),
+            fact('Started', b.startedAt ? this.formatDateTime(b.startedAt) : '—'),
+            fact('Completed', b.completedAt ? this.formatDateTime(b.completedAt) : '—'),
+            fact('Source', b.sourceSalesOrderId != null
+                ? `for sales order #${Number(b.sourceSalesOrderId)}${soNumber ? ` (${this.esc(soNumber)})` : ''}`
+                : 'Planned manually'),
+            fact('Output Lot', b.outputLotNumber
+                ? `<span class="mono">${this.esc(b.outputLotNumber)}</span>${outputLot ? ` ${this.getStatusBadge(outputLot.status)}` : ''}`
+                : '—'),
+            fact('Created', this.formatDateTime(b.createdAt))
+        ].join('');
+
+        const components = b.components || [];
+        const componentRows = components.length === 0
+            ? `<tr><td colspan="${isPlanned ? 5 : 3}" class="text-center text-muted">No components.</td></tr>`
+            : components.map(c => {
+                const cu = this.esc(c.unit || '');
+                const short = isPlanned && Number(c.shortQuantity || 0) > 0;
+                return `
+                    <tr${short ? ' class="row-short"' : ''}>
+                        <td><span class="badge badge-info">${this.esc(c.productCode)}</span><small class="line-codes">${this.esc(c.productName || '')}</small></td>
+                        <td><strong>${this.fmtQty(c.requiredQuantity)} ${cu}</strong></td>
+                        <td>${c.issuedQuantity != null ? `${this.fmtQty(c.issuedQuantity)} ${cu}` : '—'}</td>
+                        ${isPlanned ? `
+                        <td>${c.availableQuantity != null ? `${this.fmtQty(c.availableQuantity)} ${cu}` : '—'}</td>
+                        <td>${short ? `<strong class="text-short">${this.fmtQty(c.shortQuantity)} ${cu}</strong>` : '<span class="text-success">None</span>'}</td>` : ''}
+                    </tr>`;
+            }).join('');
+
+        const issues = b.issues || [];
+        const issueRows = issues.length === 0
+            ? `<tr><td colspan="5" class="text-center text-muted">${isPlanned ? 'Raw materials are issued from released lots when the batch starts.' : 'No raw material lots were issued.'}</td></tr>`
+            : issues.map(i => {
+                const lotUnit = this.esc(components.find(c => c.productCode === i.productCode)?.unit || '');
+                return `
+                    <tr>
+                        <td class="mono"><strong>${this.esc(i.lotNumber)}</strong></td>
+                        <td><span class="badge badge-info">${this.esc(i.productCode)}</span></td>
+                        <td>${this.fmtQty(i.quantity)} ${lotUnit}</td>
+                        <td>${this.fmtUnitCost(i.unitCost)}</td>
+                        <td>${this.fmtMoney(Number(i.quantity || 0) * Number(i.unitCost || 0))}</td>
+                    </tr>`;
+            }).join('');
+
+        const material = b.materialCost != null ? Number(b.materialCost) : null;
+        const conversion = b.conversionCost != null ? Number(b.conversionCost) : null;
+        const costBox = `
+            <div class="order-summary-box" style="margin-bottom: 18px;">
+                <div class="summary-line"><span>Material cost (lots issued):</span><strong>${material != null ? this.fmtMoney(material) : '—'}</strong></div>
+                <div class="summary-line text-muted"><span>Conversion cost (labour, energy, overhead):</span><span>${conversion != null ? this.fmtMoney(conversion) : '—'}</span></div>
+                <div class="summary-line text-muted"><span>Total cost:</span><span>${material != null || conversion != null ? this.fmtMoney((material || 0) + (conversion || 0)) : '—'}</span></div>
+                <div class="summary-line summary-profit"><span>Unit cost of output:</span><strong>${b.unitCost != null ? `${this.fmtUnitCost(b.unitCost)} / ${unit}` : '—'}</strong></div>
+            </div>`;
+
+        const notes = [
+            b.notes ? `<p style="margin: 0 0 8px 0;"><strong>Notes:</strong> ${this.esc(b.notes)}</p>` : '',
+            b.cancellationReason ? `<p style="margin: 0 0 8px 0; color: #f87171;"><strong>Cancellation reason:</strong> ${this.esc(b.cancellationReason)}</p>` : ''
+        ].join('');
+
+        document.getElementById('batchDetailBody').innerHTML = `
+            <div class="batch-facts">${facts}</div>
+            ${isPlanned && b.materialsAvailable === false ? '<div class="order-lines-banner">Raw materials are short in released stock (highlighted below). Receive them and pass QC before starting this batch.</div>' : ''}
+            <h4 class="modal-section-title">Components</h4>
+            <div class="table-responsive" style="margin-bottom: 18px;">
+                <table class="data-table">
+                    <thead><tr><th>Raw Material</th><th>Required</th><th>Issued</th>${isPlanned ? '<th>Available</th><th>Short</th>' : ''}</tr></thead>
+                    <tbody>${componentRows}</tbody>
+                </table>
+            </div>
+            <h4 class="modal-section-title">Lots Issued (Traceability)</h4>
+            <div class="table-responsive" style="margin-bottom: 18px;">
+                <table class="data-table">
+                    <thead><tr><th>Lot</th><th>Raw Material</th><th>Quantity</th><th>Unit Cost</th><th>Value</th></tr></thead>
+                    <tbody>${issueRows}</tbody>
+                </table>
+            </div>
+            <h4 class="modal-section-title">Costs</h4>
+            ${costBox}
+            ${notes}`;
+
+        document.getElementById('batchDetailFooter').innerHTML = `
+            ${this.batchActionButtons(b, true)}
+            <button type="button" class="btn btn-primary" onclick="app.closeModal('modalBatchDetail')">Close</button>`;
+    }
+
+    // --- Recipe editor ---
+    recipeLineRows() {
+        const container = document.getElementById('recipeLinesContainer');
+        return container ? [...container.querySelectorAll('.recipe-line-row')] : [];
+    }
+
+    recipeTargetProductId() {
+        return this.editingRecipeProductId != null
+            ? this.editingRecipeProductId
+            : parseInt(document.getElementById('recipeProductId').value);
+    }
+
+    openRecipeModal(productId = null) {
+        const recipe = productId != null ? this.recipeFor(productId) : null;
+        if (productId != null && !recipe) return;
+        this.editingRecipeProductId = recipe ? recipe.productId : null;
+        document.getElementById('formRecipe').reset();
+
+        const select = document.getElementById('recipeProductId');
+        if (recipe) {
+            select.innerHTML = `<option value="${Number(recipe.productId)}">${this.esc(recipe.productCode)} — ${this.esc(recipe.productName)} (${this.esc(recipe.unit || '')})</option>`;
+            select.disabled = true;
+            select.title = 'Cannot be changed: delete this recipe and create a new one for another product';
+        } else {
+            // Products that can be made (FINISHED / BOTH), active, without a recipe yet.
+            const candidates = this.products.filter(p => this.canHaveRecipe(p) && this.isActiveRecord(p) && !this.recipeFor(p.id));
+            select.innerHTML = candidates.length > 0
+                ? candidates.map(p => `<option value="${Number(p.id)}">${this.esc(p.code)} — ${this.esc(p.name)} (${this.esc(p.unitOfMeasure)})</option>`).join('')
+                : '<option value="" disabled selected>Every finished product already has a recipe.</option>';
+            select.disabled = false;
+            select.title = '';
+        }
+        document.getElementById('recipeModalTitle').innerText = recipe ? `Edit Recipe — ${recipe.productCode}` : 'New Recipe';
+        document.getElementById('recipeOutputQty').value = recipe ? Number(recipe.outputQuantity) : 100;
+        document.getElementById('recipeNotes').value = recipe?.notes || '';
+
+        document.getElementById('recipeLinesContainer').innerHTML = '';
+        if (recipe && (recipe.ingredients || []).length > 0) {
+            recipe.ingredients.forEach(i => this.addRecipeLine(i.productId, i.quantity));
+        } else {
+            this.addRecipeLine();
+        }
+        this.updateRecipeOutputUnit();
+        this.openModal('modalRecipe');
+    }
+
+    updateRecipeOutputUnit() {
+        const productId = this.recipeTargetProductId();
+        const product = this.products.find(p => p.id === productId);
+        const unit = product?.unitOfMeasure || this.recipeFor(productId)?.unit || '';
+        document.getElementById('recipeOutputUnit').innerText = unit ? `(${unit})` : '';
+    }
+
+    addRecipeLine(productId = null, quantity = null) {
+        const container = document.getElementById('recipeLinesContainer');
+        if (!container) return;
+        const row = document.createElement('div');
+        row.className = 'recipe-line-row';
+        // Static markup only; product names are added as <option> text in refreshRecipeLineOptions.
+        row.innerHTML = `
+            <select class="recipe-line-product" required aria-label="Raw material"></select>
+            <input type="number" class="recipe-line-qty" min="0.0001" step="any" required aria-label="Quantity per run">
+            <span class="line-unit"></span>
+            <button type="button" class="btn-line-remove" title="Remove this ingredient" aria-label="Remove this ingredient">&times;</button>`;
+        if (productId != null) row.dataset.productId = String(Number(productId));
+        row.querySelector('.recipe-line-qty').value = quantity != null ? Number(quantity) : '';
+        container.appendChild(row);
+        this.refreshRecipeLineOptions();
+    }
+
+    removeRecipeLine(row) {
+        if (!row || this.recipeLineRows().length <= 1) return;
+        row.remove();
+        this.refreshRecipeLineOptions();
+    }
+
+    /**
+     * Rebuilds each ingredient list: RAW_MATERIAL / BOTH products other than the recipe's own product,
+     * each usable once. A row whose choice became invalid moves to the first free raw material.
+     */
+    refreshRecipeLineOptions() {
+        const recipeProductId = this.recipeTargetProductId();
+        const rows = this.recipeLineRows();
+        const selected = rows.map(r => parseInt(r.querySelector('.recipe-line-product').value || r.dataset.productId));
+        const choices = this.products.filter(p =>
+            this.canBeIngredient(p) && p.id !== recipeProductId && (this.isActiveRecord(p) || selected.includes(p.id)));
+
+        rows.forEach((row, idx) => {
+            const select = row.querySelector('.recipe-line-product');
+            const taken = new Set(selected.filter((id, j) => j !== idx && !isNaN(id)));
+            let current = selected[idx];
+            if (isNaN(current) || !choices.some(c => c.id === current) || taken.has(current)) {
+                const free = choices.find(c => !taken.has(c.id));
+                current = free ? free.id : NaN;
+                selected[idx] = current;
+            }
+            select.innerHTML = choices.length > 0
+                ? choices.map(c => `<option value="${Number(c.id)}"${taken.has(c.id) ? ' disabled' : ''}>${this.esc(c.code)} — ${this.esc(c.name)}${taken.has(c.id) ? ' (already in recipe)' : ''}</option>`).join('')
+                : '<option value="" disabled selected>No raw materials registered</option>';
+            if (!isNaN(current)) select.value = String(current);
+            delete row.dataset.productId;
+            const product = this.products.find(p => p.id === current);
+            row.querySelector('.line-unit').innerText = product?.unitOfMeasure || '';
+            row.querySelector('.btn-line-remove').disabled = rows.length <= 1;
+        });
+        const addBtn = document.getElementById('btnRecipeAddLine');
+        if (addBtn) addBtn.disabled = choices.length === 0 || rows.length >= choices.length;
+    }
+
+    async handleRecipeSubmit(e) {
+        e.preventDefault();
+        const productId = this.recipeTargetProductId();
+        if (isNaN(productId)) {
+            this.showToast('Please choose the finished product this recipe makes.', 'error');
+            return;
+        }
+        const outputQuantity = parseFloat(document.getElementById('recipeOutputQty').value);
+        if (isNaN(outputQuantity) || outputQuantity <= 0) {
+            this.showToast('Enter an output quantity greater than zero.', 'error');
+            return;
+        }
+        const ingredients = this.recipeLineRows().map(row => ({
+            productId: parseInt(row.querySelector('.recipe-line-product').value),
+            quantity: parseFloat(row.querySelector('.recipe-line-qty').value)
+        }));
+        if (ingredients.length === 0) {
+            this.showToast('Add at least one raw material.', 'error');
+            return;
+        }
+        const seen = new Set();
+        for (const ing of ingredients) {
+            const code = this.products.find(p => p.id === ing.productId)?.code || 'an ingredient';
+            if (isNaN(ing.productId)) {
+                this.showToast('Please choose a raw material on every line.', 'error');
+                return;
+            }
+            if (seen.has(ing.productId)) {
+                this.showToast(`${code} is in the recipe twice. Each raw material can appear only once.`, 'error');
+                return;
+            }
+            seen.add(ing.productId);
+            if (isNaN(ing.quantity) || ing.quantity <= 0) {
+                this.showToast(`Enter a quantity greater than zero for ${code}.`, 'error');
+                return;
+            }
+        }
+        const payload = {
+            outputQuantity,
+            notes: document.getElementById('recipeNotes').value.trim() || null,
+            ingredients
+        };
+        const btn = document.getElementById('btnRecipeSubmit');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await this.api(`/recipes/${productId}`, { method: 'PUT', body: JSON.stringify(payload) });
+            this.showToast(`Recipe for ${res.productCode} saved: material cost ${this.fmtUnitCost(res.materialCostPerUnit)} per ${res.unit || 'unit'}.`, 'success');
+            this.logActivity(`Saved recipe for ${res.productCode}: ${(res.ingredients || []).length} raw material(s) per ${this.fmtQty(res.outputQuantity)} ${res.unit || ''}, material cost ${this.fmtUnitCost(res.materialCostPerUnit)}/${res.unit || 'unit'}`, 'success');
+            this.closeModal('modalRecipe');
+            this.editingRecipeProductId = null;
+            await this.loadAllData();
+        } catch (err) {
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    openDeleteRecipeModal(productId) {
+        const recipe = this.recipeFor(productId);
+        if (!recipe) return;
+        this.deleteRecipeProductId = recipe.productId;
+        document.getElementById('deleteRecipeText').innerText =
+            `The recipe for ${recipe.productCode} — ${recipe.productName} will be deleted. ` +
+            'New production batches cannot be planned for this product until it has a recipe again.';
+        this.openModal('modalDeleteRecipe');
+    }
+
+    async confirmDeleteRecipe() {
+        const productId = this.deleteRecipeProductId;
+        if (productId == null) return;
+        const recipe = this.recipeFor(productId);
+        const btn = document.getElementById('btnDeleteRecipeConfirm');
+        if (btn) btn.disabled = true;
+        try {
+            await this.api(`/recipes/${Number(productId)}`, { method: 'DELETE' });
+            const code = recipe?.productCode || `product #${productId}`;
+            this.showToast(`Recipe for ${code} deleted.`, 'success');
+            this.logActivity(`Deleted recipe for ${code}`, 'warning');
+            this.closeModal('modalDeleteRecipe');
+            this.deleteRecipeProductId = null;
+            await this.loadAllData();
+        } catch (err) {
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     }
 
     // --- GST invoices and payments ---

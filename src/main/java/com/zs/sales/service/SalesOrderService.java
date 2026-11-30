@@ -105,6 +105,9 @@ public class SalesOrderService {
             if (!Boolean.TRUE.equals(product.getIsActive())) {
                 throw new InvalidRequestException("Product " + product.getCode() + " is inactive and cannot be ordered.");
             }
+            if (!product.getProductType().canBeSold()) {
+                throw new InvalidRequestException("Product " + product.getCode() + " is a raw material and is not sold to customers.");
+            }
             ProfitCalculationResponse projection = profitCalculationService.computeProfit(
                     product, lineRequest.getOrderedQuantity(), lineRequest.getUnitPrice());
             order.addLine(SalesOrderLine.builder()

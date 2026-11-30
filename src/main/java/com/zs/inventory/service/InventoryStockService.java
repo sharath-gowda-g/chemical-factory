@@ -1,5 +1,6 @@
 package com.zs.inventory.service;
 
+import com.zs.common.exception.BusinessRuleViolationException;
 import com.zs.common.enums.LotStatus;
 import com.zs.common.exception.ResourceNotFoundException;
 import com.zs.audit.Audited;
@@ -161,6 +162,56 @@ public class InventoryStockService {
                     "Dispatched for " + consumerReference);
         }
         return allocations;
+    }
+
+    // ------------------------------------------------------------------ production
+
+    /**
+     * Issues raw material to a production batch: takes {@code quantity} from the product's released,
+     * unexpired lots (earliest expiry first), locking them, and records CONSUMED movements against
+     * the batch.
+     *
+     * @return the lots taken from, with quantities (for cost and traceability)
+     * @throws BusinessRuleViolationException if released stock is short
+     */
+    @Transactional
+    public List<LotAllocation> issueToProduction(Long productId, BigDecimal quantity, Long batchId, String batchNumber) {
+        List<MaterialLot> lots = lockReleasedLotsFifo(productId);
+        BigDecimal available = lots.stream().map(MaterialLot::getQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (available.compareTo(quantity) < 0) {
+            String code = lots.isEmpty() ? String.valueOf(productId) : lots.get(0).getProduct().getCode();
+            throw new BusinessRuleViolationException(String.format("Not enough released %s for %s: need %s, have %s.",
+                    code, batchNumber, quantity.stripTrailingZeros().toPlainString(), available.stripTrailingZeros().toPlainString()));
+        }
+        List<LotAllocation> taken = new ArrayList<>();
+        BigDecimal remaining = quantity;
+        for (MaterialLot lot : lots) {
+            if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
+                break;
+            }
+            BigDecimal qty = lot.consume(remaining, batchNumber);
+            remaining = remaining.subtract(qty);
+            taken.add(new LotAllocation(lot, qty));
+            materialLotRepository.save(lot);
+            recordMovement(lot, StockMovement.Type.CONSUMED, qty.negate(), "PRODUCTION_BATCH", batchId,
+                    "Issued to production batch " + batchNumber);
+        }
+        return taken;
+    }
+
+    /** Books a production batch's output as a new QUARANTINE lot, recorded as PRODUCED in the ledger. */
+    @Transactional
+    public MaterialLot receiveProducedLot(MaterialLot lot, String batchNumber) {
+        MaterialLot saved = materialLotRepository.save(lot);
+        recordMovement(saved, StockMovement.Type.PRODUCED, saved.getQuantity(), "PRODUCTION_BATCH", saved.getProductionBatchId(),
+                "Made by production batch " + batchNumber + "; awaiting QC");
+        return saved;
+    }
+
+    /** Lots by id (e.g. to show which lots went into a production batch). */
+    @Transactional(readOnly = true)
+    public Map<Long, MaterialLot> getLotsById(Collection<Long> lotIds) {
+        return materialLotRepository.findAllById(lotIds).stream().collect(java.util.stream.Collectors.toMap(MaterialLot::getId, l -> l));
     }
 
     // ------------------------------------------------------------------ quality control

@@ -1,5 +1,7 @@
 package com.zs.procurement.service;
 
+import com.zs.common.enums.ProductType;
+import com.zs.production.service.ProductionService;
 import com.zs.inventory.service.InventoryStockService;
 import com.zs.audit.Audited;
 import com.zs.common.enums.PurchaseOrderStatus;
@@ -64,6 +66,7 @@ public class ProcurementPlanningService {
     private final PurchaseOrderService purchaseOrderService;
     private final MaterialRequirementService materialRequirementService;
     private final ApplicationEventPublisher eventPublisher;
+    private final ProductionService productionService;
 
     /**
      * Sources the shortage created by a newly placed sales order, placing purchase orders
@@ -78,7 +81,7 @@ public class ProcurementPlanningService {
         SalesOrder order = salesOrderService.getSalesOrderEntity(salesOrderId);
         List<Long> productIds = order.getLines().stream().map(l -> l.getProduct().getId()).toList();
         SourcingOutcome outcome = source(productIds, productId -> Set.of(), order.getId(),
-                "sales order " + order.getOrderNumber(), "");
+                "sales order " + order.getOrderNumber(), "", true);
 
         materialRequirementService.recordSourcingOutcome(salesOrderId, outcome.message());
         log.info("Sourcing for {}: {}", order.getOrderNumber(), outcome.message());
@@ -143,17 +146,55 @@ public class ProcurementPlanningService {
      */
     private SourcingOutcome source(List<Long> productIds, Function<Long, Set<Long>> excludedSuppliers,
                                    Long salesOrderId, String purpose, String messagePrefix) {
+        return source(productIds, excludedSuppliers, salesOrderId, purpose, messagePrefix, false);
+    }
+
+    /**
+     * @param makeWhenPossible products with a recipe are made (a production batch is planned) instead
+     *                         of bought; their raw materials are then sourced from suppliers
+     */
+    private SourcingOutcome source(List<Long> productIds, Function<Long, Set<Long>> excludedSuppliers,
+                                   Long salesOrderId, String purpose, String messagePrefix, boolean makeWhenPossible) {
+        List<Long> requested = productIds.stream().distinct().toList();
+        List<Long> make = makeWhenPossible ? requested.stream().filter(productionService::canMake).toList() : List.of();
+        List<Long> buy = new ArrayList<>(requested.stream().filter(id -> !make.contains(id)).toList());
+        for (Long id : make) {
+            productionService.getIngredientIds(id).stream().filter(c -> !buy.contains(c)).forEach(buy::add);
+        }
+
         // Serialize sourcing per chemical (two simultaneous orders must not both order the same gap);
         // lock in product-id order so concurrent multi-line orders can never deadlock.
-        List<Product> products = productIds.stream().distinct().sorted().map(productService::lockProductForUpdate).toList();
+        Map<Long, Product> locked = new LinkedHashMap<>();
+        java.util.stream.Stream.concat(make.stream(), buy.stream()).distinct().sorted()
+                .forEach(id -> locked.put(id, productService.lockProductForUpdate(id)));
 
+        // 1. Made products: plan a production batch for the shortage (its raw materials become demand).
+        List<String> batches = new ArrayList<>();
+        List<String> messages = new ArrayList<>();
+        BigDecimal totalShortage = BigDecimal.ZERO;
+        for (Long id : make) {
+            Product product = locked.get(id);
+            BigDecimal shortage = netShortage(id);
+            if (shortage.signum() > 0) {
+                String batch = productionService.planForSalesOrder(id, shortage, salesOrderId);
+                batches.add(batch);
+                totalShortage = totalShortage.add(shortage);
+                messages.add(String.format("Shortage of %s %s %s. Production batch %s planned (made in the factory).",
+                        plain(shortage), product.getUnitOfMeasure(), product.getCode(), batch));
+            } else {
+                messages.add(String.format("No production needed: stock and planned batches cover all open demand for %s.", product.getCode()));
+            }
+        }
+
+        // 2. Bought products and the raw materials of made ones: order from suppliers.
         Map<Product, Plan> plans = new LinkedHashMap<>();
         Map<Product, Boolean> hadExclusions = new LinkedHashMap<>();
-        for (Product product : products) {
-            BigDecimal shortage = netShortage(product.getId());
-            Set<Long> excluded = excludedSuppliers.apply(product.getId());
+        for (Long id : buy) {
+            Product product = locked.get(id);
+            BigDecimal shortage = netShortage(id);
+            Set<Long> excluded = excludedSuppliers.apply(id);
             hadExclusions.put(product, !excluded.isEmpty());
-            List<SupplierProduct> offers = supplierService.getOfferEntitiesForProduct(product.getId()).stream()
+            List<SupplierProduct> offers = supplierService.getOfferEntitiesForProduct(id).stream()
                     .filter(o -> !excluded.contains(o.getSupplier().getId()))
                     .toList();
             plans.put(product, shortage.compareTo(BigDecimal.ZERO) > 0 ? SourcingPlanner.plan(offers, shortage) : null);
@@ -161,23 +202,30 @@ public class ProcurementPlanningService {
 
         Map<Allocation, String> poByAllocation = placePurchaseOrders(plans, salesOrderId, purpose);
         List<String> placed = poByAllocation.values().stream().distinct().toList();
-        BigDecimal totalShortage = plans.values().stream().filter(Objects::nonNull).map(Plan::shortage)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        totalShortage = totalShortage.add(plans.values().stream().filter(Objects::nonNull).map(Plan::shortage)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
         BigDecimal totalUncovered = plans.values().stream().filter(Objects::nonNull).map(Plan::uncovered)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        String message = messagePrefix + plans.entrySet().stream()
-                .map(e -> e.getValue() == null
-                        ? String.format("No purchase needed: stock and open purchase orders cover all open demand for %s.", e.getKey().getCode())
-                        : describe(e.getKey(), e.getValue(), poByAllocation, hadExclusions.get(e.getKey())))
-                .collect(Collectors.joining(" | "));
-        return new SourcingOutcome(totalShortage, placed, totalUncovered, message);
+        plans.forEach((product, plan) -> messages.add(plan == null
+                ? String.format("No purchase needed: stock and open purchase orders cover all open demand for %s.", product.getCode())
+                : describe(product, plan, poByAllocation, hadExclusions.get(product))));
+        return new SourcingOutcome(totalShortage, placed, totalUncovered, messagePrefix + String.join(" | ", messages), batches);
     }
 
+    /**
+     * What still has to be found for a chemical:
+     * <pre>
+     *   demand of confirmed sales orders + raw material planned batches still need
+     *   - stock (released + quarantine) - open purchase orders - output of planned/running batches
+     * </pre>
+     */
     private BigDecimal netShortage(Long productId) {
-        BigDecimal openDemand = salesOrderService.getOpenDemandQuantity(productId);
-        BigDecimal stock = inventoryStockService.getStockLevel(productId).total();
-        BigDecimal onOrder = purchaseOrderService.getOpenOrderedQuantity(productId);
-        return openDemand.subtract(stock).subtract(onOrder).max(BigDecimal.ZERO);
+        BigDecimal demand = salesOrderService.getOpenDemandQuantity(productId)
+                .add(productionService.getPlannedMaterialDemand(productId));
+        BigDecimal supply = inventoryStockService.getStockLevel(productId).total()
+                .add(purchaseOrderService.getOpenOrderedQuantity(productId))
+                .add(productionService.getUpcomingOutput(productId));
+        return demand.subtract(supply).max(BigDecimal.ZERO);
     }
 
     /**
@@ -230,7 +278,9 @@ public class ProcurementPlanningService {
             sb.append('.');
         }
         if (!plan.fullyCovered()) {
-            String advice = plan.allocations().isEmpty()
+            String advice = product.getProductType() == ProductType.FINISHED
+                    ? "it is made in the factory: add a recipe for it."
+                    : plan.allocations().isEmpty()
                     ? "add this chemical to a supplier's catalog or buy it manually."
                     : "supplier capacity is not enough; arrange another supplier.";
             sb.append(String.format(" SHORTAGE NOT COVERED: %s %s — %s", plain(plan.uncovered()), unit, advice));

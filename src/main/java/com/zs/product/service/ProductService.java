@@ -1,5 +1,6 @@
 package com.zs.product.service;
 
+import com.zs.common.enums.ProductType;
 import com.zs.common.tax.GstRates;
 import com.zs.product.dto.ProductUpdateRequest;
 import com.zs.audit.Audited;
@@ -65,6 +66,7 @@ public class ProductService {
                 .standardCost(stdCost)
                 .benchmarkSellingPrice(request.getBenchmarkSellingPrice() != null ? request.getBenchmarkSellingPrice() : BigDecimal.ZERO)
                 .rawMaterialsDescription(request.getRawMaterialsDescription())
+                .productType(request.getProductType() != null ? request.getProductType() : ProductType.BOTH)
                 .hsnCode(blankToNull(request.getHsnCode()))
                 .gstRate(GstRates.require(request.getGstRate() != null ? request.getGstRate() : GstRates.DEFAULT))
                 .isActive(true)
@@ -95,6 +97,9 @@ public class ProductService {
             product.setSafetyStockQuantity(request.getSafetyStockQuantity());
         }
         product.setRawMaterialsDescription(request.getRawMaterialsDescription());
+        if (request.getProductType() != null) {
+            product.setProductType(request.getProductType());
+        }
         if (request.getHsnCode() != null) {
             product.setHsnCode(blankToNull(request.getHsnCode()));
         }
@@ -258,11 +263,24 @@ public class ProductService {
     public List<ProductResponse> getActiveCatalog() {
         Map<Long, StockLevel> stock = inventoryStockService.getStockLevelsForAllProducts();
         return productRepository.findByIsActiveTrueOrderByIdAsc().stream()
+                .filter(p -> p.getProductType().canBeSold())
                 .map(p -> mapToResponse(p, stock.getOrDefault(p.getId(), StockLevel.EMPTY)))
                 .collect(Collectors.toList());
     }
 
     // ------------------------------------------------------------------ module API for other modules
+
+    /**
+     * Sets a made product's raw material cost per unit to its recipe cost, so order costing and
+     * profit projections use what the ingredients actually cost.
+     */
+    @Transactional
+    public void updateRawMaterialCostFromRecipe(Long productId, BigDecimal costPerUnit) {
+        Product product = getProductEntity(productId);
+        product.setRawMaterialCost(costPerUnit);
+        product.setStandardCost(costPerUnit.add(product.getProductionCost() != null ? product.getProductionCost() : BigDecimal.ZERO));
+        productRepository.save(product);
+    }
 
     /**
      * Loads a product entity for use by other modules (e.g. to reference it from an order).
@@ -316,6 +334,7 @@ public class ProductService {
                 .standardCost(p.getStandardCost())
                 .benchmarkSellingPrice(p.getBenchmarkSellingPrice())
                 .rawMaterialsDescription(p.getRawMaterialsDescription())
+                .productType(p.getProductType())
                 .hsnCode(p.getHsnCode())
                 .gstRate(p.getGstRate())
                 .availableStock(availableStock)
