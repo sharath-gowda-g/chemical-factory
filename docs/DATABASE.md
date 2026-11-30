@@ -15,6 +15,7 @@ Chemical-Factory stores its data in **PostgreSQL 16**. The schema is owned by **
 | `V7__lot_expiry_control.sql` | `EXPIRED` lot status and movement type, expiry-after-manufacturing check, expiry index |
 | `V8__supplier_po_responses_and_partial_receipts.sql` | Supplier answers on POs (statuses `SENT`/`ACCEPTED`/`REJECTED`/`SHIPPED`/`PARTIALLY_RECEIVED`, answer and shipment columns), link from automatic POs to their sales order, several lots per PO line |
 | `V9__gst_invoices_and_payments.sql` | HSN code and GST rate on products, GST state on customers, `invoices`, `invoice_lines`, `payments`, invoice number sequence |
+| `V10__recipes_and_production.sql` | `products.product_type`, `recipes`, `recipe_lines`, `production_batches`, `production_batch_components`, `production_lot_issues`, `material_lots.production_batch_id`, `PRODUCED` movement type |
 
 ---
 
@@ -255,6 +256,7 @@ Common columns: all tables except the append-only ledgers (`audit_log`, `stock_m
 | `benchmark_selling_price` | Default price for customer-portal orders |
 | `safety_stock_quantity` | **Reorder level**: the minimum released stock to keep |
 | `is_active` | Inactive products cannot be ordered and are hidden from customers |
+| `product_type` | `RAW_MATERIAL` (bought, used in recipes, not sold), `FINISHED` (made from a recipe and sold, not bought) or `BOTH` (default) |
 | `hsn_code` | HSN code printed on GST invoices (4–8 digits) |
 | `gst_rate` | GST % (0, 0.25, 3, 5, 12, 18 or 28; default 18) |
 
@@ -321,7 +323,8 @@ before it ships (`SENT` or `ACCEPTED`).
 | Column | Notes |
 | :--- | :--- |
 | `lot_number` (unique) | `LOT-<product code>-<PO number>`; later deliveries of the same line add `-2`, `-3`, … |
-| `product_id`, `purchase_order_line_id` | Origin |
+| `product_id`, `purchase_order_line_id` | Origin of a purchased lot |
+| `production_batch_id` | Origin of a lot made in the factory (null for purchased lots) |
 | `quantity` | Current on-hand quantity |
 | `unit_cost` | Landed raw material cost (the PO line price) |
 | `status` | `QUARANTINE` → `RELEASED` / `REJECTED` → `CONSUMED`; `EXPIRED` once past `expiry_date` |
@@ -336,7 +339,7 @@ before it ships (`SENT` or `ACCEPTED`).
 
 | Column | Notes |
 | :--- | :--- |
-| `movement_type` | `RECEIVED`, `RELEASED`, `REJECTED`, `CONSUMED`, `EXPIRED`, `OPENING_BALANCE` (migration V6) |
+| `movement_type` | `RECEIVED`, `PRODUCED`, `RELEASED`, `REJECTED`, `CONSUMED` (dispatched, or issued to a production batch: see `reference_type`), `EXPIRED`, `OPENING_BALANCE` (migration V6) |
 | `quantity` | Signed change of the lot's on-hand quantity (status-only changes record 0) |
 | `balance_after` | The lot's quantity after the movement |
 | `reference_type`, `reference_id` | What caused it (`PURCHASE_ORDER_LINE`, `QUALITY_INSPECTION`, `SALES_ORDER_LINE`) |
@@ -381,6 +384,48 @@ than outstanding: the invoice row is locked while a payment is recorded), `metho
 (`BANK_TRANSFER`, `UPI`, `CHEQUE`, `CASH`, `CARD`), `reference` (UTR / cheque no.), `notes`,
 `recorded_by`.
 
+### 3.7 Production
+
+```mermaid
+erDiagram
+    PRODUCTS ||--o| RECIPES : "made by"
+    RECIPES ||--|{ RECIPE_LINES : "needs"
+    PRODUCTS ||--o{ RECIPE_LINES : "ingredient"
+    PRODUCTS ||--o{ PRODUCTION_BATCHES : "made in"
+    PRODUCTION_BATCHES ||--|{ PRODUCTION_BATCH_COMPONENTS : "needs"
+    PRODUCTION_BATCHES ||--o{ PRODUCTION_LOT_ISSUES : "used"
+    MATERIAL_LOTS ||--o{ PRODUCTION_LOT_ISSUES : "issued from"
+    PRODUCTION_BATCHES |o--o| MATERIAL_LOTS : "output lot"
+```
+
+**`recipes`**: one per finished product (`product_id` unique): `output_quantity` (what the
+ingredient quantities make, in the product's unit), `notes`. Saving a recipe sets the product's
+`raw_material_cost` to the recipe's material cost per unit (ingredients at their best supplier
+price), so order costing uses real ingredient costs.
+
+**`recipe_lines`**: `component_product_id` (a `RAW_MATERIAL` or `BOTH` product, never the product
+itself, once per recipe) and `quantity` in the ingredient's own unit.
+
+**`production_batches`**: `batch_number` (`PB-<year>-<6 digits>`), `product_id`, `planned_quantity`,
+`planned_date`, `source_sales_order_id` (when planned automatically for an order), `status`, and on
+completion `actual_quantity`, `material_cost` (what the issued lots cost), `conversion_cost`
+(product's `production_cost` × actual output), `unit_cost` = (material + conversion) / actual,
+`yield_percent` = actual / planned × 100, `waste_quantity` = planned − actual, `output_lot_id`.
+
+| Status | Meaning |
+| :--- | :--- |
+| `PLANNED` | Recipe copied, nothing issued yet; can be cancelled |
+| `IN_PROGRESS` | All raw materials issued (all or nothing, earliest expiry first) |
+| `COMPLETED` | Output booked as a `QUARANTINE` lot; it must pass QC before dispatch |
+| `FAILED` | Completed with no usable output; the material cost is a loss |
+| `CANCELLED` | Withdrawn before starting |
+
+**`production_batch_components`**: the recipe scaled to the batch and copied when planned
+(`required_quantity`), plus `issued_quantity`. Editing a recipe later never changes a planned batch.
+
+**`production_lot_issues`**: exactly which raw material lots went into which batch, with quantity
+and unit cost (traceability from a finished lot back to its suppliers).
+
 ---
 
 ## 4. How data flows
@@ -414,7 +459,8 @@ sequenceDiagram
 
 - Sales order: `CONFIRMED` → `DELIVERED` | `CANCELLED`
 - Purchase order: `SENT` → `ACCEPTED` → `SHIPPED` → `PARTIALLY_RECEIVED` → `RECEIVED`; `SENT` → `REJECTED` (by the supplier); `SENT` | `ACCEPTED` → `CANCELLED` (by the factory). Goods can be received once accepted.
-- Lot: `QUARANTINE` → `RELEASED` → `CONSUMED`, or `QUARANTINE` → `REJECTED`; a quarantined or released lot past its expiry date → `EXPIRED`
+- Lot: `QUARANTINE` → `RELEASED` → `CONSUMED`, or `QUARANTINE` → `REJECTED`; a quarantined or released lot past its expiry date → `EXPIRED`. Lots are created by receiving a purchase order or completing a production batch.
+- Production batch: `PLANNED` → `IN_PROGRESS` → `COMPLETED` | `FAILED`; `PLANNED` → `CANCELLED`
 
 **Derived values (computed, not stored)**
 
@@ -424,8 +470,10 @@ sequenceDiagram
 | Dispatch order | Earliest `expiry_date` first (FEFO), lots without expiry last, then oldest first (FIFO) |
 | Quarantine stock | Σ `quantity` of QUARANTINE lots |
 | On order | Σ (`ordered_quantity` − `received_quantity`) of lines on open POs (`SENT`, `ACCEPTED`, `SHIPPED`, `PARTIALLY_RECEIVED`) |
+| Upcoming output | Σ `planned_quantity` of `PLANNED` and `IN_PROGRESS` batches of a product |
+| Planned material demand | Σ (`required_quantity` − `issued_quantity`) of a raw material on `PLANNED` batches |
 | Open demand | Σ `ordered_quantity` of lines on CONFIRMED sales orders |
-| Shortage to source | open demand − (available + quarantine) − on order |
+| Shortage to source | open demand + planned material demand − (available + quarantine) − on order − upcoming output. A product with a recipe gets a production batch for its shortage; everything else (including that batch's raw materials) is bought from suppliers. |
 
 ---
 
@@ -443,6 +491,7 @@ sequenceDiagram
 | `inventory` | `material_lots`, `stock_movements`, `lot_allocations` |
 | `quality` | `quality_inspections` |
 | `billing` | `invoices`, `invoice_lines`, `payments` |
+| `production` | `recipes`, `recipe_lines`, `production_batches`, `production_batch_components`, `production_lot_issues` |
 
 Only the owning module's repositories read or write its tables; other modules go through its
 service API. `ArchitectureTest` enforces this at build time.
@@ -461,6 +510,10 @@ service API. `ArchitectureTest` enforces this at build time.
 5. Update this document.
 
 ## 7. Known limitations
+
+- Recipes are one level deep for planning: an ingredient that itself has a recipe is still bought,
+  not made. A product with a recipe is always made, never bought, when an order needs it.
+- One recipe per product, no versions; planned batches keep their own copy of the quantities.
 
 - Timestamps are `timestamp without time zone` in the server's local time. Before deploying across
   time zones, migrate them to `timestamptz`/UTC.

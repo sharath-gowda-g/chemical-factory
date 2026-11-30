@@ -913,6 +913,124 @@ class ApiEndToEndContractTest {
         perform(get(API + "/invoices"), customerToken, null).andExpect(status().isForbidden());
     }
 
+    @Test
+    @DisplayName("Production: recipe, order for a made product plans a batch and buys its raw materials, issue, output lot, QC, dispatch")
+    void recipesAndProduction() throws Exception {
+        long acid = id(adminPost("/products", Map.of("code", "E2E-RM-ACID-" + runId, "name", "Citric Acid E2E",
+                "productType", "RAW_MATERIAL", "rawMaterialCost", 10), 201));
+        long water = id(adminPost("/products", Map.of("code", "E2E-RM-H2O-" + runId, "name", "DM Water E2E",
+                "productType", "RAW_MATERIAL", "rawMaterialCost", 1), 201));
+        long cleaner = id(adminPost("/products", Map.of("code", "E2E-FG-CLN-" + runId, "name", "Descaler E2E",
+                "productType", "FINISHED", "productionCost", 2, "benchmarkSellingPrice", 20, "hsnCode", "34029099"), 201));
+        long customerId = id(adminPost("/customers", Map.of("customerCode", "E2E-PRC-" + runId, "name", "Descaler Buyer",
+                "stateCode", "29"), 201));
+        long supplierId = supplier("PRD", "5");
+        addToCatalog(supplierId, acid, "10", "100000");
+        addToCatalog(supplierId, water, "1", "100000");
+
+        // Rules: raw materials are not sold; finished goods are not bought; a recipe cannot use a finished good.
+        perform(post(API + "/sales-orders"), adminToken, Map.of("customerId", customerId, "productId", acid,
+                "orderedQuantity", 1, "unitPrice", 10)).andExpect(status().isBadRequest());
+        perform(put(API + "/suppliers/" + supplierId + "/products/" + cleaner), adminToken,
+                Map.of("unitPrice", 5, "maxSupplyQuantity", 10)).andExpect(status().isBadRequest());
+        error(perform(put(API + "/recipes/" + acid), adminToken, Map.of("outputQuantity", 1,
+                "ingredients", List.of(Map.of("productId", water, "quantity", 1)))).andExpect(status().isConflict()));
+        error(perform(put(API + "/recipes/" + cleaner), adminToken, Map.of("outputQuantity", 1,
+                "ingredients", List.of(Map.of("productId", cleaner, "quantity", 1)))).andExpect(status().isConflict()));
+
+        // Recipe: 100 L descaler = 40 L acid (₹10) + 60 L water (₹1) -> ₹460 per run, ₹4.60 per litre.
+        JsonNode recipe = data(perform(put(API + "/recipes/" + cleaner), adminToken, Map.of("outputQuantity", 100,
+                "ingredients", List.of(Map.of("productId", acid, "quantity", 40), Map.of("productId", water, "quantity", 60))))
+                .andExpect(status().isOk()));
+        assertMoney(recipe, "materialCostPerRun", "460");
+        assertMoney(recipe, "materialCostPerUnit", "4.6");
+        assertThat(recipe.get("ingredients").get(0).get("costSource").asText()).isEqualTo("SUPPLIER");
+        assertMoney(data(adminGet("/products/" + cleaner, 200)), "rawMaterialCost", "4.6");
+
+        // A customer order for 200 L: a batch is planned and its raw materials are ordered from the supplier.
+        JsonNode so = data(adminPost("/sales-orders", Map.of("customerId", customerId, "productId", cleaner,
+                "orderedQuantity", 200, "unitPrice", 20), 201));
+        long soId = so.get("id").asLong();
+        assertThat(so.get("productionBatchNumbers")).hasSize(1);
+        assertThat(so.get("procurementMessage").asText()).contains("Production batch PB-");
+        JsonNode po = po("PO-AUTO-" + soId + "-1");
+        assertThat(po.get("lineCount").asInt()).isEqualTo(2);   // 80 L acid + 120 L water
+        assertMoney(po, "totalAmount", "920");
+        JsonNode batch = data(adminGet("/production-batches", 200)).get(0);
+        long batchId = batch.get("id").asLong();
+        assertThat(batch.get("batchNumber").asText()).isEqualTo(so.get("productionBatchNumbers").get(0).asText());
+        assertThat(batch.get("status").asText()).isEqualTo("PLANNED");
+        assertThat(batch.get("sourceSalesOrderId").asLong()).isEqualTo(soId);
+        assertThat(batch.get("materialsAvailable").asBoolean()).isFalse();
+
+        // Cannot start before the raw materials are in stock and released.
+        assertThat(error(adminPostRaw("/production-batches/" + batchId + "/start", null).andExpect(status().isConflict()))
+                .get("message").asText()).contains("raw material short");
+
+        accept(po.get("id").asLong());
+        for (JsonNode line : po.get("lines")) {
+            long lot = id(adminPost("/inventory/receive", Map.of("purchaseOrderId", po.get("id").asLong(),
+                    "purchaseOrderLineId", line.get("id").asLong()), 201));
+            adminPost("/qc-inspections", Map.of("materialLotId", lot, "status", "PASSED"), 201);
+        }
+        assertThat(data(adminGet("/production-batches/" + batchId, 200)).get("materialsAvailable").asBoolean()).isTrue();
+
+        // Start: raw material lots are issued and recorded.
+        JsonNode started = data(adminPost("/production-batches/" + batchId + "/start", null, 200));
+        assertThat(started.get("status").asText()).isEqualTo("IN_PROGRESS");
+        assertThat(started.get("issues")).hasSize(2);
+        assertMoney(started, "materialCost", "920");
+        assertMoney(data(adminGet("/products/" + acid, 200)), "availableStock", "0");
+        perform(post(API + "/production-batches/" + batchId + "/cancel"), adminToken, Map.of("reason", "x"))
+                .andExpect(status().isConflict());
+
+        // Complete with 190 L: yield 95 %, waste 10 L, cost (920 + 190 x 2) / 190 = 6.8421 per litre.
+        JsonNode done = data(adminPost("/production-batches/" + batchId + "/complete", Map.of("actualQuantity", 190,
+                "expiryDate", LocalDate.now().plusYears(1).toString()), 200));
+        assertThat(done.get("status").asText()).isEqualTo("COMPLETED");
+        assertMoney(done, "yieldPercent", "95");
+        assertMoney(done, "wasteQuantity", "10");
+        assertMoney(done, "conversionCost", "380");
+        assertMoney(done, "unitCost", "6.8421");
+        long outputLot = done.get("outputLotId").asLong();
+        JsonNode lot = data(adminGet("/inventory/lots/" + outputLot, 200));
+        assertThat(lot.get("status").asText()).isEqualTo("QUARANTINE");
+        assertThat(lot.get("productionBatchId").asLong()).isEqualTo(batchId);
+        assertMoney(lot, "quantity", "190");
+        JsonNode movements = data(adminGet("/inventory/lots/" + outputLot + "/movements", 200));
+        assertThat(movements.get(0).get("movementType").asText()).isEqualTo("PRODUCED");
+
+        // Output passes QC; 190 of 200 L made, so the order still waits for 10 L more.
+        adminPost("/qc-inspections", Map.of("materialLotId", outputLot, "status", "PASSED"), 201);
+        error(adminPostRaw("/sales-orders/" + soId + "/deliver", null).andExpect(status().isConflict()));
+
+        // A second, manual batch of 10 L makes up the difference; then the order ships and is invoiced.
+        adminPost("/purchase-orders", Map.of("supplierId", supplierId, "lines", List.of(
+                Map.of("productId", acid, "orderedQuantity", 4, "unitPrice", 10),
+                Map.of("productId", water, "orderedQuantity", 6, "unitPrice", 1))), 201);
+        JsonNode topUpPo = data(adminGet("/purchase-orders", 200));
+        long topUp = 0;
+        for (JsonNode p : topUpPo) {
+            if (p.get("supplierId").asLong() == supplierId && "SENT".equals(p.get("status").asText())) topUp = p.get("id").asLong();
+        }
+        accept(topUp);
+        for (JsonNode line : data(adminGet("/purchase-orders/" + topUp, 200)).get("lines")) {
+            long l = id(adminPost("/inventory/receive", Map.of("purchaseOrderId", topUp, "purchaseOrderLineId", line.get("id").asLong()), 201));
+            adminPost("/qc-inspections", Map.of("materialLotId", l, "status", "PASSED"), 201);
+        }
+        long second = id(adminPost("/production-batches", Map.of("productId", cleaner, "quantity", 10), 201));
+        adminPost("/production-batches/" + second + "/start", null, 200);
+        long secondLot = data(adminPost("/production-batches/" + second + "/complete", Map.of("actualQuantity", 10), 200))
+                .get("outputLotId").asLong();
+        adminPost("/qc-inspections", Map.of("materialLotId", secondLot, "status", "PASSED"), 201);
+
+        JsonNode delivered = data(adminPost("/sales-orders/" + soId + "/deliver", null, 200));
+        assertThat(delivered.get("status").asText()).isEqualTo("DELIVERED");
+        JsonNode invoice = data(adminGet("/invoices/sales-order/" + soId, 200));
+        assertThat(invoice.get("lines").get(0).get("hsnCode").asText()).isEqualTo("34029099");
+        assertMoney(invoice, "grandTotal", "4720");   // 4000 + 18 %
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** Records the supplier's acceptance (as staff would after a phone call) so goods can be received. */

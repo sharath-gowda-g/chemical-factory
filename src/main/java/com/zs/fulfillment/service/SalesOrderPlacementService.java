@@ -33,6 +33,7 @@ public class SalesOrderPlacementService {
         SourcingOutcome outcome = procurementPlanningService.sourceShortageForNewOrder(order.getId());
         order.setProcurementMessage(outcome.message());
         order.setAutoPurchaseOrderNumbers(outcome.purchaseOrderNumbers());
+        order.setProductionBatchNumbers(outcome.productionBatchNumbers());
         return order;
     }
 

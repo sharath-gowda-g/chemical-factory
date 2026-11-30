@@ -52,6 +52,8 @@ public class SalesOrderResponse {
 
     /** Purchase orders placed automatically for this order's shortage (staff view only). */
     private List<String> autoPurchaseOrderNumbers;
+    /** Production batches planned for products made in the factory (staff orders only). */
+    private List<String> productionBatchNumbers;
 
     /** One chemical on the order. */
     @Getter
