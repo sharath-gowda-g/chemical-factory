@@ -1,5 +1,6 @@
 package com.zs.customer.dto;
 
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
@@ -22,6 +23,10 @@ public class CustomerRequest {
     private String name;
 
     private String gstNumber;
+
+    /** GST state code, 2 digits (e.g. 29 = Karnataka). Optional: taken from the GSTIN when omitted. */
+    @Pattern(regexp = "^[0-9]{2}$", message = "State code must be 2 digits, e.g. 29 for Karnataka")
+    private String stateCode;
 
     @Email(message = "Invalid email format")
     private String email;

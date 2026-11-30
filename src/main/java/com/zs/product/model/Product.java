@@ -62,6 +62,15 @@ public class Product extends BaseEntity {
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 
+    /** HSN code printed on GST invoices (4 to 8 digits). */
+    @Column(name = "hsn_code", length = 8)
+    private String hsnCode;
+
+    /** GST rate in percent: CGST + SGST (half each) within the state, IGST across states. */
+    @Builder.Default
+    @Column(name = "gst_rate", precision = 5, scale = 2, nullable = false)
+    private BigDecimal gstRate = new BigDecimal("18.00");
+
     /** Reactor conversion cost per unit, treating an unset value as zero. */
     public BigDecimal productionCostOrZero() {
         return productionCost != null ? productionCost : BigDecimal.ZERO;

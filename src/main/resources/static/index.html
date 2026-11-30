@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Chemical Factory — Operations & Manufacturing Console</title>
-    <link rel="stylesheet" href="css/style.css?v=42">
+    <link rel="stylesheet" href="css/style.css?v=43">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -40,6 +40,9 @@
                 </button>
                 <button class="nav-item" data-tab="sales">
                     <span>Sales Orders (Demand)</span>
+                </button>
+                <button class="nav-item" data-tab="invoices">
+                    <span>Invoices & Payments</span>
                 </button>
                 <button class="nav-item" data-tab="procurement">
                     <span>MRP & Purchase Orders</span>
@@ -331,13 +334,14 @@
                                         <th>Code</th>
                                         <th>Company Name</th>
                                         <th>GSTIN</th>
+                                        <th>State</th>
                                         <th>Email</th>
                                         <th>Delivery Address</th>
                                         <th>Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr><td colspan="6" class="text-center text-muted">No customers found.</td></tr>
+                                    <tr><td colspan="7" class="text-center text-muted">No customers found.</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -410,6 +414,101 @@
                             </thead>
                             <tbody>
                                 <tr><td colspan="12" class="text-center text-muted">No sales orders found.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 4b: GST INVOICES & PAYMENTS -->
+            <section id="tab-invoices" class="tab-pane">
+                <div class="kpi-grid">
+                    <div class="kpi-card" style="cursor: default;">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Total Outstanding</span>
+                            <span class="kpi-value" id="kpiInvOutstanding">₹0.00</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" style="cursor: default;">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Overdue</span>
+                            <span class="kpi-value" id="kpiInvOverdue">₹0.00</span>
+                        </div>
+                    </div>
+                    <div class="kpi-card" style="cursor: default;">
+                        <div class="kpi-data">
+                            <span class="kpi-label">Unpaid Invoices</span>
+                            <span class="kpi-value" id="kpiInvUnpaid">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card mb-20">
+                    <div class="card-header">
+                        <div>
+                            <h3>GST Tax Invoices</h3>
+                            <p class="section-subtitle">Issued automatically when a sales order is delivered; record customer payments against them</p>
+                        </div>
+                        <div class="header-actions">
+                            <div class="search-box">
+                                <input type="text" id="searchInvoices" placeholder="Search invoice, customer or order...">
+                            </div>
+                            <div class="btn-group">
+                                <button class="btn btn-outline btn-sm active invoice-filter" data-filter="ALL">All</button>
+                                <button class="btn btn-outline btn-sm invoice-filter" data-filter="ISSUED">Unpaid</button>
+                                <button class="btn btn-outline btn-sm invoice-filter" data-filter="PARTIALLY_PAID">Partly Paid</button>
+                                <button class="btn btn-outline btn-sm invoice-filter" data-filter="PAID">Paid</button>
+                                <button class="btn btn-outline btn-sm invoice-filter" data-filter="CANCELLED">Cancelled</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="invoicesTable">
+                            <thead>
+                                <tr>
+                                    <th>Invoice #</th>
+                                    <th>Date</th>
+                                    <th>Customer</th>
+                                    <th>Order #</th>
+                                    <th>Grand Total (₹)</th>
+                                    <th>Paid (₹)</th>
+                                    <th>Outstanding (₹)</th>
+                                    <th>Due Date</th>
+                                    <th>Status</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="10" class="text-center text-muted">No invoices issued yet.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h3>Outstanding by Customer</h3>
+                            <p class="section-subtitle" id="outstandingAsOf">Receivables ageing by days past the due date</p>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="data-table" id="outstandingTable">
+                            <thead>
+                                <tr>
+                                    <th>Customer</th>
+                                    <th>Open Invoices</th>
+                                    <th>Outstanding (₹)</th>
+                                    <th>Not Yet Due (₹)</th>
+                                    <th>1–30 Days (₹)</th>
+                                    <th>31–60 Days (₹)</th>
+                                    <th>61–90 Days (₹)</th>
+                                    <th>90+ Days (₹)</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr><td colspan="9" class="text-center text-muted">Nothing outstanding.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -722,6 +821,24 @@
                             <input type="number" id="prodBenchmarkPrice" value="18.00" min="0" step="0.01" required>
                         </div>
                     </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label for="prodHsnCode">HSN Code <span class="text-muted">(4–8 digits)</span></label>
+                            <input type="text" id="prodHsnCode" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="e.g. 2806" title="HSN code: 4 to 8 digits" style="font-family: 'JetBrains Mono', monospace;">
+                        </div>
+                        <div class="form-group flex-1">
+                            <label for="prodGstRate">GST Rate</label>
+                            <select id="prodGstRate">
+                                <option value="0">0%</option>
+                                <option value="0.25">0.25%</option>
+                                <option value="3">3%</option>
+                                <option value="5">5%</option>
+                                <option value="12">12%</option>
+                                <option value="18" selected>18%</option>
+                                <option value="28">28%</option>
+                            </select>
+                        </div>
+                    </div>
                     <div class="form-group">
                         <label>Raw Materials & Synthesis Route Description</label>
                         <input type="text" id="prodRawMaterialsDesc" placeholder="e.g. Chlorine Gas + Hydrogen Gas (Direct Synthesis)">
@@ -759,6 +876,48 @@
                     <div class="form-group">
                         <label>GST Number (GSTIN)</label>
                         <input type="text" id="custGst" placeholder="e.g. 29ABCDE1234F1Z5" maxlength="20" style="text-transform: uppercase; font-family: 'JetBrains Mono', monospace;">
+                    </div>
+                    <div class="form-group">
+                        <label for="custStateCode">GST State <span class="text-muted">(decides CGST + SGST or IGST on invoices)</span></label>
+                        <select id="custStateCode">
+                            <option value="">From GSTIN (first two digits)</option>
+                            <option value="01">01 — Jammu and Kashmir</option>
+                            <option value="02">02 — Himachal Pradesh</option>
+                            <option value="03">03 — Punjab</option>
+                            <option value="04">04 — Chandigarh</option>
+                            <option value="05">05 — Uttarakhand</option>
+                            <option value="06">06 — Haryana</option>
+                            <option value="07">07 — Delhi</option>
+                            <option value="08">08 — Rajasthan</option>
+                            <option value="09">09 — Uttar Pradesh</option>
+                            <option value="10">10 — Bihar</option>
+                            <option value="11">11 — Sikkim</option>
+                            <option value="12">12 — Arunachal Pradesh</option>
+                            <option value="13">13 — Nagaland</option>
+                            <option value="14">14 — Manipur</option>
+                            <option value="15">15 — Mizoram</option>
+                            <option value="16">16 — Tripura</option>
+                            <option value="17">17 — Meghalaya</option>
+                            <option value="18">18 — Assam</option>
+                            <option value="19">19 — West Bengal</option>
+                            <option value="20">20 — Jharkhand</option>
+                            <option value="21">21 — Odisha</option>
+                            <option value="22">22 — Chhattisgarh</option>
+                            <option value="23">23 — Madhya Pradesh</option>
+                            <option value="24">24 — Gujarat</option>
+                            <option value="26">26 — Dadra and Nagar Haveli and Daman and Diu</option>
+                            <option value="27">27 — Maharashtra</option>
+                            <option value="29">29 — Karnataka</option>
+                            <option value="30">30 — Goa</option>
+                            <option value="31">31 — Lakshadweep</option>
+                            <option value="32">32 — Kerala</option>
+                            <option value="33">33 — Tamil Nadu</option>
+                            <option value="34">34 — Puducherry</option>
+                            <option value="35">35 — Andaman and Nicobar Islands</option>
+                            <option value="36">36 — Telangana</option>
+                            <option value="37">37 — Andhra Pradesh</option>
+                            <option value="38">38 — Ladakh</option>
+                        </select>
                     </div>
                     <div class="form-group">
                         <label>Email Address</label>
@@ -1349,7 +1508,71 @@
         </div>
     </div>
 
-    <!-- MODAL: CANCEL SALES ORDER / PURCHASE ORDER (shared) -->
+    <!-- MODAL: GST TAX INVOICE (view, print, and actions) -->
+    <div id="modalInvoice" class="modal-overlay invoice-modal">
+        <div class="modal-box modal-invoice">
+            <div class="modal-header">
+                <h3 id="invoiceModalTitle">Tax Invoice</h3>
+                <button class="btn-close" onclick="app.closeModal('modalInvoice')">&times;</button>
+            </div>
+            <div class="modal-body" id="invoiceModalBody"></div>
+            <div class="modal-footer" id="invoiceModalFooter">
+                <button type="button" class="btn btn-primary" onclick="app.closeModal('modalInvoice')">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: RECORD A PAYMENT AGAINST AN INVOICE (above the invoice modal) -->
+    <div id="modalInvoicePayment" class="modal-overlay" style="z-index: 1100;">
+        <div class="modal-box" style="max-width: 500px;">
+            <div class="modal-header">
+                <h3 id="invoicePaymentTitle">Record Payment</h3>
+                <button class="btn-close" onclick="app.closeModal('modalInvoicePayment')">&times;</button>
+            </div>
+            <form id="formInvoicePayment">
+                <div class="modal-body">
+                    <p id="invoicePaymentSummary" style="margin: 0 0 14px 0; font-size: 0.9rem; line-height: 1.5; color: var(--text-primary);"></p>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label for="payAmount">Amount (₹) <span class="required">*</span></label>
+                            <input type="number" id="payAmount" min="0.01" step="0.01" required>
+                            <small class="form-hint" id="payAmountHint"></small>
+                        </div>
+                        <div class="form-group flex-1">
+                            <label for="payMethod">Method <span class="required">*</span></label>
+                            <select id="payMethod" required>
+                                <option value="BANK_TRANSFER">Bank transfer (NEFT / RTGS / IMPS)</option>
+                                <option value="UPI">UPI</option>
+                                <option value="CHEQUE">Cheque</option>
+                                <option value="CASH">Cash</option>
+                                <option value="CARD">Card</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group flex-1">
+                            <label for="payDate">Payment Date</label>
+                            <input type="date" id="payDate">
+                        </div>
+                        <div class="form-group flex-1">
+                            <label for="payReference">Reference</label>
+                            <input type="text" id="payReference" maxlength="100" placeholder="UTR / cheque no.">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="payNotes">Notes (optional)</label>
+                        <textarea id="payNotes" rows="2" maxlength="500"></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalInvoicePayment')">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="btnInvoicePaymentSubmit">Record Payment</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: CANCEL SALES ORDER / PURCHASE ORDER / INVOICE (shared) -->
     <div id="modalCancelOrder" class="modal-overlay">
         <div class="modal-box" style="max-width: 500px;">
             <div class="modal-header">
@@ -1366,7 +1589,7 @@
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalCancelOrder')">Keep Order</button>
+                    <button type="button" class="btn btn-secondary" id="btnCancelOrderKeep" onclick="app.closeModal('modalCancelOrder')">Keep Order</button>
                     <button type="submit" class="btn btn-danger" id="btnCancelOrderSubmit">Cancel Order</button>
                 </div>
             </form>
@@ -1429,6 +1652,6 @@
     </div>
 
     <script src="js/account.js?v=1"></script>
-    <script src="js/app.js?v=29"></script>
+    <script src="js/app.js?v=30"></script>
 </body>
 </html>

@@ -18,6 +18,9 @@ public class CustomerResponse {
     private String customerCode;
     private String name;
     private String gstNumber;
+    /** GST state code used on invoices (explicit, or from the GSTIN). */
+    private String stateCode;
+    private String stateName;
     private String email;
     private String phone;
     private String address;

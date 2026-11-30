@@ -19,7 +19,9 @@ const ENTITY_FORMS = {
         fill: p => ({
             prodCode: p.code, prodUom: p.unitOfMeasure, prodName: p.name,
             prodRawMatCost: p.rawMaterialCost, prodProdCost: p.productionCost,
-            prodBenchmarkPrice: p.benchmarkSellingPrice, prodRawMaterialsDesc: p.rawMaterialsDescription
+            prodBenchmarkPrice: p.benchmarkSellingPrice, prodRawMaterialsDesc: p.rawMaterialsDescription,
+            prodHsnCode: p.hsnCode,
+            prodGstRate: p.gstRate != null ? String(Number(p.gstRate)) : '18'
         })
     },
     customer: {
@@ -30,7 +32,10 @@ const ENTITY_FORMS = {
         editTitle: 'Edit Customer Account',
         fill: c => ({
             custCode: c.customerCode, custName: c.name, custGst: c.gstNumber,
-            custEmail: c.email, custAddress: c.address
+            custEmail: c.email, custAddress: c.address,
+            // The response carries the effective state (explicit, or derived from the GSTIN). Keep
+            // "From GSTIN" selected when it matches the GSTIN so a later GSTIN change still applies.
+            custStateCode: c.stateCode && c.stateCode !== String(c.gstNumber || '').slice(0, 2) ? c.stateCode : ''
         })
     },
     supplier: {
@@ -58,7 +63,14 @@ class ChemicalFactoryApp {
         this.qcInspections = [];
         this.materialRequirements = [];
         this.costingAnalyses = [];
+        this.invoices = [];
+        this.outstandingReport = null;
         this.currentLotFilter = 'ALL';
+        this.currentInvoiceFilter = 'ALL';
+        // Invoice shown in the tax-invoice modal ({ invoice } or { salesOrderId } when none is issued yet)
+        this.invoiceView = null;
+        // Invoice targeted by the "Record payment" modal
+        this.paymentInvoiceId = null;
 
         // Edit mode of the product / customer / supplier modals (null = creating a new record)
         this.editingIds = { product: null, customer: null, supplier: null };
@@ -88,7 +100,8 @@ class ChemicalFactoryApp {
             sales: '',
             po: '',
             lots: '',
-            qc: ''
+            qc: '',
+            invoices: ''
         };
 
         // Auto Refresh
@@ -180,6 +193,16 @@ class ChemicalFactoryApp {
             });
         });
 
+        // Invoice status filter buttons
+        document.querySelectorAll('.invoice-filter').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.invoice-filter').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                this.currentInvoiceFilter = btn.dataset.filter;
+                this.renderInvoices();
+            });
+        });
+
         // Search Inputs
         document.getElementById('searchProducts')?.addEventListener('input', (e) => {
             this.searchTerm.products = e.target.value.toLowerCase().trim();
@@ -200,6 +223,10 @@ class ChemicalFactoryApp {
         document.getElementById('searchQc')?.addEventListener('input', (e) => {
             this.searchTerm.qc = e.target.value.toLowerCase().trim();
             this.renderQuality();
+        });
+        document.getElementById('searchInvoices')?.addEventListener('input', (e) => {
+            this.searchTerm.invoices = e.target.value.toLowerCase().trim();
+            this.renderInvoices();
         });
 
         // Modal Openers
@@ -223,6 +250,9 @@ class ChemicalFactoryApp {
         document.getElementById('formQcInspection')?.addEventListener('submit', (e) => this.handleQcSubmit(e));
         document.getElementById('formCancelOrder')?.addEventListener('submit', (e) => this.handleCancelOrderSubmit(e));
         document.getElementById('formAcceptPo')?.addEventListener('submit', (e) => this.handleAcceptPoSubmit(e));
+        document.getElementById('formInvoicePayment')?.addEventListener('submit', (e) => this.handleInvoicePaymentSubmit(e));
+        // Printing the invoice hides everything else (see .print-invoice in style.css)
+        window.addEventListener('afterprint', () => document.body.classList.remove('print-invoice'));
         document.getElementById('cancelReason')?.addEventListener('input', (e) => {
             const counter = document.getElementById('cancelReasonCount');
             if (counter) counter.innerText = e.target.value.length;
@@ -343,6 +373,7 @@ class ChemicalFactoryApp {
             products: ['Chemical Products & Raw Materials', 'Manage chemical SKU catalog, safety thresholds, and active formulas'],
             partners: ['Customer & Supplier Registry', 'Accounts placing chemical demand and certified raw material vendors'],
             sales: ['Customer Sales Orders (Demand Intake)', 'Track sales contracts triggering MRP calculations and production'],
+            invoices: ['GST Invoices & Payments', 'Tax invoices for delivered orders, customer payments and receivables ageing'],
             procurement: ['Material Requirement Planning (MRP) & Purchase Orders', 'Auto-calculate shortages and issue approved supplier replenishment POs'],
             inventory: ['Factory Inventory & Quarantine Bay', 'Segregation zone for incoming raw chemicals and released active stock'],
             quality: ['Quality Control (QC) & COA Lab', 'Perform analytical assay tests, verify purity/pH, and issue release certificates'],
@@ -416,6 +447,9 @@ class ChemicalFactoryApp {
 
     // --- API Fetch Helper ---
     async api(endpoint, options = {}) {
+        // quietStatuses: HTTP statuses the caller handles itself (no toast), e.g. [404] for "not found yet".
+        const { quietStatuses = [], ...fetchOptions } = options;
+        options = fetchOptions;
         try {
             const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
             const token = this.getAuthToken();
@@ -442,11 +476,15 @@ class ChemicalFactoryApp {
 
             const json = await res.json();
             if (!res.ok) {
-                const msg = json.message || json.errors?.join(', ') || 'API request failed';
-                throw new Error(msg);
+                const fieldErrors = json.validationErrors ? Object.values(json.validationErrors).join('; ') : '';
+                const msg = fieldErrors || json.message || json.errors?.join(', ') || 'API request failed';
+                const error = new Error(msg);
+                error.status = res.status;
+                throw error;
             }
             return json.data;
         } catch (err) {
+            if (err.status != null && quietStatuses.includes(err.status)) throw err;
             this.showToast(err.message, 'error');
             this.logActivity(`Error on ${endpoint}: ${err.message}`, 'danger');
             throw err;
@@ -456,7 +494,7 @@ class ChemicalFactoryApp {
     // --- Load All Data ---
     async loadAllData(silent = false) {
         try {
-            const [products, customers, suppliers, salesOrders, purchaseOrders, lots, qc, mrp, costing] = await Promise.allSettled([
+            const [products, customers, suppliers, salesOrders, purchaseOrders, lots, qc, mrp, costing, invoices, outstanding] = await Promise.allSettled([
                 this.api('/products'),
                 this.api('/customers'),
                 this.api('/suppliers'),
@@ -465,7 +503,9 @@ class ChemicalFactoryApp {
                 this.api('/inventory/lots'),
                 this.api('/qc-inspections'),
                 this.api('/material-requirements'),
-                this.api('/costing/sales-orders')
+                this.api('/costing/sales-orders'),
+                this.api('/invoices'),
+                this.api('/invoices/outstanding')
             ]);
 
             if (products.status === 'fulfilled') this.products = products.value || [];
@@ -477,6 +517,8 @@ class ChemicalFactoryApp {
             if (qc.status === 'fulfilled') this.qcInspections = qc.value || [];
             if (mrp.status === 'fulfilled') this.materialRequirements = mrp.value || [];
             if (costing.status === 'fulfilled') this.costingAnalyses = costing.value || [];
+            if (invoices.status === 'fulfilled') this.invoices = invoices.value || [];
+            if (outstanding.status === 'fulfilled') this.outstandingReport = outstanding.value || null;
 
             this.renderAll();
             this.updateConnectionStatus(true);
@@ -497,6 +539,7 @@ class ChemicalFactoryApp {
         this.renderInventory();
         this.renderQuality();
         this.renderCostingOrders();
+        this.renderInvoices();
     }
 
     renderKPIs() {
@@ -640,7 +683,7 @@ class ChemicalFactoryApp {
             return `
                 <tr>
                     <td class="mono"><strong>${this.esc(p.code)}</strong></td>
-                    <td><strong>${this.esc(p.name)}</strong> ${this.inactiveBadge(p)}</td>
+                    <td><strong>${this.esc(p.name)}</strong> ${this.inactiveBadge(p)}<small class="line-codes">HSN ${this.esc(p.hsnCode || '—')} · GST ${this.esc(p.gstRate != null ? this.fmtRate(p.gstRate) : '—')}</small></td>
                     <td><span class="badge badge-info">${uom}</span></td>
                     <td>₹${rawMat.toFixed(2)}</td>
                     <td>₹${prodCost.toFixed(2)}</td>
@@ -672,13 +715,14 @@ class ChemicalFactoryApp {
         const custTbody = document.querySelector('#customersTable tbody');
         if (custTbody) {
             if (this.customers.length === 0) {
-                custTbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">No customers registered.</td></tr>';
+                custTbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">No customers registered.</td></tr>';
             } else {
                 custTbody.innerHTML = this.customers.map(c => `
                     <tr>
                         <td class="mono"><strong>${this.esc(c.customerCode)}</strong></td>
                         <td><strong>${this.esc(c.name)}</strong> ${this.inactiveBadge(c)}</td>
                         <td>${c.gstNumber ? `<span class="badge" style="background: rgba(14, 165, 233, 0.12); color: #38bdf8; border: 1px solid rgba(14, 165, 233, 0.25); font-family: monospace;">${this.esc(c.gstNumber)}</span>` : '<span class="text-muted">—</span>'}</td>
+                        <td>${c.stateName || c.stateCode ? `${this.esc(c.stateName || '—')}${c.stateCode ? `<small class="line-codes">Code ${this.esc(c.stateCode)}</small>` : ''}` : '<span class="text-muted">—</span>'}</td>
                         <td>${this.esc(c.email || '—')}</td>
                         <td>${this.esc(c.address || '—')}</td>
                         <td><button class="btn btn-outline btn-sm" onclick="app.openEntityModal('customer', ${Number(c.id)})">Edit</button></td>
@@ -766,7 +810,15 @@ class ChemicalFactoryApp {
 
             let actionHtml;
             if (so.status === 'DELIVERED') {
-                actionHtml = `<span class="badge badge-success" style="display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; font-size: 0.8rem; background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 4px;">Deal Closed</span>`;
+                const invoice = this.invoiceForSalesOrder(so.id);
+                const invoiceBtn = invoice
+                    ? `<button class="btn btn-outline btn-sm" onclick="app.openInvoiceForSalesOrder(${Number(so.id)})" title="${this.esc(invoice.invoiceNumber)}">View Invoice</button>`
+                    : `<button class="btn btn-primary btn-sm" onclick="app.openInvoiceForSalesOrder(${Number(so.id)})" title="Delivered before invoicing existed: issue a GST invoice">Issue Invoice</button>`;
+                actionHtml = `
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                        <span class="badge badge-success" style="display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; font-size: 0.8rem; background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 4px;">Deal Closed</span>
+                        ${invoiceBtn}
+                    </div>`;
             } else if (so.status === 'CONFIRMED') {
                 actionHtml = `
                     <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
@@ -2260,8 +2312,16 @@ class ChemicalFactoryApp {
             productionCost: prodCost,
             standardCost: rawMat + prodCost,
             benchmarkSellingPrice: benchmark,
-            rawMaterialsDescription: document.getElementById('prodRawMaterialsDesc')?.value?.trim() || ''
+            rawMaterialsDescription: document.getElementById('prodRawMaterialsDesc')?.value?.trim() || '',
+            gstRate: parseFloat(document.getElementById('prodGstRate').value)
         };
+        const hsnCode = document.getElementById('prodHsnCode').value.trim();
+        if (hsnCode && !/^[0-9]{4,8}$/.test(hsnCode)) {
+            this.showToast('HSN code must be 4 to 8 digits.', 'error');
+            return;
+        }
+        // Blank = no HSN on create; on edit, omitting it keeps the current code.
+        if (hsnCode) fields.hsnCode = hsnCode;
         await this.saveEntity('product',
             {
                 code: document.getElementById('prodCode').value.trim(),
@@ -2284,7 +2344,9 @@ class ChemicalFactoryApp {
             name: document.getElementById('custName').value.trim(),
             gstNumber: document.getElementById('custGst') ? document.getElementById('custGst').value.trim().toUpperCase() : null,
             email: document.getElementById('custEmail').value.trim(),
-            address: document.getElementById('custAddress').value.trim()
+            address: document.getElementById('custAddress').value.trim(),
+            // Blank = take the state from the GSTIN's first two digits
+            stateCode: document.getElementById('custStateCode').value || null
         };
         await this.saveEntity('customer',
             { customerCode: document.getElementById('custCode').value.trim(), ...fields },
@@ -2310,6 +2372,11 @@ class ChemicalFactoryApp {
 
     // --- Cancel a sales order (CONFIRMED) or purchase order (SENT or ACCEPTED, i.e. not yet shipped) with a reason ---
     openCancelOrderModal(kind, id) {
+        if (kind === 'invoice') {
+            this.openCancelInvoiceModal(id);
+            return;
+        }
+        this.setCancelModalLabels('Keep Order', 'Cancel Order', 'e.g. Customer withdrew the order');
         const isSales = kind === 'sales';
         const order = (isSales ? this.salesOrders : this.purchaseOrders).find(o => o.id === id);
         if (!order) return;
@@ -2343,8 +2410,24 @@ class ChemicalFactoryApp {
         }
 
         const { kind, id } = this.cancelTarget;
-        const endpoint = kind === 'sales' ? `/sales-orders/${id}/cancel` : `/purchase-orders/${id}/cancel`;
         const btn = document.getElementById('btnCancelOrderSubmit');
+        if (kind === 'invoice') {
+            if (btn) btn.disabled = true;
+            try {
+                const res = await this.api(`/invoices/${Number(id)}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) });
+                this.showToast(`Invoice ${res.invoiceNumber} cancelled.`, 'success');
+                this.logActivity(`Cancelled invoice ${res.invoiceNumber}: ${res.cancellationReason || reason}`, 'warning');
+                this.closeModal('modalCancelOrder');
+                this.cancelTarget = null;
+                this.refreshInvoiceView(res);
+                await this.loadAllData();
+            } catch (err) {
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+            return;
+        }
+        const endpoint = kind === 'sales' ? `/sales-orders/${id}/cancel` : `/purchase-orders/${id}/cancel`;
         if (btn) btn.disabled = true;
         try {
             const res = await this.api(endpoint, { method: 'POST', body: JSON.stringify({ reason }) });
@@ -3011,6 +3094,535 @@ class ChemicalFactoryApp {
 
     async resetSystemData() {
         this.openResetModal();
+    }
+
+    // --- GST invoices and payments ---
+    /** Invoice of a sales order from the loaded list (cancelled ones too), or null. */
+    invoiceForSalesOrder(salesOrderId) {
+        return this.invoices.find(inv => inv.salesOrderId === salesOrderId) || null;
+    }
+
+    isInvoiceOpen(inv) {
+        return !!inv && (inv.status === 'ISSUED' || inv.status === 'PARTIALLY_PAID');
+    }
+
+    renderInvoices() {
+        this.renderInvoiceKpis();
+        this.renderInvoiceTable();
+        this.renderOutstandingReport();
+    }
+
+    renderInvoiceKpis() {
+        const total = this.outstandingReport?.total;
+        const outstanding = total
+            ? Number(total.outstanding || 0)
+            : this.invoices.filter(i => this.isInvoiceOpen(i)).reduce((s, i) => s + Number(i.outstandingAmount || 0), 0);
+        const overdue = total ? Math.max(0, Number(total.outstanding || 0) - Number(total.notYetDue || 0)) : 0;
+        const unpaid = total && total.openInvoices != null
+            ? Number(total.openInvoices)
+            : this.invoices.filter(i => this.isInvoiceOpen(i)).length;
+
+        const outEl = document.getElementById('kpiInvOutstanding');
+        if (outEl) outEl.innerText = this.fmtMoney(outstanding);
+        const overdueEl = document.getElementById('kpiInvOverdue');
+        if (overdueEl) {
+            overdueEl.innerText = this.fmtMoney(overdue);
+            overdueEl.style.color = overdue > 0 ? '#f87171' : '#34d399';
+        }
+        const unpaidEl = document.getElementById('kpiInvUnpaid');
+        if (unpaidEl) unpaidEl.innerText = unpaid;
+    }
+
+    renderInvoiceTable() {
+        const tbody = document.querySelector('#invoicesTable tbody');
+        if (!tbody) return;
+
+        let filtered = this.invoices;
+        if (this.currentInvoiceFilter !== 'ALL') {
+            filtered = filtered.filter(i => i.status === this.currentInvoiceFilter);
+        }
+        if (this.searchTerm.invoices) {
+            const term = this.searchTerm.invoices;
+            filtered = filtered.filter(i =>
+                (i.invoiceNumber || '').toLowerCase().includes(term) ||
+                (i.buyerName || '').toLowerCase().includes(term) ||
+                (i.customerCode || '').toLowerCase().includes(term) ||
+                (i.salesOrderNumber || '').toLowerCase().includes(term)
+            );
+        }
+
+        if (filtered.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="10" class="text-center text-muted">${this.invoices.length === 0
+                ? 'No invoices issued yet. Invoices are created automatically when a sales order is delivered.'
+                : 'No invoices match your filter.'}</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = filtered.map(inv => {
+            const id = Number(inv.id);
+            const open = this.isInvoiceOpen(inv);
+            const outstanding = Number(inv.outstandingAmount || 0);
+            const actions = [
+                `<button class="btn btn-outline btn-sm" onclick="app.openInvoice(${id})">View</button>`,
+                open ? `<button class="btn btn-primary btn-sm" onclick="app.openInvoicePaymentModal(${id})">Record Payment</button>` : '',
+                inv.status === 'ISSUED'
+                    ? `<button class="btn btn-outline btn-sm" onclick="app.openCancelOrderModal('invoice', ${id})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171;">Cancel</button>`
+                    : ''
+            ].join('');
+            return `
+                <tr>
+                    <td class="mono"><strong>${this.esc(inv.invoiceNumber)}</strong></td>
+                    <td>${this.esc(this.fmtDate(inv.invoiceDate))}</td>
+                    <td><strong>${this.esc(inv.buyerName || '—')}</strong><small class="line-codes">${this.esc(inv.customerCode || '')}</small></td>
+                    <td class="mono">${this.esc(inv.salesOrderNumber || '—')}</td>
+                    <td><strong>${this.fmtMoney(inv.grandTotal)}</strong></td>
+                    <td>${this.fmtMoney(inv.amountPaid)}</td>
+                    <td><strong${open && outstanding > 0 ? ' class="text-warning"' : ''}>${this.fmtMoney(outstanding)}</strong></td>
+                    <td>${this.invoiceDueCell(inv)}</td>
+                    <td>${this.invoiceStatusBadge(inv.status)}${inv.status === 'CANCELLED' && inv.cancellationReason ? `<small class="cancel-reason">Reason: ${this.esc(inv.cancellationReason)}</small>` : ''}</td>
+                    <td><div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">${actions}</div></td>
+                </tr>`;
+        }).join('');
+    }
+
+    /** Due date, in red with "N days overdue" for open invoices past it. */
+    invoiceDueCell(inv) {
+        const due = this.esc(this.fmtDate(inv.dueDate));
+        const days = Number(inv.daysOverdue || 0);
+        if (!this.isInvoiceOpen(inv) || days <= 0) return due;
+        return `<strong style="color: #f87171;">${due}</strong><small class="cancel-reason" style="color: #f87171;">${days} day${days === 1 ? '' : 's'} overdue</small>`;
+    }
+
+    renderOutstandingReport() {
+        const tbody = document.querySelector('#outstandingTable tbody');
+        if (!tbody) return;
+        const report = this.outstandingReport;
+        const asOfEl = document.getElementById('outstandingAsOf');
+        if (asOfEl) {
+            asOfEl.innerText = report?.asOf
+                ? `Receivables ageing by days past the due date, as of ${this.fmtDate(report.asOf)}`
+                : 'Receivables ageing by days past the due date';
+        }
+        const rows = report?.customers || [];
+        if (rows.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">Nothing outstanding: every invoice is paid or cancelled.</td></tr>';
+            return;
+        }
+        const bucket = (value, overdue) => {
+            const n = Number(value || 0);
+            if (n === 0) return '<span class="text-muted">—</span>';
+            return overdue ? `<span style="color: #f87171;">${this.fmtMoney(n)}</span>` : this.fmtMoney(n);
+        };
+        const row = (r, isTotal, idx) => `
+            <tr${isTotal ? ' style="background: rgba(148, 163, 184, 0.08); font-weight: 700;"' : ''}>
+                <td>${isTotal ? '<strong>Total</strong>' : `<strong>${this.esc(r.customerName || '—')}</strong><small class="line-codes">${this.esc(r.customerCode || '')}</small>`}</td>
+                <td>${this.esc(r.openInvoices ?? 0)}</td>
+                <td><strong>${this.fmtMoney(r.outstanding)}</strong></td>
+                <td>${bucket(r.notYetDue, false)}</td>
+                <td>${bucket(r.days1to30, true)}</td>
+                <td>${bucket(r.days31to60, true)}</td>
+                <td>${bucket(r.days61to90, true)}</td>
+                <td>${bucket(r.over90Days, true)}</td>
+                <td>${isTotal ? '' : `<button class="btn btn-outline btn-sm" onclick="app.showInvoicesForCustomer(${Number(idx)})">Invoices</button>`}</td>
+            </tr>`;
+        tbody.innerHTML = rows.map((r, idx) => row(r, false, idx)).join('') + (report.total ? row(report.total, true) : '');
+    }
+
+    /** Filters the invoice table to one customer of the outstanding report (by row index). */
+    showInvoicesForCustomer(rowIndex) {
+        const customerCode = this.outstandingReport?.customers?.[rowIndex]?.customerCode;
+        if (!customerCode) return;
+        const input = document.getElementById('searchInvoices');
+        if (input) input.value = customerCode;
+        this.searchTerm.invoices = String(customerCode || '').toLowerCase();
+        this.currentInvoiceFilter = 'ALL';
+        document.querySelectorAll('.invoice-filter').forEach(b => b.classList.toggle('active', b.dataset.filter === 'ALL'));
+        this.renderInvoiceTable();
+        document.getElementById('invoicesTable')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    invoiceStatusBadge(status) {
+        const styles = {
+            ISSUED: ['badge-info', 'Unpaid'],
+            PARTIALLY_PAID: ['badge-warning', 'Partly paid'],
+            PAID: ['badge-success', 'Paid'],
+            CANCELLED: ['badge-danger', 'Cancelled']
+        };
+        const style = styles[status];
+        if (!style) return this.getStatusBadge(status);
+        return `<span class="badge ${style[0]}" title="${this.esc(status)}">${style[1]}</span>`;
+    }
+
+    /** Opens an invoice by id (fresh from the server). */
+    async openInvoice(invoiceId) {
+        try {
+            const inv = await this.api(`/invoices/${Number(invoiceId)}`);
+            this.showInvoiceModal(inv);
+        } catch (err) {}
+    }
+
+    /** Invoice of a delivered sales order; when none exists (404) the modal offers to issue one. */
+    async openInvoiceForSalesOrder(salesOrderId) {
+        try {
+            const inv = await this.api(`/invoices/sales-order/${Number(salesOrderId)}`, { quietStatuses: [404] });
+            this.showInvoiceModal(inv);
+        } catch (err) {
+            if (err.status === 404) this.showIssueInvoicePrompt(salesOrderId);
+        }
+    }
+
+    showIssueInvoicePrompt(salesOrderId) {
+        const so = this.salesOrders.find(o => o.id === salesOrderId);
+        const number = so ? so.orderNumber : `#${salesOrderId}`;
+        this.invoiceView = { salesOrderId };
+        document.getElementById('invoiceModalTitle').innerText = `No Invoice for ${number}`;
+        document.getElementById('invoiceModalBody').innerHTML = `
+            <p style="margin: 0 0 10px 0; font-size: 0.92rem; line-height: 1.6; color: var(--text-primary);">
+                Sales order <strong class="mono">${this.esc(number)}</strong>${so ? ` for <strong>${this.esc(so.customerCode)}</strong> (${this.esc(this.orderSummaryText(so))}, ${this.fmtMoney(so.totalAmount)})` : ''}
+                was delivered but has no GST tax invoice yet. This happens for orders delivered before invoicing was introduced.
+            </p>
+            <p class="section-subtitle" style="margin: 0;">Issuing assigns the next invoice number, dated today, with GST computed from each product's HSN code and rate and the customer's state.</p>`;
+        document.getElementById('invoiceModalFooter').innerHTML = `
+            <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalInvoice')">Close</button>
+            <button type="button" class="btn btn-primary" id="btnIssueInvoice" onclick="app.issueInvoiceForSalesOrder(${Number(salesOrderId)})">Issue Invoice</button>`;
+        this.openModal('modalInvoice');
+    }
+
+    async issueInvoiceForSalesOrder(salesOrderId) {
+        const btn = document.getElementById('btnIssueInvoice');
+        if (btn) btn.disabled = true;
+        try {
+            const inv = await this.api(`/invoices/sales-order/${Number(salesOrderId)}`, { method: 'POST' });
+            this.showToast(`Invoice ${inv.invoiceNumber} issued for ${inv.salesOrderNumber}: ${this.fmtMoney(inv.grandTotal)}.`, 'success');
+            this.logActivity(`Issued invoice ${inv.invoiceNumber} for ${inv.salesOrderNumber}.`, 'success');
+            this.showInvoiceModal(inv);
+            await this.loadAllData();
+        } catch (err) {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    showInvoiceModal(inv) {
+        if (!inv) return;
+        this.invoiceView = { invoice: inv };
+        document.getElementById('invoiceModalTitle').innerText = `Tax Invoice ${inv.invoiceNumber}`;
+        document.getElementById('invoiceModalBody').innerHTML = this.taxInvoiceHtml(inv, { showRecordedBy: true });
+        const id = Number(inv.id);
+        document.getElementById('invoiceModalFooter').innerHTML = `
+            ${inv.status === 'ISSUED' ? `<button type="button" class="btn btn-outline" onclick="app.openCancelOrderModal('invoice', ${id})" style="border-color: rgba(239, 68, 68, 0.4); color: #f87171; margin-right: auto;">Cancel Invoice</button>` : ''}
+            ${this.isInvoiceOpen(inv) ? `<button type="button" class="btn btn-primary" onclick="app.openInvoicePaymentModal(${id})">Record Payment</button>` : ''}
+            <button type="button" class="btn btn-secondary" onclick="app.printInvoice()">Print</button>
+            <button type="button" class="btn btn-secondary" onclick="app.closeModal('modalInvoice')">Close</button>`;
+        this.openModal('modalInvoice');
+    }
+
+    /** Re-renders the invoice modal after a payment or cancellation, if it shows that invoice. */
+    refreshInvoiceView(inv) {
+        const shown = this.invoiceView?.invoice;
+        const modal = document.getElementById('modalInvoice');
+        if (shown && inv && shown.id === inv.id && modal?.classList.contains('active')) {
+            this.showInvoiceModal(inv);
+        }
+    }
+
+    printInvoice() {
+        document.body.classList.add('print-invoice');
+        // The class only affects print media; the 'afterprint' listener removes it again.
+        window.print();
+    }
+
+    openInvoicePaymentModal(invoiceId) {
+        const shown = this.invoiceView?.invoice;
+        const inv = shown && shown.id === invoiceId ? shown : this.invoices.find(i => i.id === invoiceId);
+        if (!inv || !this.isInvoiceOpen(inv)) return;
+        this.paymentInvoiceId = invoiceId;
+        const outstanding = Number(inv.outstandingAmount || 0);
+        document.getElementById('formInvoicePayment').reset();
+        document.getElementById('invoicePaymentTitle').innerText = `Record Payment — ${inv.invoiceNumber}`;
+        document.getElementById('invoicePaymentSummary').innerText =
+            `${inv.buyerName || inv.customerCode} · invoice total ${this.fmtMoney(inv.grandTotal)}, paid ${this.fmtMoney(inv.amountPaid)}, outstanding ${this.fmtMoney(outstanding)}.`;
+        const amount = document.getElementById('payAmount');
+        amount.value = outstanding.toFixed(2);
+        amount.max = outstanding.toFixed(2);
+        document.getElementById('payAmountHint').innerText = `At most ${this.fmtMoney(outstanding)} (the outstanding balance).`;
+        const date = document.getElementById('payDate');
+        date.max = this.todayIso();
+        date.value = this.todayIso();
+        this.openModal('modalInvoicePayment');
+        amount.focus();
+        amount.select();
+    }
+
+    async handleInvoicePaymentSubmit(e) {
+        e.preventDefault();
+        if (this.paymentInvoiceId == null) return;
+        const amount = parseFloat(document.getElementById('payAmount').value);
+        const max = parseFloat(document.getElementById('payAmount').max);
+        const paymentDate = document.getElementById('payDate').value;
+        const reference = document.getElementById('payReference').value.trim();
+        const notes = document.getElementById('payNotes').value.trim();
+        if (!(amount > 0)) {
+            this.showToast('Please enter a payment amount greater than zero.', 'error');
+            return;
+        }
+        if (!isNaN(max) && amount > max + 0.0001) {
+            this.showToast(`The payment cannot exceed the outstanding ${this.fmtMoney(max)}.`, 'error');
+            return;
+        }
+        if (paymentDate && paymentDate > this.todayIso()) {
+            this.showToast('The payment date cannot be in the future.', 'error');
+            return;
+        }
+        const body = { amount: Math.round(amount * 100) / 100, method: document.getElementById('payMethod').value };
+        if (paymentDate) body.paymentDate = paymentDate;
+        if (reference) body.reference = reference;
+        if (notes) body.notes = notes;
+
+        const btn = document.getElementById('btnInvoicePaymentSubmit');
+        if (btn) btn.disabled = true;
+        try {
+            const inv = await this.api(`/invoices/${Number(this.paymentInvoiceId)}/payments`, { method: 'POST', body: JSON.stringify(body) });
+            this.showToast(`Payment of ${this.fmtMoney(body.amount)} recorded on ${inv.invoiceNumber}. Outstanding: ${this.fmtMoney(inv.outstandingAmount)}.`, 'success');
+            this.logActivity(`Recorded ${this.paymentMethodLabel(body.method)} payment of ${this.fmtMoney(body.amount)} on ${inv.invoiceNumber}.`, 'success');
+            this.closeModal('modalInvoicePayment');
+            this.paymentInvoiceId = null;
+            this.refreshInvoiceView(inv);
+            await this.loadAllData();
+        } catch (err) {
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    openCancelInvoiceModal(invoiceId) {
+        const shown = this.invoiceView?.invoice;
+        const inv = shown && shown.id === invoiceId ? shown : this.invoices.find(i => i.id === invoiceId);
+        if (!inv || inv.status !== 'ISSUED') return;
+        this.cancelTarget = { kind: 'invoice', id: invoiceId };
+        document.getElementById('cancelOrderTitle').innerText = `Cancel Invoice ${inv.invoiceNumber}`;
+        document.getElementById('cancelOrderDescription').innerText =
+            `Invoice ${inv.invoiceNumber} to ${inv.buyerName || inv.customerCode} for ${this.fmtMoney(inv.grandTotal)} will be cancelled. ` +
+            'The invoice number stays used and the invoice remains on record as cancelled. This cannot be undone.';
+        document.getElementById('formCancelOrder').reset();
+        document.getElementById('cancelReasonCount').innerText = '0';
+        this.setCancelModalLabels('Keep Invoice', 'Cancel Invoice', 'e.g. Issued with wrong buyer details');
+        this.openModal('modalCancelOrder');
+        document.getElementById('cancelReason').focus();
+    }
+
+    setCancelModalLabels(keepText, submitText, placeholder) {
+        const keep = document.getElementById('btnCancelOrderKeep');
+        if (keep) keep.innerText = keepText;
+        const submit = document.getElementById('btnCancelOrderSubmit');
+        if (submit) submit.innerText = submitText;
+        const reason = document.getElementById('cancelReason');
+        if (reason) reason.placeholder = placeholder;
+    }
+
+    // --- Tax invoice document (the same layout is used by the customer portal, js/portal.js) ---
+    /** Plain amount with Indian digit grouping and 2 decimals (no currency sign). */
+    fmtAmount(value) {
+        return Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    /** GST rate label: 18 -> "18%", 0.25 -> "0.25%". */
+    fmtRate(value) {
+        return `${Number(value || 0)}%`;
+    }
+
+    /** "2026-11-30" -> "30 Nov 2026" (plain text: escape before inserting as HTML). */
+    fmtDate(value) {
+        if (!value) return '—';
+        const d = new Date(String(value).length === 10 ? `${value}T00:00:00` : value);
+        return isNaN(d.getTime()) ? String(value) : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    paymentMethodLabel(method) {
+        return { BANK_TRANSFER: 'Bank transfer', UPI: 'UPI', CHEQUE: 'Cheque', CASH: 'Cash', CARD: 'Card' }[method] || String(method || '—');
+    }
+
+    /**
+     * Printable Indian GST tax invoice. Intra-state supplies show CGST + SGST columns,
+     * inter-state supplies an IGST column. Every server value is escaped.
+     */
+    taxInvoiceHtml(inv, { showRecordedBy = false } = {}) {
+        const e = v => this.esc(v);
+        const amt = v => this.fmtAmount(v);
+        const intra = inv.supplyType !== 'INTER_STATE';
+        const lines = Array.isArray(inv.lines) ? inv.lines : [];
+        const breakup = Array.isArray(inv.taxBreakup) ? inv.taxBreakup : [];
+        const payments = Array.isArray(inv.payments) ? inv.payments : [];
+        const open = inv.status === 'ISSUED' || inv.status === 'PARTIALLY_PAID';
+        const days = Number(inv.daysOverdue || 0);
+        const halfRate = r => this.fmtRate(Number(r || 0) / 2);
+        const stateText = (name, code) => (name || code) ? `${e(name || '—')}${code ? ` (Code ${e(code)})` : ''}` : '—';
+
+        const stamp = inv.status === 'CANCELLED'
+            ? '<div class="ti-stamp ti-stamp-cancelled">CANCELLED</div>'
+            : inv.status === 'PAID' ? '<div class="ti-stamp ti-stamp-paid">PAID</div>' : '';
+
+        const taxHeads = intra
+            ? '<th class="ti-num">CGST (₹)</th><th class="ti-num">SGST (₹)</th>'
+            : '<th class="ti-num">IGST (₹)</th>';
+        const lineRows = lines.length === 0
+            ? `<tr><td colspan="${intra ? 10 : 9}" class="ti-center">No lines.</td></tr>`
+            : lines.map(l => `
+                <tr>
+                    <td class="ti-center">${e(l.lineNumber)}</td>
+                    <td><strong>${e(l.description || l.productCode)}</strong>${l.productCode ? `<div class="ti-muted">${e(l.productCode)}</div>` : ''}</td>
+                    <td class="ti-center ti-mono">${e(l.hsnCode || '—')}</td>
+                    <td class="ti-num">${e(this.fmtQty(l.quantity))} ${e(l.unit || '')}</td>
+                    <td class="ti-num">${amt(l.unitPrice)}</td>
+                    <td class="ti-num">${amt(l.taxableValue)}</td>
+                    <td class="ti-center">${e(this.fmtRate(l.gstRate))}</td>
+                    ${intra
+                        ? `<td class="ti-num">${amt(l.cgstAmount)}<div class="ti-muted">@ ${e(halfRate(l.gstRate))}</div></td>
+                           <td class="ti-num">${amt(l.sgstAmount)}<div class="ti-muted">@ ${e(halfRate(l.gstRate))}</div></td>`
+                        : `<td class="ti-num">${amt(l.igstAmount)}</td>`}
+                    <td class="ti-num"><strong>${amt(l.lineTotal)}</strong></td>
+                </tr>`).join('');
+        const lineFoot = `
+            <tr>
+                <td colspan="5" class="ti-num">Total</td>
+                <td class="ti-num">${amt(inv.taxableAmount)}</td>
+                <td></td>
+                ${intra ? `<td class="ti-num">${amt(inv.cgstAmount)}</td><td class="ti-num">${amt(inv.sgstAmount)}</td>` : `<td class="ti-num">${amt(inv.igstAmount)}</td>`}
+                <td class="ti-num">${amt(Number(inv.taxableAmount || 0) + Number(inv.totalTax || 0))}</td>
+            </tr>`;
+
+        const breakupRows = breakup.map(b => {
+            const tax = Number(b.cgstAmount || 0) + Number(b.sgstAmount || 0) + Number(b.igstAmount || 0);
+            return `
+                <tr>
+                    <td>${e(this.fmtRate(b.gstRate))}</td>
+                    <td class="ti-num">${amt(b.taxableValue)}</td>
+                    ${intra ? `<td class="ti-num">${amt(b.cgstAmount)}</td><td class="ti-num">${amt(b.sgstAmount)}</td>` : `<td class="ti-num">${amt(b.igstAmount)}</td>`}
+                    <td class="ti-num">${amt(tax)}</td>
+                </tr>`;
+        }).join('');
+        const breakupTable = `
+            <table class="ti-table">
+                <thead><tr><th>GST Rate</th><th class="ti-num">Taxable Value</th>${intra ? '<th class="ti-num">CGST</th><th class="ti-num">SGST</th>' : '<th class="ti-num">IGST</th>'}<th class="ti-num">Total Tax</th></tr></thead>
+                <tbody>${breakupRows || `<tr><td colspan="${intra ? 5 : 4}" class="ti-center">—</td></tr>`}</tbody>
+                <tfoot><tr>
+                    <td>Total</td>
+                    <td class="ti-num">${amt(inv.taxableAmount)}</td>
+                    ${intra ? `<td class="ti-num">${amt(inv.cgstAmount)}</td><td class="ti-num">${amt(inv.sgstAmount)}</td>` : `<td class="ti-num">${amt(inv.igstAmount)}</td>`}
+                    <td class="ti-num">${amt(inv.totalTax)}</td>
+                </tr></tfoot>
+            </table>`;
+
+        const roundOff = Number(inv.roundOff || 0);
+        const totals = `
+            <table class="ti-totals">
+                <tr><td>Taxable Amount</td><td class="ti-num">${amt(inv.taxableAmount)}</td></tr>
+                ${intra
+                    ? `<tr><td>CGST</td><td class="ti-num">${amt(inv.cgstAmount)}</td></tr>
+                       <tr><td>SGST</td><td class="ti-num">${amt(inv.sgstAmount)}</td></tr>`
+                    : `<tr><td>IGST</td><td class="ti-num">${amt(inv.igstAmount)}</td></tr>`}
+                <tr><td>Round Off</td><td class="ti-num">${roundOff > 0 ? '+' : ''}${amt(roundOff)}</td></tr>
+                <tr class="ti-grand"><td>Grand Total</td><td class="ti-num">₹${amt(inv.grandTotal)}</td></tr>
+                <tr><td>Amount Paid</td><td class="ti-num">${amt(inv.amountPaid)}</td></tr>
+                <tr><td><strong>Balance Due</strong></td><td class="ti-num"><strong>₹${amt(inv.status === 'CANCELLED' ? 0 : inv.outstandingAmount)}</strong></td></tr>
+            </table>`;
+
+        const paymentRows = payments.map(p => `
+            <tr>
+                <td>${e(this.fmtDate(p.paymentDate))}</td>
+                <td>${e(this.paymentMethodLabel(p.method))}</td>
+                <td class="ti-mono">${e(p.reference || '—')}</td>
+                <td>${e(p.notes || '')}</td>
+                ${showRecordedBy ? `<td class="ti-mono">${e(p.recordedBy || '—')}</td>` : ''}
+                <td class="ti-num">${amt(p.amount)}</td>
+            </tr>`).join('');
+        const paymentsSection = payments.length === 0 ? '' : `
+            <div class="ti-section">
+                <div class="ti-label">Payments Received</div>
+                <table class="ti-table">
+                    <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th>Notes</th>${showRecordedBy ? '<th>Recorded By</th>' : ''}<th class="ti-num">Amount (₹)</th></tr></thead>
+                    <tbody>${paymentRows}</tbody>
+                    <tfoot><tr><td colspan="${showRecordedBy ? 5 : 4}" class="ti-num">Total Paid</td><td class="ti-num">${amt(inv.amountPaid)}</td></tr></tfoot>
+                </table>
+            </div>`;
+
+        return `
+            <div class="tax-invoice">
+                ${stamp}
+                <div class="ti-heading">
+                    <div class="ti-title">TAX INVOICE</div>
+                    <div class="ti-subtitle">Original for Recipient</div>
+                </div>
+                <div class="ti-grid">
+                    <div class="ti-cell">
+                        <div class="ti-label">Seller</div>
+                        <div class="ti-party">${e(inv.sellerName || '—')}</div>
+                        ${inv.sellerAddress ? `<div class="ti-address">${e(inv.sellerAddress)}</div>` : ''}
+                        <div><span class="ti-key">GSTIN:</span> <span class="ti-mono">${e(inv.sellerGstin || '—')}</span></div>
+                        <div><span class="ti-key">State:</span> ${stateText(inv.sellerStateName, inv.sellerStateCode)}</div>
+                    </div>
+                    <div class="ti-cell">
+                        <table class="ti-meta">
+                            <tr><td>Invoice No.</td><td class="ti-mono"><strong>${e(inv.invoiceNumber)}</strong></td></tr>
+                            <tr><td>Invoice Date</td><td>${e(this.fmtDate(inv.invoiceDate))}</td></tr>
+                            <tr><td>Due Date</td><td>${e(this.fmtDate(inv.dueDate))}${open && days > 0 ? ` <span class="ti-overdue">(${days} day${days === 1 ? '' : 's'} overdue)</span>` : ''}</td></tr>
+                            <tr><td>Sales Order No.</td><td class="ti-mono">${e(inv.salesOrderNumber || '—')}</td></tr>
+                            <tr><td>Supply Type</td><td>${intra ? 'Intra-state (CGST + SGST)' : 'Inter-state (IGST)'}</td></tr>
+                        </table>
+                    </div>
+                    <div class="ti-cell">
+                        <div class="ti-label">Buyer (Bill to / Ship to)</div>
+                        <div class="ti-party">${e(inv.buyerName || '—')}</div>
+                        ${inv.buyerAddress ? `<div class="ti-address">${e(inv.buyerAddress)}</div>` : ''}
+                        <div><span class="ti-key">GSTIN:</span> ${inv.buyerGstin ? `<span class="ti-mono">${e(inv.buyerGstin)}</span>` : 'Unregistered'}</div>
+                        ${inv.customerCode ? `<div><span class="ti-key">Customer Code:</span> <span class="ti-mono">${e(inv.customerCode)}</span></div>` : ''}
+                    </div>
+                    <div class="ti-cell">
+                        <table class="ti-meta">
+                            <tr><td>Place of Supply</td><td><strong>${stateText(inv.placeOfSupplyName, inv.placeOfSupply)}</strong></td></tr>
+                            <tr><td>Reverse Charge</td><td>No</td></tr>
+                            <tr><td>Currency</td><td>${e(inv.currency || 'INR')}</td></tr>
+                        </table>
+                    </div>
+                </div>
+                <div class="ti-table-wrap">
+                    <table class="ti-table">
+                        <thead>
+                            <tr>
+                                <th class="ti-center">#</th>
+                                <th>Description of Goods</th>
+                                <th class="ti-center">HSN</th>
+                                <th class="ti-num">Qty</th>
+                                <th class="ti-num">Rate (₹)</th>
+                                <th class="ti-num">Taxable Value (₹)</th>
+                                <th class="ti-center">GST %</th>
+                                ${taxHeads}
+                                <th class="ti-num">Amount (₹)</th>
+                            </tr>
+                        </thead>
+                        <tbody>${lineRows}</tbody>
+                        <tfoot>${lineFoot}</tfoot>
+                    </table>
+                </div>
+                <div class="ti-bottom">
+                    <div>
+                        <div class="ti-label">Amount Chargeable (in words)</div>
+                        <div class="ti-words">${e(inv.amountInWords || '—')}</div>
+                        <div class="ti-label" style="margin-top: 12px;">Tax Summary by Rate</div>
+                        ${breakupTable}
+                    </div>
+                    <div>${totals}</div>
+                </div>
+                ${inv.status === 'CANCELLED' ? `<div class="ti-note"><strong>Cancelled.</strong> ${e(inv.cancellationReason ? `Reason: ${inv.cancellationReason}` : '')}</div>` : ''}
+                ${paymentsSection}
+                <div class="ti-sign">
+                    <div class="ti-muted">This is a computer-generated invoice.</div>
+                    <div class="ti-signatory">
+                        For ${e(inv.sellerName || '')}
+                        <div class="ti-sig-line"></div>
+                        Authorised Signatory
+                    </div>
+                </div>
+            </div>`;
     }
 
     // --- Helpers ---

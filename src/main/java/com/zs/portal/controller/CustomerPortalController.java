@@ -1,5 +1,7 @@
 package com.zs.portal.controller;
 
+import org.springframework.web.bind.annotation.PathVariable;
+import com.zs.billing.dto.InvoiceResponse;
 import com.zs.common.response.ApiResponse;
 import com.zs.portal.dto.CustomerOrderPortalRequest;
 import com.zs.portal.service.CustomerPortalService;
@@ -58,5 +60,17 @@ public class CustomerPortalController {
     @Operation(summary = "The signed-in customer's own orders, newest first")
     public ResponseEntity<ApiResponse<List<CustomerOrderView>>> getMyOrders(Authentication authentication) {
         return ResponseEntity.ok(ApiResponse.ok(customerPortalService.getMyOrders(authentication.getName())));
+    }
+
+    @GetMapping("/invoices")
+    @Operation(summary = "The signed-in customer's GST invoices, newest first")
+    public ResponseEntity<ApiResponse<List<InvoiceResponse>>> getMyInvoices(Authentication authentication) {
+        return ResponseEntity.ok(ApiResponse.ok(customerPortalService.getMyInvoices(authentication.getName())));
+    }
+
+    @GetMapping("/invoices/{id}")
+    @Operation(summary = "One of the signed-in customer's invoices")
+    public ResponseEntity<ApiResponse<InvoiceResponse>> getMyInvoice(Authentication authentication, @PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(customerPortalService.getMyInvoice(authentication.getName(), id)));
     }
 }

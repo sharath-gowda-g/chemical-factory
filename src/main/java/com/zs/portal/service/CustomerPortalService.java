@@ -1,5 +1,8 @@
 package com.zs.portal.service;
 
+import com.zs.common.exception.ResourceNotFoundException;
+import com.zs.billing.service.InvoiceService;
+import com.zs.billing.dto.InvoiceResponse;
 import java.util.Optional;
 import com.zs.sales.service.SalesOrderService;
 import com.zs.sales.model.SalesOrder;
@@ -34,6 +37,7 @@ public class CustomerPortalService {
     private final SalesOrderPlacementService salesOrderPlacementService;
     private final SalesOrderService salesOrderService;
     private final AuthService authService;
+    private final InvoiceService invoiceService;
 
     /**
      * Places an order from the self-service portal for the signed-in customer.
@@ -107,5 +111,21 @@ public class CustomerPortalService {
     @Transactional(readOnly = true)
     public List<ProductResponse> getAvailableCatalog() {
         return productService.getActiveCatalog();
+    }
+
+    /** The signed-in customer's GST invoices, newest first (empty until its first order). */
+    @Transactional(readOnly = true)
+    public List<InvoiceResponse> getMyInvoices(String accountEmail) {
+        return authService.getLinkedCustomerId(accountEmail)
+                .map(invoiceService::getInvoicesForCustomer)
+                .orElse(List.of());
+    }
+
+    /** One of the signed-in customer's invoices; another customer's invoice is reported as not found. */
+    @Transactional(readOnly = true)
+    public InvoiceResponse getMyInvoice(String accountEmail, Long invoiceId) {
+        Long customerId = authService.getLinkedCustomerId(accountEmail)
+                .orElseThrow(() -> new ResourceNotFoundException("Invoice", "id", invoiceId));
+        return invoiceService.getInvoiceForCustomer(invoiceId, customerId);
     }
 }

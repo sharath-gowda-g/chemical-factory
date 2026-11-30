@@ -1,5 +1,6 @@
 package com.zs.product.dto;
 
+import jakarta.validation.constraints.Pattern;
 import com.zs.common.enums.UnitOfMeasure;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -48,4 +49,11 @@ public class ProductRequest {
     private BigDecimal benchmarkSellingPrice = BigDecimal.ZERO;
 
     private String rawMaterialsDescription;
+
+    /** HSN code for GST invoices (4 to 8 digits). */
+    @Pattern(regexp = "^[0-9]{4,8}$", message = "HSN code must be 4 to 8 digits")
+    private String hsnCode;
+
+    /** GST rate in percent: one of 0, 0.25, 3, 5, 12, 18, 28. Defaults to 18. */
+    private BigDecimal gstRate;
 }

@@ -27,6 +27,8 @@ public class ProductResponse {
     private BigDecimal standardCost;
     private BigDecimal benchmarkSellingPrice;
     private String rawMaterialsDescription;
+    private String hsnCode;
+    private BigDecimal gstRate;
     private BigDecimal availableStock;
     private BigDecimal quarantineStock;
     private BigDecimal totalStock;

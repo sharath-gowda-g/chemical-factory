@@ -7,7 +7,7 @@
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <title>Customer Procurement Portal — Chemical-Factory</title>
-    <link rel="stylesheet" href="css/style.css?v=42">
+    <link rel="stylesheet" href="css/style.css?v=43">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -285,10 +285,56 @@
                 </table>
             </div>
         </div>
+
+        <!-- My Invoices: GST tax invoices issued to the signed-in customer, newest first -->
+        <div class="card" id="myInvoicesCard" style="padding: 24px; margin-top: 28px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+                <div>
+                    <h3 style="font-size: 1.15rem; font-weight: 600; margin: 0 0 4px 0;">4. My Invoices</h3>
+                    <p class="section-subtitle" style="margin: 0;">GST tax invoices for your delivered orders, newest first</p>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" id="btnRefreshMyInvoices">Refresh</button>
+            </div>
+            <div class="table-responsive">
+                <table class="data-table" id="myInvoicesTable">
+                    <thead>
+                        <tr>
+                            <th>Invoice #</th>
+                            <th>Invoice Date</th>
+                            <th>Order #</th>
+                            <th>Total</th>
+                            <th>Paid</th>
+                            <th>Outstanding</th>
+                            <th>Due Date</th>
+                            <th>Status</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td colspan="9" class="text-center text-muted" style="padding: 20px;">Loading your invoices...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: GST TAX INVOICE (read-only, printable) -->
+    <div id="modalInvoice" class="modal-overlay invoice-modal">
+        <div class="modal-box modal-invoice">
+            <div class="modal-header">
+                <h3 id="invoiceModalTitle">Tax Invoice</h3>
+                <button class="btn-close" onclick="portal.closeInvoice()">&times;</button>
+            </div>
+            <div class="modal-body" id="invoiceModalBody"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="portal.printInvoice()">Print</button>
+                <button type="button" class="btn btn-primary" onclick="portal.closeInvoice()">Close</button>
+            </div>
+        </div>
     </div>
 
     <!-- Portal Logic -->
     <script src="js/account.js?v=1"></script>
-    <script src="js/portal.js?v=6"></script>
+    <script src="js/portal.js?v=7"></script>
 </body>
 </html>

@@ -51,6 +51,8 @@ flowchart TD
 | **6** | **Lab QC Inspection** | QC Chemist samples quarantined lot, measures purity % and pH value (`POST /api/v1/qc-inspections`). | `QualityInspection: PASSED` (or `REJECTED`) |
 | **7** | **COA Issuance & Release** | System issues unique Certificate of Analysis (`COA-QC-...`), moves lot to Main Chemical Warehouse, and increases available stock. | `MaterialLot: RELEASED` |
 | **8** | **Dispatch & Realization** | Order fulfillment (`POST /api/v1/sales-orders/{id}/deliver`) consumes warehouse lots via FIFO, deducts physical stock, realizes P&L, and closes MRP. | `MaterialLot: CONSUMED`<br>`SalesOrder: DELIVERED`<br>`MaterialRequirement: STOCK_ALLOCATED` |
+| **9** | **GST Invoice** | Delivery issues a GST tax invoice automatically (`GET /api/v1/invoices/sales-order/{id}`): HSN codes, CGST + SGST for customers in the factory's state (dummy Karnataka, 29) or IGST for other states, rounded to the rupee, amount in words. Customers see their invoices in the portal. | `Invoice: ISSUED` |
+| **10** | **Payment** | Payments are recorded against the invoice (`POST /api/v1/invoices/{id}/payments`), never more than outstanding; `GET /api/v1/invoices/outstanding` shows what each customer owes, aged by days overdue. | `PARTIALLY_PAID` → `PAID` |
 
 ---
 

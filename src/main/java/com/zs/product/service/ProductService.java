@@ -1,5 +1,6 @@
 package com.zs.product.service;
 
+import com.zs.common.tax.GstRates;
 import com.zs.product.dto.ProductUpdateRequest;
 import com.zs.audit.Audited;
 import com.zs.common.enums.UnitOfMeasure;
@@ -64,6 +65,8 @@ public class ProductService {
                 .standardCost(stdCost)
                 .benchmarkSellingPrice(request.getBenchmarkSellingPrice() != null ? request.getBenchmarkSellingPrice() : BigDecimal.ZERO)
                 .rawMaterialsDescription(request.getRawMaterialsDescription())
+                .hsnCode(blankToNull(request.getHsnCode()))
+                .gstRate(GstRates.require(request.getGstRate() != null ? request.getGstRate() : GstRates.DEFAULT))
                 .isActive(true)
                 .build();
 
@@ -92,6 +95,12 @@ public class ProductService {
             product.setSafetyStockQuantity(request.getSafetyStockQuantity());
         }
         product.setRawMaterialsDescription(request.getRawMaterialsDescription());
+        if (request.getHsnCode() != null) {
+            product.setHsnCode(blankToNull(request.getHsnCode()));
+        }
+        if (request.getGstRate() != null) {
+            product.setGstRate(GstRates.require(request.getGstRate()));
+        }
         product.setIsActive(request.getActive());
         return mapToResponse(productRepository.save(product));
     }
@@ -288,6 +297,10 @@ public class ProductService {
         return mapToResponse(p, inventoryStockService.getStockLevel(p.getId()));
     }
 
+    private static String blankToNull(String text) {
+        return text == null || text.isBlank() ? null : text.trim();
+    }
+
     private ProductResponse mapToResponse(Product p, StockLevel stock) {
         BigDecimal availableStock = stock.released();
         BigDecimal quarantineStock = stock.quarantine();
@@ -303,6 +316,8 @@ public class ProductService {
                 .standardCost(p.getStandardCost())
                 .benchmarkSellingPrice(p.getBenchmarkSellingPrice())
                 .rawMaterialsDescription(p.getRawMaterialsDescription())
+                .hsnCode(p.getHsnCode())
+                .gstRate(p.getGstRate())
                 .availableStock(availableStock)
                 .quarantineStock(quarantineStock)
                 .totalStock(availableStock.add(quarantineStock))
