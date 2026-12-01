@@ -414,7 +414,7 @@ The application **refuses to start without a JWT secret**. In deployed environme
 | `MAIL_USERNAME` / `MAIL_PASSWORD` | SMTP credentials for OTP email | empty (email fails gracefully) |
 | `OTP_LOG_CODES` | Print OTP codes to the log (local dev only) | `false` |
 | `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | Database connection | local Docker Postgres |
-| `SERVER_PORT` | HTTP port | `8080` |
+| `SERVER_PORT` | HTTP port | `8090` |
 | `DB_POOL_MAX_SIZE` / `DB_POOL_MIN_IDLE` | Connection pool sizing | `10` / `2` |
 
 ### Step 3: Start PostgreSQL
@@ -431,7 +431,7 @@ docker exec chemical-factory-db psql -U postgres -c "CREATE DATABASE chemical_fa
 ```bash
 ./gradlew bootRun
 ```
-The application starts at `http://localhost:8080`. On startup Flyway applies any pending migrations from `src/main/resources/db/migration`; an existing pre-Flyway database is baselined at version 1 automatically.
+The application starts at `http://localhost:8090`. On startup Flyway applies any pending migrations from `src/main/resources/db/migration`; an existing pre-Flyway database is baselined at version 1 automatically.
 
 To run the application itself in a container as well:
 ```bash
@@ -443,11 +443,11 @@ Health probes for load balancers and orchestrators: `/actuator/health`, `/actuat
 
 | Portal | URL | Default Credentials | Role |
 | :--- | :--- | :--- | :--- |
-| **Authentication Screen** | `http://localhost:8080/login.html` | — | Login & Registration |
-| **Plant Operations Console** | `http://localhost:8080/index.html` | `admin@chemicalfactory.com` / `Admin@1234` | `ROLE_ADMIN` |
-| **B2B Customer Portal** | `http://localhost:8080/customer-portal.html` | `customer@apexpharma.com` / `Customer@1234` | `ROLE_CUSTOMER` |
-| **OpenAPI / Swagger UI** | `http://localhost:8080/swagger-ui.html` | Bearer Token from `/api/v1/auth/login` | API Explorer |
-| **OpenAPI JSON Docs** | `http://localhost:8080/v3/api-docs` | — | Raw JSON Spec |
+| **Authentication Screen** | `http://localhost:8090/login.html` | — | Login & Registration |
+| **Plant Operations Console** | `http://localhost:8090/index.html` | `admin@chemicalfactory.com` / `Admin@1234` | `ROLE_ADMIN` |
+| **B2B Customer Portal** | `http://localhost:8090/customer-portal.html` | `customer@apexpharma.com` / `Customer@1234` | `ROLE_CUSTOMER` |
+| **OpenAPI / Swagger UI** | `http://localhost:8090/swagger-ui.html` | Bearer Token from `/api/v1/auth/login` | API Explorer |
+| **OpenAPI JSON Docs** | `http://localhost:8090/v3/api-docs` | — | Raw JSON Spec |
 
 ---
 

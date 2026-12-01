@@ -35,7 +35,7 @@ public class PurchaseOrderEmailNotifier {
     private final SupplierService supplierService;
     private final MailService mailService;
 
-    @Value("${app.base-url:http://localhost:8080}")
+    @Value("${app.base-url:http://localhost:8090}")
     private String baseUrl;
 
     /** Purchasing team mailbox; when blank, no internal notifications are sent. */
