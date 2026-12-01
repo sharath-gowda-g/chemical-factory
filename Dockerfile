@@ -17,7 +17,7 @@ WORKDIR /app
 COPY --from=build /workspace/app.jar app.jar
 USER app
 
-EXPOSE 8080
+EXPOSE 8090
 # Size the heap from the container memory limit; restart cleanly instead of limping on after OOM.
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

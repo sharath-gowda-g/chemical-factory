@@ -1,5 +1,5 @@
 server:
-  port: ${SERVER_PORT:8080}
+  port: ${SERVER_PORT:8090}
   # Finish in-flight requests before stopping (rolling deploys / scale-in).
   shutdown: graceful
 
@@ -98,7 +98,7 @@ app:
       failed-logins-per-account-and-ip: 5
       failed-login-window: PT15M
   # Public address of this application, used in links inside emails.
-  base-url: ${APP_BASE_URL:http://localhost:8080}
+  base-url: ${APP_BASE_URL:http://localhost:8090}
   billing:
     # The factory as seller on GST invoices. DEFAULTS ARE A DUMMY KARNATAKA REGISTRATION (state code 29):
     # set your real legal name, GSTIN and address before issuing real invoices.
